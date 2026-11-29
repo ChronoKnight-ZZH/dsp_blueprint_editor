@@ -66,12 +66,31 @@ export const CARGO_LIFT_ABOVE_SURFACE = CARGO_SIZE / 2 + CARGO_GAP;
 export const CARGO_PERIOD_MS = 1000;
 
 class CargoGeometry extends BoxGeometry {
-    /** 逐实例滑动距离（条带 = 段长，分拣器 = 臂长） */
-    cargoDistance: InstancedBufferAttribute;
+    /**
+     * 逐实例标量，打包成一个 vec3 以节省顶点属性槽位：
+     *   x = 段长（分拣器 = 臂长；条带直线回退分支也用它）
+     *   y = 垂直抬升
+     *   z = 曲线开关（0 = 直线滑行，1 = Bézier 轨迹）
+     *
+     * 为什么要打包：`instanceMatrix` 独占 4 个属性槽，加上 position/normal/uv、
+     * instanceColor 与其它逐实例属性，很容易撞上 WebGL 的 16 槽上限；超限时
+     * 着色器链接失败，整批货物会**一个都画不出来**。
+     */
+    cargoPath: InstancedBufferAttribute;
 
     /** 带身顶面两端的承托面法线（实例局部空间） */
     cargoUpStart: InstancedBufferAttribute;
     cargoUpEnd: InstancedBufferAttribute;
+
+    /**
+     * 三次 Bézier 轨迹（实例局部空间）：控制点 1 / 控制点 2 / 终点。
+     *
+     * 起点恒为实例原点（货物在本段的起点），所以只存后三个点。
+     * `cargoPath.z` 为 0 时退回直线滑行（分拣器走这条分支，姿态全交给实例矩阵）。
+     */
+    cargoCurveControl1: InstancedBufferAttribute;
+    cargoCurveControl2: InstancedBufferAttribute;
+    cargoCurveEnd: InstancedBufferAttribute;
 
     /**
      * 逐实例两端淡入 / 淡出宽度 `(fadeIn, fadeOut)`（`cargoMove` 单位，0..0.5；0 = 该端不淡出）。
@@ -83,24 +102,13 @@ class CargoGeometry extends BoxGeometry {
      */
     cargoFade: InstancedBufferAttribute;
 
-    /**
-     * 逐实例垂直抬升（世界单位，沿**当前承托面法线** = `cargoPose` 的 up）。
-     *
-     * 条带给「ribbon 顶面 + `CARGO_LIFT_ABOVE_SURFACE`」，分拣器给 0 —— 它的
-     * 高度预算已经写进实例矩阵，不能再抬一次。
-     *
-     * 抬升方向与底面法线同一个来源：节点处前后两段共用同一条法线，货物中心
-     * 不会在接缝处沿两条不同法线各抬一次而跳变。
-     */
-    cargoLift: InstancedBufferAttribute;
-
     constructor(count: number) {
         super(CARGO_SIZE, CARGO_SIZE, CARGO_SIZE);
-        this.cargoDistance = new InstancedBufferAttribute(
-            new Float32Array(count),
-            1
+        this.cargoPath = new InstancedBufferAttribute(
+            new Float32Array(count * 3),
+            3
         );
-        this.setAttribute("cargoDistance", this.cargoDistance);
+        this.setAttribute("aCargoPath", this.cargoPath);
 
         const frame = (name: string) => {
             const attribute = new InstancedBufferAttribute(
@@ -112,17 +120,15 @@ class CargoGeometry extends BoxGeometry {
         };
         this.cargoUpStart = frame("aCargoUpStart");
         this.cargoUpEnd = frame("aCargoUpEnd");
+        this.cargoCurveControl1 = frame("aCargoCurveControl1");
+        this.cargoCurveControl2 = frame("aCargoCurveControl2");
+        this.cargoCurveEnd = frame("aCargoCurveEnd");
 
         this.cargoFade = new InstancedBufferAttribute(
             new Float32Array(count * 2),
             2
         );
         this.setAttribute("aCargoFade", this.cargoFade);
-        this.cargoLift = new InstancedBufferAttribute(
-            new Float32Array(count),
-            1
-        );
-        this.setAttribute("aCargoLift", this.cargoLift);
     }
 }
 
@@ -139,28 +145,54 @@ class CargoMaterial extends MeshLambertMaterial {
         parameters.vertexShader = parameters.vertexShader
             .replace(
                 "#include <common>",
-                `attribute float cargoDistance;
+                `attribute vec3 aCargoPath;   // (段长, 抬升, 曲线开关)
 attribute vec3 aCargoUpStart; // 带身顶面起点法线（实例局部空间）
 attribute vec3 aCargoUpEnd;   // 带身顶面终点法线（实例局部空间）
+attribute vec3 aCargoCurveControl1; // 三次 Bézier 控制点 1（实例局部空间）
+attribute vec3 aCargoCurveControl2; // 三次 Bézier 控制点 2
+attribute vec3 aCargoCurveEnd;      // 三次 Bézier 终点
 attribute vec2 aCargoFade;  // (fadeIn, fadeOut)：两端各自的淡出宽度，0 = 该端不淡出
-attribute float aCargoLift; // 垂直抬升（沿当前承托面法线：条带贴承托面顶，分拣器 0）
 uniform float cargoMove;
 
 #include <common>
 
+// 位置：P(m) = Bezier(0, c1, c2, end; m)。曲线起点是实例原点。
+vec3 cargoPathPosition(float m) {
+    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -m * aCargoPath.x);
+    float t = 1.0 - m;
+    return 3.0 * t * t * m * aCargoCurveControl1
+        + 3.0 * t * m * m * aCargoCurveControl2
+        + m * m * m * aCargoCurveEnd;
+}
+
+// 切线：Bezier'(m) = 3(1-m)^2(c1) + 6(1-m)m(c2-c1) + 3m^2(end-c2)
+vec3 cargoPathTangent(float m) {
+    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -1.0);
+    float t = 1.0 - m;
+    vec3 tangent =
+        3.0 * t * t * aCargoCurveControl1
+        + 6.0 * t * m * (aCargoCurveControl2 - aCargoCurveControl1)
+        + 3.0 * m * m * (aCargoCurveEnd - aCargoCurveControl2);
+    float len = length(tangent);
+    return len > 1e-5 ? tangent / len : vec3(0.0, 0.0, -1.0);
+}
+
 // 货物在 cargoMove 处的局部姿态（叠在实例矩阵之上的刚性旋转）。
-// up 与带身顶面共用两端节点 frame 的法线，避免沿相邻路线平均方向掰弯姿态。
+// 底面法线保持为带面法线本身（与带身顶面着色法线同源）；把曲线切线投影到
+// 承托面内得到前进方向，再用叉乘补出横向，构成右手系。
 mat3 cargoPose(float m) {
-    vec3 up = mix(aCargoUpStart, aCargoUpEnd, m);
-    float upLen = length(up);
-    // 退化兜底：退回实例自身的上方向（局部 +y）
-    up = upLen > 1e-4 ? up / upLen : vec3(0.0, 1.0, 0.0);
-    vec3 chord = vec3(0.0, 0.0, -1.0);
-    vec3 fwd = chord - up * dot(chord, up);
+    vec3 up = normalize(mix(aCargoUpStart, aCargoUpEnd, m));
+    vec3 tangent = cargoPathTangent(m);
+    vec3 fwd = tangent - up * dot(tangent, up);
     float fwdLen = length(fwd);
-    // 法线几乎与弦向平行（异常数据）：退回局部 -z，避免 NaN
-    fwd = fwdLen > 1e-4 ? fwd / fwdLen : chord;
-    return mat3(cross(fwd, up), up, -fwd);
+    // 切线几乎与法线平行（异常数据）：退回局部 -z，避免 NaN
+    fwd = fwdLen > 1e-4 ? fwd / fwdLen : vec3(0.0, 0.0, -1.0);
+    vec3 side = cross(fwd, up);
+    float sideLen = length(side);
+    side = sideLen > 1e-4
+        ? side / sideLen
+        : normalize(cross(vec3(0.0, 0.0, -1.0), up));
+    return mat3(side, up, -fwd);
 }`
             )
             .replace(
@@ -183,14 +215,14 @@ float scaleOut = aCargoFade.y > 0.0
     : 1.0;
 float sizeScale = scaleIn * scaleOut;
 
-// 底面、抬升与带身法线使用同一姿态数据。
+// 姿态、抬升与中心位置都按同一 cargoMove 采样。
 mat3 pose = cargoPose(cargoMove);
 vec3 localPos = position * sizeScale;
-localPos.y += aCargoLift;
+localPos.y += aCargoPath.y;
 
-// 立方体整体刚性旋转（转角不逐顶点弯折），中心沿弦向滑行（局部 -z = 段方向）。
-transformed = pose * localPos;
-transformed.z -= cargoMove * cargoDistance;
+// 立方体整体刚性旋转（转角不逐顶点弯折）；路径位移独立于盒子姿态，
+// 沿同一条曲线采样，坡度切换处不再靠弦向折线硬拐。
+transformed = pose * localPos + cargoPathPosition(cargoMove);
 `
             );
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
@@ -201,14 +233,25 @@ transformed.z -= cargoMove * cargoDistance;
 const WORLD_UP = new Vector3(0, 1, 0);
 
 /**
+ * Bézier 轨迹允许的最大法向偏离（世界单位）。
+ *
+ * 带面本身是折线，曲线只能在"货物与带面之间已有的间隙"里做文章：偏离超过
+ * `CARGO_LIFT_ABOVE_SURFACE − 货半高`（= 2cm 视觉间隙）就会让货物一角压进带面。
+ * 这里只取四分之一（5mm）留作余量 —— 曲线是离线采样、带面还需三角化，浮点与
+ * 采样误差都会吃掉一点间隙；宁可在坡口把过渡缩短，也不允许穿模。
+ */
+const CARGO_CURVE_CLEARANCE = CARGO_GAP * 0.25;
+
+/**
  * 一条货物轨迹：调用方只提供几何事实，姿态 / 参数由 `Cargos.addTrack` 落地。
  *
  * 二选一的姿态来源：
  *   - 条带：`start` + `end`（+ `up` = 段起点带面法线，含 roll）；
  *   - 分拣器：`matrix`（横梁朝向与货物下移已在矩阵里）。
  *
-  * 条带还可以给**两端承托面法线**（`startUp` / `endUp`）；它们描述节点处带面姿态，
-  * 相邻段在同一节点上必须给同一组法线。省略时使用 `up`（平地直段）。
+  * 条带还可以给**两端承托面法线与运输切线**（`startUp` / `endUp` / `startForward` / `endForward`）。
+  * 相邻两段在同一节点上必须给同一组值，货物跨段时位置、切线、法线才连续；
+  * `addTrack` 据此生成段内三次 Bézier 轨迹，折线带面上货物也能沿曲面过渡。
  */
 export interface CargoTrack {
     /** 条带：段起点（世界坐标） */
@@ -221,6 +264,15 @@ export interface CargoTrack {
     startUp?: Vector3;
     /** 条带：终点的承托面法线（世界）；省略 = `up` */
     endUp?: Vector3;
+    /**
+     * 条带：起点的运输切线（世界，朝终点方向）；省略 = start→end 弦向。
+     *
+     * 与 `endForward` 一起决定 Bézier 轨迹两端的朝向。相邻两段在同一节点上
+     * 必须给**同一个**切线，货物跨段时位置与姿态才连续。
+     */
+    startForward?: Vector3;
+    /** 条带：终点的运输切线（世界）；省略 = start→end 弦向 */
+    endForward?: Vector3;
     /** 分拣器：已算好的姿态矩阵，与 `start`/`end` 二选一 */
     matrix?: Matrix4;
     /** 滑行距离：条带 = 段长，分拣器 = 臂长 */
@@ -263,14 +315,38 @@ export class Cargos extends InstancedMesh {
     private readonly basisZ = new Vector3();
     private readonly localUpStart = new Vector3();
     private readonly localUpEnd = new Vector3();
+    private readonly chordForward = new Vector3();
+    private readonly chordVector = new Vector3();
+    private readonly forwardStart = new Vector3();
+    private readonly forwardEnd = new Vector3();
+    private readonly curveControl1 = new Vector3();
+    private readonly curveControl2 = new Vector3();
+    private readonly curveEnd = new Vector3();
+    private readonly curveHandle = new Vector3();
+    private readonly curveSamplePoint = new Vector3();
+    private readonly curveSampleUp = new Vector3();
 
     constructor(count: number) {
         super(new CargoGeometry(count), new CargoMaterial(), count);
         this.capacity = count;
     }
 
+    /** 逐实例标量在 `aCargoPath` 里的分量下标 */
+    private static readonly PATH_DISTANCE = 0;
+    private static readonly PATH_LIFT = 1;
+    private static readonly PATH_CURVE = 2;
+
+    private pathArray(): Float32Array {
+        return this.geometry.cargoPath.array as Float32Array;
+    }
+
     setCargoDistanceAt(i: number, d: number) {
-        (this.geometry.cargoDistance.array as Float32Array)[i] = d;
+        this.pathArray()[i * 3 + Cargos.PATH_DISTANCE] = d;
+    }
+
+    /** 第 i 个货物的段长 / 臂长（供测试与调试读取） */
+    getCargoDistanceAt(i: number): number {
+        return this.pathArray()[i * 3 + Cargos.PATH_DISTANCE];
     }
 
     /** 写第 i 个货物两端的承托面法线（实例局部空间）。 */
@@ -283,6 +359,33 @@ export class Cargos extends InstancedMesh {
             [upEnd.x, upEnd.y, upEnd.z],
             i * 3
         );
+    }
+
+    /**
+     * 写第 i 个货物的 Bézier 轨迹（实例局部空间）并打开曲线分支。
+     *
+     * 起点恒为实例原点；终点必须落在 `(0, 0, -distance)` 附近（同一段的弦向终点），
+     * 这样相邻段在节点处的位置才一致。控制点由 `addTrack` 按两端切线生成。
+     */
+    setCargoCurveAt(
+        i: number,
+        control1: Vector3,
+        control2: Vector3,
+        end: Vector3
+    ) {
+        (this.geometry.cargoCurveControl1.array as Float32Array).set(
+            [control1.x, control1.y, control1.z],
+            i * 3
+        );
+        (this.geometry.cargoCurveControl2.array as Float32Array).set(
+            [control2.x, control2.y, control2.z],
+            i * 3
+        );
+        (this.geometry.cargoCurveEnd.array as Float32Array).set(
+            [end.x, end.y, end.z],
+            i * 3
+        );
+        this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 1;
     }
 
     /**
@@ -302,7 +405,17 @@ export class Cargos extends InstancedMesh {
      * 条带给「承托面顶面 + `CARGO_LIFT_ABOVE_SURFACE`」，分拣器给 0。
      */
     setCargoLiftAt(i: number, lift: number) {
-        (this.geometry.cargoLift.array as Float32Array)[i] = lift;
+        this.pathArray()[i * 3 + Cargos.PATH_LIFT] = lift;
+    }
+
+    /** 第 i 个货物的抬升（供测试与调试读取） */
+    getCargoLiftAt(i: number): number {
+        return this.pathArray()[i * 3 + Cargos.PATH_LIFT];
+    }
+
+    /** 第 i 个货物是否走 Bézier 分支 */
+    isCargoCurveEnabledAt(i: number): boolean {
+        return this.pathArray()[i * 3 + Cargos.PATH_CURVE] > 0.5;
     }
 
     /** 世界方向 → 实例局部方向（`basis*` 是实例矩阵的世界列向量，等价于 Rᵀ·w） */
@@ -315,15 +428,42 @@ export class Cargos extends InstancedMesh {
     }
 
     /**
+     * 采样当前 Bézier 轨迹沿承托面法线的最大偏离（实例局部空间）。
+     *
+     * 用于把曲线控制在货物与带面之间的视觉间隙内：带面还是折线，曲线一旦
+     * 向内偏离超过这个间隙，货物就会一角压进带面。16 段对 1 格长度的段足够精确。
+     */
+    private measureCurveSag(): number {
+        const point = this.curveSamplePoint;
+        const up = this.curveSampleUp;
+        let sag = 0;
+        for (let k = 0; k <= 16; k++) {
+            const m = k / 16;
+            const t = 1 - m;
+            point
+                .copy(this.curveControl1)
+                .multiplyScalar(3 * t * t * m)
+                .addScaledVector(this.curveControl2, 3 * t * m * m)
+                .addScaledVector(this.curveEnd, m * m * m);
+            up.copy(this.localUpStart)
+                .lerp(this.localUpEnd, m)
+                .normalize();
+            sag = Math.max(sag, Math.abs(point.dot(up)));
+        }
+        return sag;
+    }
+
+    /**
      * 追加一条货物轨迹：**货物动画自己的入口**，调用方只给几何事实。
      *
-     * - 条带：给 `start` / `end` / `up`，内部用 `lookAt` 求弦向姿态（局部 -z 指向终点，
-     *   与着色器的 `transformed.z -= cargoMove * distance` 一致），并提供两端带面法线；
+     * - 条带：给 `start` / `end` / `up`，内部用 `lookAt` 求弦向基准（局部 -z 指向终点）；
+     *   再给两端带面法线与可选运输切线，内部按三次 Bézier 生成轨迹。`cargoMove`
+     *   同时驱动位置、切线、法线与抬升，折线带面上货物也能沿曲面过渡；
      * - 分拣器：给 `matrix`，姿态（横梁朝向、货物下移）由调用方算好，
-     *   本方法只写逐实例参数。
+     *   本方法只写逐实例参数，轨迹仍走直线分支。
      *
-     * 其余参数都有默认值：颜色 = `CARGO_COLOR`、淡出 / 抬升 = 0、两端法线 = `up`，
-     * 因此「条带货物是米白色」这类视觉约定不再散落在建筑装配代码里。
+     * 其余参数都有默认值：颜色 = `CARGO_COLOR`、淡出 / 抬升 = 0、两端法线 / 切线
+     * 退化为弦向，因此「条带货物是米白色」这类视觉约定不再散落在建筑装配代码里。
      */
     addTrack(track: CargoTrack): void {
         if (this.trackCount >= this.capacity) {
@@ -338,6 +478,8 @@ export class Cargos extends InstancedMesh {
         if (track.matrix !== undefined) {
             this.setMatrixAt(i, track.matrix);
             this.setCargoSurfaceNormalsAt(i, LOCAL_UP, LOCAL_UP);
+            // 分拣器保持原有的"沿局部 -z 直线滑行"
+            this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 0;
         } else if (track.start !== undefined && track.end !== undefined) {
             // 先求朝向再补平移：Matrix4.lookAt 只写旋转部分，平移要单独落位
             const m = this.trackMatrix
@@ -346,12 +488,65 @@ export class Cargos extends InstancedMesh {
             m.setPosition(track.start);
             this.setMatrixAt(i, m);
 
-            // 节点法线是世界方向；换算到实例局部空间后，两端仍保持同一世界姿态。
             m.extractBasis(this.basisX, this.basisY, this.basisZ);
             const instanceUp = track.up ?? WORLD_UP;
+
+            // 节点法线是世界方向，换算到实例局部空间；两端由相邻段共享。
             this.localize(this.localUpStart, track.startUp ?? instanceUp);
             this.localize(this.localUpEnd, track.endUp ?? instanceUp);
             this.setCargoSurfaceNormalsAt(i, this.localUpStart, this.localUpEnd);
+
+            // Bézier：起点 = 实例原点；两端切线决定手柄方向。
+            //
+            // 手柄先取弦长 1/3（长段也不会明显偏离折线），再用"间隙预算"修正：
+            // 带面本身还是折线，曲线只能在货物与带面已有的视觉间隙里做文章；
+            // 若某进度上沿承托面法线的偏离超过 CARGO_CURVE_CLEARANCE，就按同一
+            // 比例缩短手柄（曲线点随手柄线性缩放）。平坦转弯没有法向偏离，
+            // 因此能保留最大手柄，转向最平缓。
+            this.chordVector.subVectors(track.end, track.start);
+            const chordLength = this.chordVector.length();
+            if (chordLength > 1e-6) {
+                this.chordForward
+                    .copy(this.chordVector)
+                    .multiplyScalar(1 / chordLength);
+                this.forwardStart
+                    .copy(track.startForward ?? this.chordForward)
+                    .normalize();
+                this.forwardEnd
+                    .copy(track.endForward ?? this.chordForward)
+                    .normalize();
+                this.localize(this.curveEnd, this.chordVector);
+
+                // 世界方向 → 相对实例原点 → 实例局部；与法线用同一组 basis。
+                const buildCurve = (handle: number) => {
+                    this.curveHandle
+                        .copy(this.forwardStart)
+                        .multiplyScalar(handle);
+                    this.localize(this.curveControl1, this.curveHandle);
+                    this.curveHandle
+                        .copy(this.forwardEnd)
+                        .multiplyScalar(-handle);
+                    this.localize(this.curveControl2, this.curveHandle);
+                    this.curveControl2.add(this.curveEnd);
+                };
+
+                const maxHandle = chordLength / 3;
+                buildCurve(maxHandle);
+                const sag = this.measureCurveSag();
+                if (sag > CARGO_CURVE_CLEARANCE) {
+                    buildCurve(
+                        maxHandle * (CARGO_CURVE_CLEARANCE / sag)
+                    );
+                }
+                this.setCargoCurveAt(
+                    i,
+                    this.curveControl1,
+                    this.curveControl2,
+                    this.curveEnd
+                );
+            } else {
+                this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 0;
+            }
         } else {
             throw new Error(
                 "addTrack 需要 matrix，或同时给 start + end（可选 up）"
@@ -375,11 +570,13 @@ export class Cargos extends InstancedMesh {
         this.count = this.trackCount;
         this.instanceMatrix.needsUpdate = true;
         if (this.instanceColor !== null) this.instanceColor.needsUpdate = true;
-        this.geometry.cargoDistance.needsUpdate = true;
+        this.geometry.cargoPath.needsUpdate = true;
         this.geometry.cargoFade.needsUpdate = true;
-        this.geometry.cargoLift.needsUpdate = true;
         this.geometry.cargoUpStart.needsUpdate = true;
         this.geometry.cargoUpEnd.needsUpdate = true;
+        this.geometry.cargoCurveControl1.needsUpdate = true;
+        this.geometry.cargoCurveControl2.needsUpdate = true;
+        this.geometry.cargoCurveEnd.needsUpdate = true;
     }
 
     /** 实际货物数量（`finish()` 之后的 `count` 同值，供 stats 使用） */

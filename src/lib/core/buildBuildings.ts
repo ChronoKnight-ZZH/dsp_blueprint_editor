@@ -477,7 +477,40 @@ export function buildBuildings(
                     );
                 }
 
-                // 两端的法线取带身共用的节点 frame，确保接缝两侧位置与法线连续。
+                // ============================================================
+                // 货物轨迹：节点切线 + 节点带面法线
+                //
+                // 入边与出边共享同一个节点的切线/法线，货物在接缝处的 Bézier 端点
+                // 才完全重合（位置、切线、法线三项连续）；上/下坡与转弯因此不再
+                // 出现"两段各自一套姿态"的瞬间跳变。
+                //
+                // 切线：把穿过该节点的所有带段切线相加。入边、出边的 tangent 都是
+                // "源→目标"，直接相加就是穿过节点的方向（直线=原方向，折线=角平分线）。
+                // ============================================================
+                const nodeFlow = new Map<number, Vector3>();
+                const addNodeFlow = (nodeId: number, tangent: Vector3) => {
+                    const flow = nodeFlow.get(nodeId);
+                    if (flow === undefined) {
+                        nodeFlow.set(nodeId, tangent.clone());
+                    } else {
+                        flow.add(tangent);
+                    }
+                };
+                for (const edge of links) {
+                    addNodeFlow(edge.source, edge.tangent);
+                    addNodeFlow(edge.target, edge.tangent);
+                }
+                for (const [nodeId, flow] of nodeFlow) {
+                    if (flow.lengthSq() < 1e-8) {
+                        // 退化（正反向两条边抵消）：退回该节点任一条边的切线
+                        const fallback =
+                            outgoing.get(nodeId)?.[0] ??
+                            incoming.get(nodeId)?.[0];
+                        if (fallback !== undefined) flow.copy(fallback.tangent);
+                    }
+                    flow.normalize();
+                }
+
                 for (const edge of links) {
                     const startFrame = nodeFrames.get(edge.source);
                     const endFrame = nodeFrames.get(edge.target);
@@ -486,9 +519,11 @@ export function buildBuildings(
                     cargosMesh.addTrack({
                         start: edge.start,
                         end: edge.end,
-                        up: edge.startFrame.normal,
+                        up: startFrame.normal,
                         startUp: startFrame.normal,
                         endUp: endFrame.normal,
+                        startForward: nodeFlow.get(edge.source),
+                        endForward: nodeFlow.get(edge.target),
                         distance: edge.start.distanceTo(edge.end),
                         fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                         fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
@@ -498,6 +533,12 @@ export function buildBuildings(
 
                 const positions: number[] = [];
                 const colors: number[] = [];
+                /** 顶面 6 个顶点在 positions 中的起始下标 + 两端节点法线（供平滑着色） */
+                const topSurfaceNormals: Array<{
+                    start: number;
+                    startUp: Vector3;
+                    endUp: Vector3;
+                }> = [];
                 const addVertex = (v: Vector3, color: Color) => {
                     positions.push(v.x, v.y, v.z);
                     colors.push(color.r, color.g, color.b);
@@ -1029,11 +1070,12 @@ export function buildBuildings(
                             Math.min(1, distance / surfaceEdgeLength)
                         );
                         const center = edge.start.clone().lerp(edge.end, t);
-                        const normal = edge.startFrame.normal
+                        // 与带身顶面、货物使用同一对节点法线，装饰线才不会在坡口偏斜
+                        const normal = startFrame.normal
                             .clone()
-                            .lerp(edge.endFrame.normal, t);
+                            .lerp(endFrame.normal, t);
                         if (normal.lengthSq() < 1e-8) {
-                            normal.copy(edge.startFrame.normal);
+                            normal.copy(startFrame.normal);
                         }
                         normal.normalize();
 
@@ -1357,7 +1399,8 @@ export function buildBuildings(
 
                     // 矩形带身
                     if (bodyLength > 1e-6) {
-                        // 顶面
+                        // 顶面（记录 6 个顶点下标：addQuad = 两个三角形 a,b,c + a,c,d）
+                        const topVertexStart = positions.length / 3;
                         addQuad(
                             bodyStartTopLeft,
                             bodyEndTopLeft,
@@ -1365,6 +1408,11 @@ export function buildBuildings(
                             bodyStartTopRight,
                             beltSurfaceColor
                         );
+                        topSurfaceNormals.push({
+                            start: topVertexStart,
+                            startUp: startFrame.normal,
+                            endUp: endFrame.normal,
+                        });
 
                         // 底面
                         addQuad(
@@ -1607,6 +1655,28 @@ export function buildBuildings(
                     new Float32BufferAttribute(colors, 3)
                 );
                 geometry.computeVertexNormals();
+
+                // 顶面法线改用节点 frame 的插值方向：与货物 `startUp` / `endUp`
+                // 是同一对法线。否则 computeVertexNormals 给出的是两个三角面的硬法线，
+                // 坡度切换处带面着色与货物底面姿态会各走各的，看起来"没贴住"。
+                const normalAttribute = geometry.getAttribute("normal");
+                for (const entry of topSurfaceNormals) {
+                    // addQuad 顶点顺序：a, b, c, a, c, d
+                    const order = [
+                        entry.startUp,
+                        entry.endUp,
+                        entry.endUp,
+                        entry.startUp,
+                        entry.endUp,
+                        entry.endUp,
+                    ];
+                    for (let k = 0; k < order.length; k++) {
+                        const n = order[k];
+                        normalAttribute.setXYZ(entry.start + k, n.x, n.y, n.z);
+                    }
+                }
+                normalAttribute.needsUpdate = true;
+
                 const ribbonMaterial = new MeshLambertMaterial({
                     vertexColors: true,
                     side: DoubleSide,
