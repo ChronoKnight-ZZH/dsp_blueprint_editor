@@ -366,6 +366,7 @@ dsp_blueprint_editor/                     # 仓库根（vue-cli 5 + TypeScript +
         │                                 #   sample_throughput.txt、starting_base_01029.txt、
         │                                 #   _tmp_fixture.txt、_tmp_fixture.json（后两个为测试回写产物）
         ├── camera/planetMapControls.spec.ts   # 星球地图相机
+        ├── camera/inputBindings.spec.ts       # 键鼠绑定解析、灵敏度与控件分发
         ├── lib/                          # 6 个 spec
         │   ├── assetBaseUrl.spec.ts      # 资产根地址与 URL 拼接
         │   ├── blueprintViewer.spec.ts   # BlueprintViewer 门面
@@ -628,6 +629,8 @@ src/
 | `src/i18n.ts` | `createI18n` 实例（`legacy: false`，`zh` / `en` 消息，fallback 取 `navigator.languages`）、`useLang()`（默认 `auto` 跟随浏览器语言，可切 zh/en）与 `itemName(id)` / `recipeName(id)` 名称查询。 |
 | `src/utils.ts` | 通用工具：`attachRenderer / attachCamera`（把 Three 的 renderer、camera 与 Vue 容器尺寸及窗口 resize 绑定）、`debugMat`（矩阵分解打印）、`truth`（布尔值转为界面徽标文案）。 |
 | `src/cli.ts` | Node CLI（`yarn cli` / `build-cli`）：从文件参数或 stdin 读蓝图字符串，`fromStr` 后输出 JSON；`-o / --out` 写文件，且 `-o` 不带值时按输入文件同名推出 `.json`（stdin 输入时强制要求显式文件名）。 |
+| `src/render/inputBindings.ts` | 键鼠绑定的**纯数据层**（无 Vue / 无 DOM）：`InputDevice(左键·滚轮·右键·none)`、`InputModifier(none·ctrl·shift·alt)`、`InputBindings = { pan, rotate }`、`createDefaultBindings()`（按住滚轮 = 拖动、右键 = 视角）、`resolveCameraAction()`、`findBindingConflict()`、`normalizeBindings()`、`snapshotBindings()`；视角灵敏度常量 `ROTATE_SPEED_MIN = 0.5 / STEP = 0.1 / MAX = 2.5 / DEFAULT = 1.0` 与 `clampRotateSpeed()`。供 `src/planet/PlanetMapControls.ts` 与设置面板共用，因此刻意不引 vue。 |
+| `src/render/inputSettings.ts` | 键鼠设置的响应式单例：`inputSettings = { bindings: InputBindings, rotateSpeed: number }`（从 **localStorage** 键 `dsp-blueprint-editor:input-settings` 恢复，存档是扁平的 `{ pan, rotate, rotateSpeed }`）、`inputBindings`（= `inputSettings.bindings` 别名）、`persistInputSettings()`、`resetInputSettings()`、`hasBindingConflict()`、`inputSettingsSnapshot()`（转普通对象推给控件）。与渲染设置不同，**立即生效**，不需要重新导入蓝图。 |
 | `src/renderSettings.ts` | 渲染设置的全局响应式单例：`showRealModels / texturesEnabled / textures[7 通道 albedo·normal·spec·emissive·effect·dirt·glass] / maxInstancesPerModel`，从 `sessionStorage` 恢复、`persistRenderSettings()` 写回（`Infinity` 序列化为 `null`）；`captureRenderSettings()` / `getAppliedRenderSettings()` 维护「导入蓝图时固化」的已生效快照，因此改设置只影响下次导入，中途任何重建仍按导入时的值渲染。 |
 | `src/renderSettingsTypes.ts` | 渲染设置的纯类型层（不 import vue）：`TextureChannelSwitches`、`TextureSettings`、`ViewerRenderSettings`、`FullRenderSettings`，供 `materialTextures` / `glbLoader` / `src/lib/core/**` 与库门面共用，避免把 Vue 带进渲染内核。 |
 | `src/planetConstants.ts` | 星球与格子的世界坐标常量唯一来源：`PLANET_RADIUS = 200.2`、`PLANET_SEGMENT = 200`、`GRID_PER_SEGMENT = 5`、`HEIGHT_GRID_SIZE = 4/3`、`GRID_HORIZONTAL`，被 `blueprint/planet.ts`、`models/buildingModel.ts`、相机与 `src/lib` 内核共用；不支持运行时修改。 |
@@ -654,7 +657,7 @@ src/
 
 | 文件 | 职责 |
 | ---- | ---- |
-| `src/components/BlueprintEditor.vue` | 3D 视图（由 `App.vue` 以 `defineAsyncComponent` + chunk `renderer` 异步加载）：用 `src/lib/core` 的 `buildBuildings / buildBVH / createPlanetScene` 装配场景、`PlanetMapControls` 相机与 `applyHome()` 入场姿态、`createSkyGradient` 背景、`buildReforms` 地基；交互只剩「左键点选单个建筑（带 6px 拖拽阈值）+ 右键剔除单个建筑（`RemoveBuildingCommand`）+ 相机操作」，`registerUpdater` 负责图标/下标/分拣器图标的增量刷新；`defineExpose` 暴露 `selectBoxes / camera / cameraPosVersion / getModel / resetCamera`。**当前不含建筑放置、删除模式与多选**（旧文档的「放置模式 / 删除模式 / 选择」交互已整体删除；多选只在发布层 `src/lib/core/RenderCore.ts` 的 `setSelectedIndexes` 实现）。 |
+| `src/components/BlueprintEditor.vue` | 3D 视图（由 `App.vue` 以 `defineAsyncComponent` + chunk `renderer` 异步加载）：用 `src/lib/core` 的 `buildBuildings / buildBVH / createPlanetScene` 装配场景、`PlanetMapControls` 相机与 `resetHomeView()` 入场姿态（`reset(2R)`，与库一致）、`createSkyGradient` 背景、`buildReforms` 地基；交互只剩「左键点选单个建筑（带 6px 拖拽阈值）+ 右键剔除单个建筑（`RemoveBuildingCommand`）+ 相机操作」，`registerUpdater` 负责图标/下标/分拣器图标的增量刷新；`defineExpose` 暴露 `selectBoxes / camera / cameraPosVersion / getModel / resetCamera`。**当前不含建筑放置、删除模式与多选**（旧文档的「放置模式 / 删除模式 / 选择」交互已整体删除；多选只在发布层 `src/lib/core/RenderCore.ts` 的 `setSelectedIndexes` 实现）。 |
 | `src/components/BuildingInfoPanel.vue` | 选中建筑的主信息面板：标题 + `BuildingRecipe`，按 itemId 分派 `SplitterInfo`（`defineAsyncComponent` 异步加载 `SpitterInfo.vue`）/ `StationInfo` / `MonitorInfo` / `BattleBaseInfo` / `StorageInfo` / `DispenserInfo` / `HoloBeaconInfo`，并展示过滤器、研究站模式、增产剂效果、分拣长度、弹射器轨道与十倍射速、能量枢纽模式、射线接收模式、人造恒星百倍发电、传送带图标与数量、储液罐输入/输出开关；`updater.updateBeltIcon` / `updateSorterIcon` 触发时局部刷新传送带图标与过滤器。 |
 | `src/components/BuildingOverview.vue` | 未选中建筑时的概览：按 itemId 聚合图标与数量（「共 N 个」），右键图标 emit `remove-by-item` 由 `App.vue` 推 `RemoveBuildingsByItemCommand` 一键剔除同类建筑（可撤销）。 |
 | `src/components/BuildingRecipe.vue` | 单条配方的展示：从 `recipesMap` 取 `from` / `to` 列表，按「输入 → 输出」渲染图标链。 |
@@ -1056,8 +1059,8 @@ export class CommandQueue {
 
 | 版本号 | 递增条件 | 消费者 |
 | ---- | ---- | ---- |
-| `stateVersion` | 任何命令入栈 / 撤销 / 重做 / `trim()` 丢命令 | `App.vue` 用 `watch` 把它映射为 `codeExpired = true`（蓝图字符串需重新生成）；`ProductionStats.vue`、`StationInfo.vue` 也依赖它刷新统计 |
-| `execVersion` | 仅当命令 `silent !== true` | `BlueprintEditor.vue` 的建筑重建 `computed`、`BuildingOverview.vue` 的统计 |
+| `stateVersion` | 任何命令入栈 / 撤销 / 重做 / `trim()` 丢命令 | `App.vue` 用 `watch` 把它映射为 `codeExpired = true`（蓝图字符串需重新生成）；`ProductionStats.vue`、`StationInfo.vue`、`BuildingOverview.vue` 也依赖它刷新统计 |
+| `execVersion` | 仅当命令 `silent !== true` | `BlueprintEditor.vue` 的建筑重建 `computed` |
 
 - `silent = true`：只改图标/颜色/文字/纯数据，几何与拓扑不变 → 仅 `stateVersion++`，3D 层不重建。当前实现者有 `ReplaceCommand`、`SetAcceleratorCommand`、`SetBeaconContentCommand`，以及 `StationInfo.vue` 内的 `SetStationStorageItemCommand` / `SetStationParamCommand`。
 - `silent` 省略（`RemoveBuildingsCommand` 系列、`UpgradeCommand`）→ 同时递增两个版本号，整场景重建。
@@ -1224,7 +1227,7 @@ defineExpose({ selectBoxes, camera, cameraPosVersion, getModel, resetCamera });
 | 右键剔除 | `mousedown` 记录右键位置 → `contextmenu`：`preventDefault`、超过 6px 判为拖拽、命中建筑则 `queue.push(new RemoveBuildingCommand(index, queue.data))` 并清空选中 |
 | 渲染循环 | `requestAnimationFrame(animate)`：`controls.updateTimeDelta((time - last) / 1000)`、`cargos.cargoMove = (time % 1000) / 1000`、`controls.update()`（相机变化时 `cameraPosVersion++`）、`dirLight.position` 跟随相机、`planetScene.updateGridLOD(camera.position.length())`、`renderer.render(scene, camera)` |
 | 外部模型到达 | `onBuildingModelsChanged` 用 150ms 定时器合并成一次 `modelVersion++`，避免每个 GLB 各触发一次重建 |
-| 入场视角 | `applyHome()`（即 `resetCamera`）：以 `bvh.boxes` 的质心方向作球面锚点、构造切平面基、按图纸在切平面上的两个延展量选中垂直于长边的 `viewDir`、距离 `max(40, 1.2 * hypot(延展1, 延展2))`，再 `setHome(anchor, viewDir, HOME_TILT = 85°, distance)` + `reset()` |
+| 入场视角 | `resetHomeView()`（即 `resetCamera`）：调用 `controls.reset(HOME_CAMERA_RADIUS = 2R)`，回到与库 `RenderCore.resetCamera()` 完全一致的「距球心 2R、锚点 +Z、仰角 85°」全局俯瞰；首帧、加载蓝图、N 键共用这一支 |
 
 #### 增量刷新注册
 
@@ -1250,7 +1253,7 @@ defineExpose({ selectBoxes, camera, cameraPosVersion, getModel, resetCamera });
 | `camera` | `PerspectiveCamera` 实例 | `SpitterInfo.vue` 取 `matrixWorldInverse` 做投影 |
 | `cameraPosVersion` | `Ref<number>`，相机变动时 `++` | `SpitterInfo.vue` 建立响应式依赖 |
 | `getModel(index)` | 返回建筑中心的世界 `Matrix4 \| null`（`modelRef` 为实例时读 `getMatrixAt`，否则读 `ref.matrix`） | `SpitterInfo.vue` |
-| `resetCamera()` | 重新 `applyHome()` 回到入场姿态 | `App.vue`（蓝图切换/重置视角） |
+| `resetCamera()` | 调用 `resetHomeView()` → `controls.reset(2R)` 回到全局视角（与库一致） | `App.vue`（蓝图切换/重置视角） |
 
 ### 6.8 `iconTexture.ts` `IconTexture`
 
@@ -2694,7 +2697,7 @@ CommandQueue.push / undo / redo
 - 模型到达：`onBuildingModelsChanged` → 150ms 去抖 → `modelVersion.value++` → 同一个 `computed` 重建，让新 GLB 接管渲染。
 - 图标图集跨重建复用：`editorIconTexture = new IconTexture(renderer)` 在编辑器实例生命周期内只建一次（卸载时 `dispose()`），避免每次重建都重新分配 1920×1920 纹理并重发全部图标请求。
 - 渲染设置：编辑器只读「已生效快照」（`getAppliedRenderSettings()`，在「导入蓝图」时由 `captureRenderSettings()` 固化），因此设置变更不触发中途重建，只把 `settingsDirty` 置真并提示「需重新导入蓝图」。
-- 相机复位：`parseBp` 判定蓝图确实换了（末尾 33 字符签名或建筑数变化）才 `renderer.value?.resetCamera()`，即 `applyHome()` 重算入场姿态（§8.5）。
+- 相机复位：`parseBp` 判定蓝图确实换了（末尾 33 字符签名或建筑数变化）才 `renderer.value?.resetCamera()`，即 `resetHomeView()` 回到「距球心 2R、+Z、仰角 85°」的全局视角（与库 `RenderCore.resetCamera()` 同一支）。
 
 ### 8.5 相机控件 PlanetMapControls
 
@@ -2710,24 +2713,30 @@ CommandQueue.push / undo / redo
 - `update()` 在位置或朝向变化超过 `EPS = 1e-6` 的阈值时返回 `true`，`RenderCore` 用它驱动 `cameraVersion` 与 `onCameraChange`。
 - 地平线联动：`visibleAt(d, tilt)` 判定 `horizontal ≤ R × acos(R / (R + height))`；`maxDistanceForTilt` / `minTiltForDistance` 各用 32 次二分逼近。`setDistance()` 拉远到会被地平线挡住时自动抬高 `tilt`；`setTilt()` 只夹范围，距离交给 `effectiveDistance` 收。
 
-输入映射：
+输入映射（编辑器的按键职责由「键鼠操作」设置决定，见下）：
 
 | 输入 | 行为 | 备注 |
 | ---- | ---- | ---- |
-| 左键拖拽 | 平移锚点（`MOUSE.PAN`） | `pan()` 按 `worldPerPixel()` 换算，弧长 s → `anchor += s / R` 后归一化 |
+| 左键拖拽 | 库侧 = 平移锚点（`mouseButtons.LEFT = MOUSE.PAN`）；编辑器默认 = **不参与相机操作** | 编辑器默认把平移交给「按住滚轮」，左键只用于点选 / 放置 |
 | 右键拖拽 | 旋转（`MOUSE.ROTATE`）：水平改方位、竖直改仰角 | 死区通过后才生效 |
-| 中键 | 不绑定任何动作（`mouseButtons.MIDDLE = -1`） | 缩放只走滚轮 |
-| 滚轮 | 唯一的缩放入口：`setDistance(distance / wheelDollyBase^deltaY)`，`wheelDollyBase = 0.999` | `state !== NONE` 期间忽略滚轮 |
+| 中键拖拽 | 编辑器默认 = 平移锚点（「按住滚轮拖动」）；库侧 `mouseButtons.MIDDLE = -1` 无操作 | 绑定生效时 `mousedown` / `auxclick` 会 `preventDefault()`，抑制浏览器中键自动滚动 |
+| 滚轮 | 唯一的缩放入口：`setDistance(distance / wheelDollyBase^deltaY)`，`wheelDollyBase = 0.999` | **恒定是缩放**，不进绑定表；`state !== NONE` 期间忽略滚轮 |
 | 单指触摸 | 平移（`touches.ONE = TOUCH.PAN`） | `domElement.style.touchAction = "none"` |
 | 双指触摸 | 开合缩放 + 拖动旋转（`touches.TWO = TOUCH.DOLLY_ROTATE`） | |
 | W / S / A / D | 键盘平移，`keyPanSpeed = 240` CSS px/s | 与拖拽共用同一套像素→世界换算，每帧按 `dt` 累加 |
-| N | `reset()` 回入场姿态 | 需要编辑器根 div 有焦点（`listenToKeyEvents(rootEl)`） |
+| N | `reset(2R)` 回全局视角 | 需要编辑器根 div 有焦点（`listenToKeyEvents(rootEl)`），与 App.vue 的 N 快捷键同一条链路 |
+
+- 绑定层：`PlanetMapControls.bindings`（`src/render/inputBindings.ts` 的 `InputBindings`）。非 null 时**优先于** `mouseButtons`，`onMouseDown` 用 `resolveCameraAction(bindings, event.button, event)` 决定动作；编辑器由 `BlueprintEditor.vue` 的 `watchEffect` 注入 `inputSettingsSnapshot()`（同时写 `bindings` 与 `rotateSpeed`），库侧保持 null（沿用 `mouseButtons`、`rotateSpeed = 1.0`）。
+- 视角灵敏度：`rotateSpeed` 倍率，区间 `0.5 ~ 2.5`（步进 0.1，默认 1.0），每像素转角 = `fov / 画布高度 × rotateSpeed`；只作用于 `rotate()`（鼠标与双指共用），不影响平移与滚轮缩放。
+- 设置面板：App.vue「操作」页的「键鼠操作」框，区域一「相机 / 地图」= 拖动操作 / 视角操作两个下拉（左键·滚轮·右键）+ 修饰键下拉（无·Ctrl·Shift·Alt）+ 视角灵敏度滑条；区域二「快捷操作」暂为占位。两项撞到同一「按键 + 修饰键」时 `findBindingConflict` 为真，面板提示加修饰键。
+- 持久化与生效：`src/render/inputSettings.ts` 的 `inputSettings`（reactive）写 **localStorage**（键 `dsp-blueprint-editor:input-settings`），**立即生效**，不需要重新导入蓝图。
+- 修饰键语义：绑定为 `none` 时要求一个修饰键都没按（把 `Ctrl+某键` 让给别的绑定）；指定修饰键时只要求该键按下。
 
 - 拖拽死区 `dragThreshold = 3` CSS px：位移第一次越过阈值才放行，避免单击时抖一下视角（点击选中/右键剔除另有 6px 死区，见 §8.3）。
 - CSS px → 角度的换算用 `anglePerPixel() = fov / domElement.clientHeight`；`rotate(dx, dy)` 里水平分量走 `rotateAzimuth()`（`viewDir.applyAxisAngle(anchor, -dx × k)` 再投影归一化），竖直分量走 `setTilt(tilt + dy × k)`。
 - `focusSpherePoint(point, distance)`：见 §8.3（聚焦但不改轨道中心）。
-- 入场 / 复位：`setHome(anchor, viewDir, tilt, distance)` 保存副本；`reset(distance?)` 有 `home` 就回到它，否则（库模式无 home）按 `distanceForCameraRadius(2R)` 回「+Z 正上方俯视」。编辑器的 `applyHome()` 用全部选择盒的质心归一化出 `anchor`，在切平面上取 `+Z` 投影作 `e1`、`e2 = n × e1`，量出图纸两个方向的延展后把 `viewDir` 设在垂直于长边的方向（长边因此横在屏幕水平方向），`distance = max(40, 0.5 × 外接圆直径 × 2.4)`、`HOME_TILT = 85°`。
-- 编辑器侧参数：`planetRadius = PLANET_RADIUS`、`minDistance = 3`、`maxDistance = 1200`、`minHeight = 1.5`、`minTilt = 0`、`maxTilt = 85°`、`tilt = 85°`、`distance = 150`；库侧（`RenderCore`）换算成 `minDistance = 0.04R`、`maxDistance = 3R`（对应「相机到球心 1.04R ~ 4R」的旧 API 约束）。
+- 入场 / 复位：`reset(distance?)` 有 `home` 就回到 `setHome()` 保存的姿态，否则按 `distanceForCameraRadius(distance)` 回「+Z 正上方俯视」。编辑器首帧、加载蓝图与 N 键、库 `RenderCore.resetCamera()` 都传 `HOME_CAMERA_RADIUS = 2R`，即相机到球心 2R、锚点 `(0,0,1)`、`viewDir (0,1,0)`、`tilt = maxTilt = 85°`；`HOME_CAMERA_RADIUS` 定义在 `planetConstants.ts`，两边不再各写一份 `2 * PLANET_RADIUS`。
+- 编辑器侧参数：`planetRadius = PLANET_RADIUS`、`minDistance = 3`、`maxDistance = 1200`、`minHeight = 1.5`、`minTilt = 0`、`maxTilt = 85°`；初始 `tilt` / `distance` 不再手写，由 `resetHomeView()` 的 `reset(2R)` 统一设置。库侧（`RenderCore`）换算成 `minDistance = 0.04R`、`maxDistance = 3R`（对应「相机到球心 1.04R ~ 4R」的旧 API 约束）。
 - 库侧兼容面：`target` 恒为零向量（轨道中心始终是球心）、`targetRadius` 是 `planetRadius` 的存取别名、`getAzimuthalAngle()` / `getDistance()` 供外部读方位与视距。
 
 ### 8.6 lib 侧共用的 RenderCore
@@ -2819,7 +2828,7 @@ CommandQueue.push / undo / redo
 
 | 按键 | 行为 | 备注 |
 | ---- | ---- | ---- |
-| `N` | `reset()` 回入场姿态 | 等同于 `applyHome()` 的结果（`home` 由它设置） |
+| `N` | `reset(2R)` 回全局视角 | 与 `resetHomeView()` / 库 `resetCamera()` 完全一致；未设置 `home` 时生效 |
 | `W` / `S` / `A` / `D` | 平移（视野上 / 下 / 左 / 右） | `keyPanSpeed = 240` CSS px/s，与左键拖拽共用像素→世界换算 |
 
 撤销 / 重做也可以直接用侧栏「操作」页的两个按钮（`@click="commandQueue!.undo()"` 与 `@click="commandQueue!.redo()"`，`:disabled` 分别取 `!commandQueue.canUndo()` / `!commandQueue.canRedo()`），`canUndo()` / `canRedo()` 内部读 `stateVersion` 建立响应式依赖。
@@ -3239,7 +3248,8 @@ export function recipeName(id: number) {
 | `blueprint/dense_splitters.spec.ts` | 「额外蓝图」护栏：`dense_splitters_v1`（0.10.33，v1 头 + v2 体）解析出 438 座建筑、往返后建筑数与分拣器第二端 `localOffset` 在 0.01 内保持；`starting_base_01029`（0.10.29，v1）可解析 |
 | `blueprint/command.spec.ts` | `CommandQueue` 的 `stateVersion` / `execVersion` 分流：`ReplaceCommand`、`SetAcceleratorCommand`（silent）push 与 undo 都只加 `stateVersion`；`RemoveBuildingCommand`（非 silent）两个版本都加；「先 silent 后 non-silent」序列里 `execVersion` 只在非 silent 时递增 |
 | `blueprint/stats.spec.ts` | `calculateProductionStats`：分馏塔（默认 72 氢→72 氘、3960 kW、不出现增产剂消耗行；Mk.I 90/min、5148 kW、增产剂 90/12；Mk.III 144/min、9900 kW、增产剂 144/75）与普通配方建筑（无增产剂 45/min、270 kW；Mk.III 加速模式 90/min、675 kW、增产剂 90/75） |
-| `camera/planetMapControls.spec.ts` | `PlanetMapControls` 的「锚点 + 仰角 + 视距」模型：相机高度 = R + minHeight + sin(tilt)·距离、切向偏移 = cos(tilt)·距离；永远看向球面锚点（不是球心）；`up` 取当地法线；压到平视时距离被地平线收住且抬回仰角可复原缩放级别；拉远时自动抬高仰角；平移后锚点仍在单位球面且绕球心转过「位移 / R」；旋转只改方位/仰角；仰角夹在 `[minTilt, maxTilt]`；中键无操作；WASD 的屏幕方向语义；`reset()` 回到 `setHome()` 的入场姿态 |
+| `camera/planetMapControls.spec.ts` | `PlanetMapControls` 的「锚点 + 仰角 + 视距」模型：相机高度 = R + minHeight + sin(tilt)·距离、切向偏移 = cos(tilt)·距离；永远看向球面锚点（不是球心）；`up` 取当地法线；压到平视时距离被地平线收住且抬回仰角可复原缩放级别；拉远时自动抬高仰角；平移后锚点仍在单位球面且绕球心转过「位移 / R」；旋转只改方位/仰角；仰角夹在 `[minTilt, maxTilt]`；中键无操作；WASD 的屏幕方向语义；`reset()` 回到 `setHome()` 的入场姿态；N 键在未 `setHome` 时回到距球心 2R（`HOME_CAMERA_RADIUS`）的 +Z 俯瞰 |
+| `camera/inputBindings.spec.ts` | 键鼠绑定：默认「按住滚轮 = 拖动、右键 = 视角、左键不动作」；修饰键语义（`none` 要求没按任何键，指定键只要求该键按下）；未识别的 `button` 返回 null；`findBindingConflict` 的同键同修饰键判定；`normalizeBindings` 与 `normalizeInputSettings` 对坏数据回落默认；`clampRotateSpeed` 夹在 `[0.5, 2.5]`；以及 `PlanetMapControls` 注入 `bindings` 后中键/右键/左键的实际分工、`rotateSpeed` 按比例放大转角、「不注入时沿用 `mouseButtons`」 |
 | `lib/assetBaseUrl.spec.ts` | 资产根自动探测优先级：`import.meta.url` → `document.currentScript.src` → `document.baseURI` → 空串；`configureAssetBaseUrl()` 覆盖 `import.meta.url`、传 `null`/空串清除配置回到自动探测；无 `document` 时相对路径按字符串归一 |
 | `lib/blueprintViewer.spec.ts` | `BlueprintViewer` 门面（10 个 `describe`）：`loadBlueprintData`（成功/`keepCamera` 三态/透传 `unknownModelIndexes`/内核抛错保留上次数据/`RenderPhaseError` 归类为定位阶段/`dispose` 后返回 `already-disposed`/容器解析失败/解析失败不进内核）、`loadBlueprint` 共用同一条链路、`selectBuilding`、`selectedBuildings` 多选去重、`focusBuilding`（默认同时选中、`select: false` 只动镜头、`index: null` 等价 `resetCamera`）、`getSelectedIndex`、`getBuildingInfo`、只读透出与 `setSize`、主题与导出（默认 editor 主题、`setTheme`/`setCustomTheme`/`toDataURL`/`toBlob`、销毁后返回 null）、`setCallbacks`（默认整体替换 vs `merge: true`） |
 | `lib/buildBVH.spec.ts` | `buildBVH` 兜底：已知模型得非退化选择盒；未知模型不抛错、放极小占位盒并记入 `unknownModelIndexes`（多模型去重升序）；选择盒数量等于建筑数（含占位） |
@@ -3617,7 +3627,7 @@ fetch(`${process.env.BASE_URL}update-log.json?t=${Date.now()}`, { cache: "no-sto
 | `silent` | `src/command.ts` | `Command` 接口标志位：`true` = 只改图标/颜色/文字/纯数据（仅 `stateVersion++`）；`false` 或省略 = 改了几何/拓扑（`stateVersion++` 且 `execVersion++`，3D 层重建）。 |
 | `stateVersion` | `src/command.ts` | `CommandQueue` 的状态版本号 ref，**任何**命令（含 silent）、undo、redo、trim 都递增。`App.vue` 用 `watch` 监听它把 `codeExpired` 置 `true`。 |
 | `execVersion` | `src/command.ts` | `CommandQueue` 的执行版本号 ref，仅非 silent 命令递增；`BlueprintEditor.vue` 的 `computed(b)` 依赖它触发整场景重建。 |
-| `resetCamera` | `src/components/BlueprintEditor.vue`、`src/lib/core/RenderCore.ts` | 编辑器侧通过 `defineExpose` 暴露，内部调用 `applyHome()`：按 BVH 选择盒质心求球面锚点、按外接圆半径给距离、切向取「垂直于图纸长边」，再回到入场姿态（仰角 85°）。`App.vue.parseBp` 在「末尾 33 字符 MD5 后缀或建筑数变化」时调用它以重置视角。库侧 `RenderCore.resetCamera()` / `BlueprintViewer.resetCamera()` 是独立实现。 |
+| `resetCamera` | `src/components/BlueprintEditor.vue`、`src/lib/core/RenderCore.ts` | 编辑器侧通过 `defineExpose` 暴露，内部调用 `resetHomeView()` → `controls.reset(HOME_CAMERA_RADIUS = 2R)`；库侧 `RenderCore.resetCamera()` 用同一个常量。三处（首帧、加载蓝图、N 键）与库的入场姿态因此完全一致：相机距球心 2R、锚点 +Z、仰角 85°。`App.vue.parseBp` 在「末尾 33 字符 MD5 后缀或建筑数变化」时调用它以重置视角。 |
 | `BVH` | `src/bvh/bvh.ts` | 自实现层次包围盒，加速鼠标射线与建筑选择盒求交；`BlueprintEditor` 通过 `b.bvh.boxes` 取选择盒世界矩阵。 |
 | `IconTexture` | `src/iconTexture.ts` | 24×24 槽位的图标图集（每格 `ICON_SIZE = 80` px，整张 1920×1920），槽位 0 留给空图标；图标懒加载后 `copyTextureToTexture` 上传。`TextureSink` 抽出了 `initTexture` / `copyTextureToTexture` 两个方法以便单测注入。 |
 | `buildingMeta` | `src/data/building.ts` | `Map<modelIndex, BuildingMeta>`：颜色、单位盒变换（`unitBoxTrans`）、选择盒变换（`selectUnitBoxTrans`）、图标变换（`iconTrans`），以及局部 z 轴向上的 `boxSize` / `boxCenter`。 |
@@ -3642,6 +3652,7 @@ fetch(`${process.env.BASE_URL}update-log.json?t=${Date.now()}`, { cache: "no-sto
 | `modelTransformOf(modelIndex)` | `src/data/modelTransform.ts` | 取逐模型手调变换：`x/y/z`（格）、`pitch/yaw/roll`（度），可选 `upAxis/align/scale/color`；未登记返回全 0。 |
 | `GlbModelInstances` | `src/models/glbInstances.ts` | GLB 实例化渲染组：每个子网格一个 `InstancedMesh`，矩阵 = 建筑世界矩阵 × placement × 子网格局部矩阵。 |
 | `renderSettings` / `persistRenderSettings()` | `src/renderSettings.ts` | 渲染高级设置单例：`showRealModels` / `texturesEnabled` / `textures`（7 通道开关）/ `maxInstancesPerModel`；持久化在 **`sessionStorage`**（键 `dsp-blueprint-editor:render-settings`，`Infinity` ↔ `null`）。配合 `captureRenderSettings()`：设置只在「导入蓝图」时固化成已生效快照，中途重建仍按快照渲染。 |
+| `inputSettings` / `persistInputSettings()` | `src/render/inputSettings.ts` | 相机键鼠设置单例：`bindings = { pan, rotate }`（每项是「输入（左键·滚轮·右键）+ 修饰键（无·Ctrl·Shift·Alt）」）与 `rotateSpeed`（视角灵敏度，`0.5 ~ 2.5`，默认 1.0）；持久化在 **`localStorage`**（键 `dsp-blueprint-editor:input-settings`），**立即生效**。默认 `pan = 按住滚轮`、`rotate = 右键`；滚轮滚动固定是缩放。纯函数、类型与灵敏度区间常量在 `src/render/inputBindings.ts`，供 `PlanetMapControls.bindings / rotateSpeed` 与设置面板共用。 |
 | `getModelMappingReport()` | `src/models/buildingModel.ts` | 运行时权威映射报告：`availableFiles` / `mapped` / `unmappedBuildings` / `missingMetaModels` / `unusedFiles` / `failedModels`（条目含 `modelIndex`、`itemId`、`icon`、`variantIndex`、`glbName`、`candidates`）。 |
 | `materialMapUrls` / `manifestTextureFiles` | `src/models/textureManifest.ts` | 「外部通道贴图」清单，**当前恒为空**：法线/自发光/spec 已全部内嵌进 GLB（KTX2），`materialMapUrls = {}`、`manifestTextureFiles = []`，`modelTextureUrl()` 恒返回 null。历史映射数据保留在 `tests/unit/scripts/texture-mapping.json`。 |
 | `BlueprintViewer` | `src/lib/BlueprintViewer.ts`（入口导出 `src/lib/index.ts`） | 无头只读渲染器门面：持有一个 `RenderCore`，全部公开方法**不抛异常**，统一返回 `{ ok: true, value } \| { ok: false, error }` 并经 `onError` 上报；初始化 / 解析 / 定位 / 构建分阶段给 `ViewerError.phase`。发布面只有 4 个导出：`BlueprintViewer`、`parseBlueprint`、`serializeBlueprint`、`configureAssetBaseUrl`（另导出 `isModelCacheEnabled` / `setModelCacheEnabled` 与类型）。 |
