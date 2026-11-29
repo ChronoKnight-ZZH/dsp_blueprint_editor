@@ -11,6 +11,7 @@
  *   index.d.ts                      手写公共类型（`package.json#types` 指向它，内容同 ESM 版）
  *   host-test.html                  纯静态宿主验证页（UMD 形态，Network 零 404 验收用）
  *   esm-test.html                   纯静态宿主验证页（ESM + import.meta.url 资产探测验收用）
+ *   blueprint-io-test.html          纯静态导入 / 导出页（蓝图代码文件 → 数据对象 JSON）
  *   models/<name>.glb               建筑模型（法线/自发光/spec 已内嵌为 KTX2）
  *   basis/                          Basis Universal 转码器（basis_transcoder.js + .wasm）
  *   img/item_recipe/*.png           物品与配方图标
@@ -307,7 +308,7 @@ function copyAssets(inventory) {
 // ---------------------------------------------------------------- 静态文件
 
 function copyStaticFiles() {
-    for (const name of ['index.d.ts', 'host-test.html', 'esm-test.html', 'preview-test.html', 'README.md']) {
+    for (const name of ['index.d.ts', 'host-test.html', 'esm-test.html', 'blueprint-io-test.html', 'preview-test.html', 'README.md']) {
         const source = path.join(__dirname, name);
         if (!fs.existsSync(source))
             fail(`缺少模板文件：${source}`);
@@ -412,7 +413,7 @@ function verify(statsByKind, inventory, copied) {
             problems.push('ESM 产物是 UMD 包装器，output.module 没生效');
     }
 
-    for (const name of ['index.d.ts', ESM_TYPES_FILE, 'host-test.html', 'esm-test.html', 'preview-test.html']) {
+    for (const name of ['index.d.ts', ESM_TYPES_FILE, 'host-test.html', 'esm-test.html', 'blueprint-io-test.html', 'preview-test.html']) {
         if (!fs.existsSync(path.join(OUT, name)))
             problems.push(`缺失静态文件：${name}`);
     }

@@ -1,6 +1,15 @@
 import { BlueprintBuilding, BlueprintData, IODir } from "./parser";
 import { Command } from "@/render/command";
-import { ROOT_GRID_SIZE } from "./globe";
+import {
+    absToLocal,
+    areaGridSize,
+    AreaGridOrigin,
+    bandKey,
+    localToAbs,
+    mapBuildingPoints,
+    ROOT_GRID_SIZE,
+} from "./globe";
+import { bandOfRow, PlanetBand } from "@/planet/planet";
 import { createBuilding } from "./create";
 
 /** 传送带路径走法模式（R 键循环切换） */
@@ -567,6 +576,180 @@ export function buildBeltLine(
     return belts;
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * 跨带建造：把起点带坐标系下的路径按纬度带拆组。
+ *
+ * 编辑画布下每条纬度带一个区域（见 `@/blueprint/globe`），传送带路径越出起点带时，
+ * 越界节点要落到相邻带的区域里 —— 游戏导出的跨带蓝图（如"跨赤道带与 160 段带的
+ * 传送带链"）就是这么存的：链上节点的 `areaIndex` 各归各带，`outputObjIdx` 按
+ * 建筑全局 index 引用、不要求同区域，边界两侧的末格/首格物理相邻即可接驳。
+ * ---------------------------------------------------------------------------------------------- */
+
+/** 传送带路径按纬度带拆分后的一组：同一条带上的连续节点 */
+export interface BeltBandGroup {
+    /** 该组节点所在的纬度带 */
+    band: PlanetBand;
+    /** 该带画布区域的原点（可能是还没建区域的虚拟规范原点，见 `canvasBandArea`） */
+    origin: AreaGridOrigin;
+    /** 区域下标；-1 = 该带还没有区域（提交前先 `ensureCanvasArea` 补建） */
+    areaIndex: number;
+    /** 已换算到该区域坐标系的节点（保持路径顺序；起点带节点原样保留） */
+    belts: BlueprintBuilding[];
+}
+
+/** 传送带命令的跨带参数：每个节点所属区域 + 各区域画布原点（缺省 = 整条同区域，兼容旧调用） */
+export interface BeltLineAreas {
+    /** 与 belts 同序：每个节点的区域下标；缺省下标全部取命令的 `areaIndex` */
+    areaAssignments?: number[];
+    /** 区域下标 → 画布原点；跨区域的相邻 / 汇入判定用它换算绝对位置 */
+    origins?: (AreaGridOrigin | undefined)[];
+}
+
+/**
+ * 两个可能在不同区域（纬度带）的建筑格是否**物理相邻**（≤1.5 全球格）。
+ *
+ * 跨带后两条带的局部格不能直接比距离（经向格宽不同），统一换算成
+ * "绝对纬度行 + 经度分数（0..1 圈）"再算；经向取短弧。
+ */
+export function adjacentAcrossAreas(
+    a: BlueprintBuilding,
+    aOrigin: AreaGridOrigin | undefined,
+    b: BlueprintBuilding,
+    bOrigin: AreaGridOrigin | undefined
+): boolean {
+    if (aOrigin === undefined || bOrigin === undefined) return false;
+    const pa = localToAbs(aOrigin, a.localOffset[0]);
+    const pb = localToAbs(bOrigin, b.localOffset[0]);
+    let dLon = pb.lonFrac - pa.lonFrac;
+    dLon = ((((dLon + 0.5) % 1) + 1) % 1) - 0.5;
+    return Math.hypot(dLon * ROOT_GRID_SIZE, pb.row - pa.row) < 1.5;
+}
+
+/**
+ * 把"起点带坐标系"下栅格化好的传送带节点按**所在纬度带**拆组（跨带建造）。
+ *
+ * - **纬向**：绝对行在画布上是连续的，换算只是平移（y′ = 绝对行 − 新区域原点纬度）；
+ * - **经向**：两条带的格宽不同（seg200 一圈 1000 格、seg160 一圈 800 格……），
+ *   按物理经度比例换算 x。起点带**整格**节点吸附到新带最近整格 —— 游戏导出的跨带
+ *   蓝图正是这么存（节点在新带的格点上、在父区域坐标系里是分数，如样本里的 -0.25）；
+ *   **分数**节点（自由角度直线中间点 / 建筑口端点）保留分数，物理位置一格不动；
+ * - 越出星球的行按旧"边界截断"规则处理：该格及其后的节点全部丢弃；
+ * - 换带节点的 yaw 按**新带格网**重算（经向格宽变了，同样的行进方向角度不同；
+ *   游戏跨带样本里边界节点的 173.75° 就是这么来的），起点带节点保持原 yaw。
+ *
+ * @param belts 起点带坐标系下的路径节点（`buildBeltLine` 的输出，顺序 = 行进顺序）
+ * @param startOrigin 起点带画布区域原点
+ * @param startAreaIndex 起点带区域下标
+ * @param resolve 其它纬度带 → 该带画布区域（原点 + 区域下标）；返回 null = 该带不可用，
+ *   当作越界截断。预览用 `canvasBandArea` 的虚拟原点，提交用补建后的真实原点，
+ *   画布下两者一致（见 `@/blueprint/globe` 的画布约定）。
+ */
+export function splitBeltPathToBands(
+    belts: BlueprintBuilding[],
+    startOrigin: AreaGridOrigin,
+    startAreaIndex: number,
+    resolve: (
+        band: PlanetBand
+    ) => { origin: AreaGridOrigin; areaIndex: number } | null
+): BeltBandGroup[] {
+    if (belts.length === 0) return [];
+    const startBand = bandOfRow(startOrigin.latitude);
+    if (startBand === null) return [];
+    const startKey = bandKey(startBand);
+    // 每个节点的绝对位置（行可为分数：自由角度直线的中间点 / 口端点）
+    const absList = belts.map((b) => localToAbs(startOrigin, b.localOffset[0]));
+    const groups: {
+        band: PlanetBand;
+        origin: AreaGridOrigin;
+        areaIndex: number;
+        slots: { belt: BlueprintBuilding; abs: (typeof absList)[number]; index: number }[];
+    }[] = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (let i = 0; i < belts.length; i++) {
+        // 越出星球：与旧"边界截断"同规则，该格及其后的节点全部丢弃
+        const band = bandOfRow(Math.floor(absList[i].row));
+        if (band === null) break;
+        const key = bandKey(band);
+        let group = byKey.get(key);
+        if (group === undefined) {
+            const resolved =
+                key === startKey
+                    ? { origin: startOrigin, areaIndex: startAreaIndex }
+                    : resolve(band);
+            if (resolved === null) break;
+            group = {
+                band,
+                origin: resolved.origin,
+                areaIndex: resolved.areaIndex,
+                slots: [],
+            };
+            byKey.set(key, group);
+            groups.push(group);
+        }
+        group.slots.push({ belt: belts[i], abs: absList[i], index: i });
+    }
+    return groups.map((group) => {
+        const beltsOut = group.slots.map((s) => s.belt);
+        if (bandKey(group.band) === startKey) {
+            // 起点带：坐标系没变，节点原样保留（命令层照旧按起点区域入库）
+            return {
+                band: group.band,
+                origin: group.origin,
+                areaIndex: group.areaIndex,
+                belts: beltsOut,
+            };
+        }
+        const turn = areaGridSize(group.origin.segment);
+        // 节点换算到本带局部格
+        const locals = group.slots.map((s) => {
+            const src = s.belt.localOffset[0];
+            const raw = s.abs.lonFrac * turn - group.origin.longitude;
+            return {
+                x: isFractional(src) ? wrapX(raw, turn) : wrapX(Math.round(raw), turn),
+                y: s.abs.row - group.origin.latitude,
+                z: src.z,
+            };
+        });
+        // 同组节点用换算后坐标，跨组邻居按绝对位置换算到本带格坐标
+        const localAt = new Map<number, { x: number; y: number }>();
+        group.slots.forEach((s, k) => localAt.set(s.index, locals[k]));
+        const coordAt = (index: number): { x: number; y: number } | null => {
+            const hit = localAt.get(index);
+            if (hit !== undefined) return hit;
+            const abs = absList[index];
+            return abs === undefined
+                ? null
+                : {
+                      x: abs.lonFrac * turn - group.origin.longitude,
+                      y: abs.row - group.origin.latitude,
+                  };
+        };
+        const out = group.slots.map((s, k) => {
+            // 换带节点 yaw 按本带格网重算（邻居坐标随格宽缩放，行进方向角随之变化）
+            const yaw = cellYaw(
+                coordAt(s.index - 1),
+                coordAt(s.index + 1),
+                locals[k],
+                s.belt.yaw[0],
+                turn
+            );
+            const belt = mapBuildingPoints(
+                s.belt,
+                group.areaIndex,
+                (p) => ({ x: locals[k].x, y: locals[k].y, z: p.z })
+            );
+            belt.yaw = [yaw, yaw];
+            return belt;
+        });
+        return {
+            band: group.band,
+            origin: group.origin,
+            areaIndex: group.areaIndex,
+            belts: out,
+        };
+    });
+}
+
 /**
  * 批量铺设一条传送带：整条作为一个命令，一次撤销移除整段。
  *
@@ -582,11 +765,16 @@ export function buildBeltLine(
  * 这样多次拖拽拼接不会出现"同一格两条传送带"（游戏里一格只能有一条）。
  * 撤销时弹出新增格，并恢复被复用格的 yaw 与输出连接。
  *
- * `areaIndex` = 整条带所属区域（编辑器按起点所在纬度带选好；一条带只能在一个区域里，
- * 跨带的部分在编辑器侧就已按带边界截断）。`gridSize` = 该区域一整圈的经向格数。
+ * `areaIndex` = 缺省区域（兼容旧调用）；跨带路径由编辑器按带拆组后用 `areas`
+ * 逐节点指派区域，相邻格跨区域时 `outputObjIdx` 按全局 index 引用（游戏支持）。
+ * `gridSize` = 起点区域一整圈的经向格数；其它区域按各自段数换算。
  */
 export class CreateBeltLineCommand implements Command {
-    private prevSizeX = 0;
+    /**
+     * 被扩宽区域的原始宽度（每个区域记一次，撤销时还原）。
+     * 跨带路径会写到多个区域，不能再像旧版那样只记起点区域一个值。
+     */
+    private sizeChanges: { areaIndex: number; prevSizeX: number }[] = [];
     /**
      * 复用的已有传送带：撤销时恢复其原 yaw 与输出连接。
      *
@@ -616,8 +804,8 @@ export class CreateBeltLineCommand implements Command {
     private connectedEnd = false;
     /**
      * 本次是否真的把末格汇入到了 {@link mergeTarget}。
-     * 路径被截断（末格没走到目标旁边）、跨区域、目标与末格重合时都是 false，
-     * 编辑器据此提示"末端未能接到目标节点"。
+     * 路径被截断（末格没走到目标旁边）、目标与末格重合时都是 false，
+     * 编辑器据此提示"末端未能接到目标节点"。跨区域目标允许汇入（物理相邻即可）。
      */
     private mergedFlag = false;
 
@@ -627,16 +815,18 @@ export class CreateBeltLineCommand implements Command {
         private readonly startPort: BeltPortEnd | null = null,
         /** 终点绑定的建筑口（送入：带→建筑） */
         private readonly endPort: BeltPortEnd | null = null,
-        /** 整条带所属区域（缺省 0 = 根区域） */
+        /** 整条带所属区域（缺省 0 = 根区域）；跨带路径逐节点指派后它只是缺省值 */
         private readonly areaIndex = 0,
-        /** 该区域一整圈的经向格数（缺省按赤道带 1000） */
+        /** 起点区域一整圈的经向格数（缺省按赤道带 1000） */
         private readonly gridSize = ROOT_GRID_SIZE,
         /**
          * 汇入目标（阶段 7）：末格输出指向这条**已建**传送带，目标原线路完全不动。
          * 与"末格终结"（末格 outputObjIdx = -1）互斥；与 endPort 也互斥（endPort 优先）。
          * 允许多个上游指向同一节点（游戏/渲染都按多入边处理）。
          */
-        private readonly mergeTarget: BlueprintBuilding | null = null
+        private readonly mergeTarget: BlueprintBuilding | null = null,
+        /** 跨带参数：逐节点区域指派 + 各区域画布原点（缺省整条同区域，兼容旧调用） */
+        private readonly areas: BeltLineAreas = {}
     ) {}
 
     /** 本次是否成功汇入（`queue.push()` 同步执行 do 后可读） */
@@ -649,30 +839,45 @@ export class CreateBeltLineCommand implements Command {
         this.added = 0;
         this.path = [];
         this.portDirChanges = [];
+        this.sizeChanges = [];
         this.connectedStart = false;
         this.connectedEnd = false;
         this.mergedFlag = false;
         if (this.belts.length === 0) return;
-        const area = data.areas[this.areaIndex];
-        if (area === undefined) throw new Error("Placement area not found on canvas");
-        this.prevSizeX = area.size.x;
+        // 逐节点区域：跨带路径由编辑器按带拆组后指派（见 `splitBeltPathToBands`），
+        // 缺省全部落在起点区域（兼容旧调用）。经向格数按各自区域的段数取。
+        const areaOf = (i: number): number =>
+            this.areas.areaAssignments?.[i] ?? this.areaIndex;
+        const turnOf = (areaIndex: number): number => {
+            if (areaIndex === this.areaIndex) return this.gridSize;
+            const area = data.areas[areaIndex];
+            return area !== undefined
+                ? areaGridSize(area.areaSegments)
+                : this.gridSize;
+        };
 
         const existing = new Map<string, BlueprintBuilding>();
         /** index → 建筑（判断"带接的是建筑还是带"用） */
         const byIndex = new Map<number, BlueprintBuilding>();
         for (const b of data.buildings) byIndex.set(b.index, b);
         for (const b of data.buildings) {
-            if (isBelt(b)) existing.set(occupancyKey(b, byIndex, this.gridSize), b);
+            if (isBelt(b))
+                existing.set(occupancyKey(b, byIndex, turnOf(b.areaIndex)), b);
         }
 
         for (let i = 0; i < this.belts.length; i++) {
             const b = this.belts[i];
+            const areaIndex = areaOf(i);
+            b.areaIndex = areaIndex;
+            const area = data.areas[areaIndex];
+            if (area === undefined)
+                throw new Error("Placement area not found on canvas");
+            const gridSize = turnOf(areaIndex);
             // 占用键里带区域号：先归到本条带的区域，再查占用表（否则跨区域的同格会误判）
-            b.areaIndex = this.areaIndex;
             const portBound =
                 (i === 0 && this.startPort !== null) ||
                 (i === this.belts.length - 1 && this.endPort !== null);
-            const hit = existing.get(occupancyKey(b, byIndex, this.gridSize));
+            const hit = existing.get(occupancyKey(b, byIndex, gridSize));
             if (hit !== undefined) {
                 // 口已被占用：该口已经有带（游戏里一个口只能接一条），本次拖拽截断
                 if (portBound) break;
@@ -694,10 +899,16 @@ export class CreateBeltLineCommand implements Command {
             }
             if (b.localOffset[0].y < 0 || b.localOffset[0].y >= area.size.y)
                 throw new Error("Placement outside the latitude band");
+            // 首次碰到该区域时记下原始宽度（撤销时还原；没扩宽就是还原成原值）
+            if (!this.sizeChanges.some((c) => c.areaIndex === areaIndex))
+                this.sizeChanges.push({
+                    areaIndex,
+                    prevSizeX: area.size.x,
+                });
             b.index = data.buildings.length;
             data.buildings.push(b);
             byIndex.set(b.index, b);
-            existing.set(occupancyKey(b, byIndex, this.gridSize), b);
+            existing.set(occupancyKey(b, byIndex, gridSize), b);
             this.path.push(b);
             this.added++;
             if (b.localOffset[0].x < 0 || b.localOffset[0].x >= area.size.x)
@@ -706,6 +917,7 @@ export class CreateBeltLineCommand implements Command {
         if (this.path.length === 0) return;
 
         // 路径内部连接：仅通过 outputObjIdx 串联（与游戏一致，inputObjIdx 恒为 -1）。
+        // 跨带的相邻格落在不同区域：outputObjIdx 按全局 index 引用，不要求同区域。
         for (let i = 0; i < this.path.length - 1; i++) {
             const cur = this.path[i];
             cur.outputObjIdx = this.path[i + 1].index;
@@ -725,7 +937,7 @@ export class CreateBeltLineCommand implements Command {
             last.outputFromSlot = 0;
             last.outputOffset = 0;
             this.connectedEnd = true;
-        } else if (this.canMerge(last, byIndex)) {
+        } else if (this.canMerge(last, byIndex, turnOf(last.areaIndex))) {
             // 汇入既有传送带节点（起点/中间格）：只写末格的输出，
             // 目标自己的上下游连接完全不动 —— 目标因此可以有多个上游。
             last.outputObjIdx = this.mergeTarget!.index;
@@ -767,7 +979,8 @@ export class CreateBeltLineCommand implements Command {
                 succ?.localOffset[0] ?? null,
                 cell.localOffset[0],
                 cell.yaw[0],
-                this.gridSize
+                // 复用格可能落在另一条带（跨带续建）——按它自己区域的格宽算
+                turnOf(cell.areaIndex)
             );
             cell.yaw = [yaw, yaw];
         }
@@ -775,29 +988,40 @@ export class CreateBeltLineCommand implements Command {
 
     /**
      * 末格能否汇入目标（见构造参数 {@link mergeTarget}）：
-     * - 目标仍在蓝图里、是传送带、属同一区域；
+     * - 目标仍在蓝图里、是传送带；
      * - 目标不是末格自己，也不在本条路径里（否则会成环）；
-     * - 与末格**相邻**（平面距离 < 1.5 格，兼容自由角度带的分数坐标与跨经度回绕）。
+     * - 与末格**相邻**：同区域按局部格短弧距离（旧行为）；
+     *   跨区域（跨纬度带）没有共同局部系，按绝对位置判物理相邻。
      * 高度不限：高差由相邻格的 z 差表达（坡度），与普通带-带连接一致。
      */
     private canMerge(
         last: BlueprintBuilding,
-        byIndex: ReadonlyMap<number, BlueprintBuilding>
+        byIndex: ReadonlyMap<number, BlueprintBuilding>,
+        lastTurn: number
     ): boolean {
         const t = this.mergeTarget;
         if (t === null || t === last) return false;
-        if (!isBelt(t) || t.areaIndex !== this.areaIndex) return false;
+        if (!isBelt(t)) return false;
         if (byIndex.get(t.index) !== t) return false; // 目标已被删除/替换
         if (this.path.some((b) => b === t)) return false; // 目标在本条路径上 → 环路
-        return (
-            Math.hypot(
-                shortArcDelta(
-                    last.localOffset[0].x,
-                    t.localOffset[0].x,
-                    this.gridSize
-                ),
-                last.localOffset[0].y - t.localOffset[0].y
-            ) < 1.5
+        if (t.areaIndex === last.areaIndex) {
+            return (
+                Math.hypot(
+                    shortArcDelta(
+                        last.localOffset[0].x,
+                        t.localOffset[0].x,
+                        lastTurn
+                    ),
+                    last.localOffset[0].y - t.localOffset[0].y
+                ) < 1.5
+            );
+        }
+        // 跨区域汇入：末格与目标分别落在相邻两条带的区域里（跨带汇入的常规形态）
+        return adjacentAcrossAreas(
+            last,
+            this.areas.origins?.[last.areaIndex],
+            t,
+            this.areas.origins?.[t.areaIndex]
         );
     }
 
@@ -859,8 +1083,12 @@ export class CreateBeltLineCommand implements Command {
             r.belt.outputFromSlot = r.outputFromSlot;
             r.belt.outputOffset = r.outputOffset;
         }
-        const area = data.areas[this.areaIndex];
-        if (area !== undefined) area.size.x = this.prevSizeX;
+        // 跨带路径可能扩宽了多个区域，逐个还原
+        for (const c of this.sizeChanges) {
+            const area = data.areas[c.areaIndex];
+            if (area !== undefined) area.size.x = c.prevSizeX;
+        }
+        this.sizeChanges = [];
     }
 
     merge() {
@@ -888,7 +1116,8 @@ export class CreateBeltLineCommand implements Command {
  */
 export class InsertBeltLineCommand implements Command {
     private added = 0;
-    private prevSizeX = 0;
+    /** 被扩宽区域的原始宽度（跨带路径会写到多个区域，逐个还原） */
+    private sizeChanges: { areaIndex: number; prevSizeX: number }[] = [];
     /** 原下游（可能被接回或断开）；null = 目标格输出指向建筑（已拒绝，不会走到） */
     private oldDown: BlueprintBuilding | null = null;
     private reconnected = false;
@@ -912,9 +1141,11 @@ export class InsertBeltLineCommand implements Command {
         private readonly belts: BlueprintBuilding[],
         /** 被点选的中间格 */
         private readonly target: BlueprintBuilding,
-        /** 整条带所属区域（与目标格一致） */
+        /** 首格（目标格）所属区域；跨带的新增格由 `areas` 逐节点指派 */
         private readonly areaIndex: number,
-        private readonly gridSize = ROOT_GRID_SIZE
+        private readonly gridSize = ROOT_GRID_SIZE,
+        /** 跨带参数：逐节点区域指派 + 各区域画布原点（缺省整条同区域，兼容旧调用） */
+        private readonly areas: BeltLineAreas = {}
     ) {}
 
     do(data: BlueprintData): void {
@@ -922,11 +1153,21 @@ export class InsertBeltLineCommand implements Command {
         this.oldDown = null;
         this.reconnected = false;
         this.portDirChanges = [];
+        this.sizeChanges = [];
         if (this.belts.length < 2) return; // 只有目标格自己 → 没有新线路
-        const area = data.areas[this.areaIndex];
-        if (area === undefined)
+        // 逐节点区域：新线路越出目标带的部分由编辑器按带拆组后指派
+        const areaOf = (i: number): number =>
+            this.areas.areaAssignments?.[i] ?? this.areaIndex;
+        const turnOf = (areaIndex: number): number => {
+            if (areaIndex === this.areaIndex) return this.gridSize;
+            const area = data.areas[areaIndex];
+            return area !== undefined
+                ? areaGridSize(area.areaSegments)
+                : this.gridSize;
+        };
+        // 首格（目标格）所在区域必须存在：旧版在 do 开头就校验，这里保持同等约束
+        if (data.areas[this.areaIndex] === undefined)
             throw new Error("Placement area not found on canvas");
-        this.prevSizeX = area.size.x;
 
         const byIndex = new Map<number, BlueprintBuilding>();
         for (const b of data.buildings) byIndex.set(b.index, b);
@@ -954,13 +1195,21 @@ export class InsertBeltLineCommand implements Command {
         const existing = new Map<string, BlueprintBuilding>();
         for (const b of data.buildings) {
             if (isBelt(b))
-                existing.set(occupancyKey(b, byIndex, this.gridSize), b);
+                existing.set(occupancyKey(b, byIndex, turnOf(b.areaIndex)), b);
         }
         for (let i = 1; i < this.belts.length; i++) {
             const b = this.belts[i];
-            if (existing.has(occupancyKey(b, byIndex, this.gridSize)))
+            const checkArea = data.areas[areaOf(i)];
+            if (checkArea === undefined)
+                throw new Error("Placement area not found on canvas");
+            if (
+                existing.has(occupancyKey(b, byIndex, turnOf(areaOf(i))))
+            )
                 throw new Error("插入位置已有传送带");
-            if (b.localOffset[0].y < 0 || b.localOffset[0].y >= area.size.y)
+            if (
+                b.localOffset[0].y < 0 ||
+                b.localOffset[0].y >= checkArea.size.y
+            )
                 throw new Error("Placement outside the latitude band");
         }
 
@@ -977,14 +1226,20 @@ export class InsertBeltLineCommand implements Command {
         // 入库（首格 = 目标格本身，复用不新增）
         for (let i = 1; i < this.belts.length; i++) {
             const b = this.belts[i];
-            b.areaIndex = this.areaIndex;
+            const areaIndex = areaOf(i);
+            b.areaIndex = areaIndex;
+            const owner = data.areas[areaIndex];
+            if (owner === undefined)
+                throw new Error("Placement area not found on canvas");
+            if (!this.sizeChanges.some((c) => c.areaIndex === areaIndex))
+                this.sizeChanges.push({ areaIndex, prevSizeX: owner.size.x });
             b.index = data.buildings.length;
             data.buildings.push(b);
             byIndex.set(b.index, b);
-            existing.set(occupancyKey(b, byIndex, this.gridSize), b);
+            existing.set(occupancyKey(b, byIndex, turnOf(areaIndex)), b);
             this.added++;
-            if (b.localOffset[0].x < 0 || b.localOffset[0].x >= area.size.x)
-                area.size.x = Math.floor(b.localOffset[0].x) + 1;
+            if (b.localOffset[0].x < 0 || b.localOffset[0].x >= owner.size.x)
+                owner.size.x = Math.floor(b.localOffset[0].x) + 1;
         }
         // 线路串联：首格就是目标格本身（复用，不新增）→ 直接改写它的输出；
         // 其余新格依次串到下一格
@@ -995,17 +1250,25 @@ export class InsertBeltLineCommand implements Command {
             this.belts[i].outputToSlot = 1;
         }
         // 末端：已绑定建筑口（光标停在口上）→ 保留绑定并同步站口方向；
-        // 否则与原下游相邻 → 接回（绕行）；再否则断开（新线路末格终结）
+        // 否则与原下游相邻 → 接回（绕行）；再否则断开（新线路末格终结）。
+        // 相邻判定：同区域按局部格距离（旧行为）；跨区域（跨纬度带）按绝对位置。
         const last = this.belts[this.belts.length - 1];
         const lastTarget =
             last.outputObjIdx >= 0 ? byIndex.get(last.outputObjIdx) : undefined;
         const lastIsPortEnd = lastTarget !== undefined && !isBelt(lastTarget);
         this.reconnected =
             !lastIsPortEnd &&
-            Math.hypot(
-                last.localOffset[0].x - down.localOffset[0].x,
-                last.localOffset[0].y - down.localOffset[0].y
-            ) < 1.5;
+            (last.areaIndex === down.areaIndex
+                ? Math.hypot(
+                      last.localOffset[0].x - down.localOffset[0].x,
+                      last.localOffset[0].y - down.localOffset[0].y
+                  ) < 1.5
+                : adjacentAcrossAreas(
+                      last,
+                      this.areas.origins?.[last.areaIndex],
+                      down,
+                      this.areas.origins?.[down.areaIndex]
+                  ));
         if (this.reconnected) {
             last.outputObjIdx = down.index;
             last.outputToSlot = 1;
@@ -1044,12 +1307,26 @@ export class InsertBeltLineCommand implements Command {
         );
         this.target.yaw = [targetYaw, targetYaw];
         if (this.reconnected) {
+            // 接回时原下游的进入方向变了：last 换到下游自己的格坐标系再算平分角
+            // （跨区域时两条带的局部格不能直接比，按绝对位置换算）
+            const lastOrigin = this.areas.origins?.[last.areaIndex];
+            const downOrigin = this.areas.origins?.[down.areaIndex];
+            const lastInDownFrame =
+                last.areaIndex === down.areaIndex || lastOrigin === undefined
+                    ? last.localOffset[0]
+                    : downOrigin !== undefined
+                    ? absToLocal(
+                          downOrigin,
+                          localToAbs(lastOrigin, last.localOffset[0])
+                      )
+                    : last.localOffset[0];
             const downYaw = cellYaw(
-                last.localOffset[0],
+                lastInDownFrame,
                 succOf(down)?.localOffset[0] ?? null,
                 down.localOffset[0],
                 down.yaw[0],
-                this.gridSize
+                // 下游格可能已在另一条带（此前跨带铺出来的链路）——按它自己区域的格宽算
+                turnOf(down.areaIndex)
             );
             down.yaw = [downYaw, downYaw];
         }
@@ -1073,8 +1350,12 @@ export class InsertBeltLineCommand implements Command {
         this.target.outputOffset = this.targetPrev.outputOffset;
         if (this.reconnected && this.oldDown !== null)
             this.oldDown.yaw = [this.downPrevYaw[0], this.downPrevYaw[1]];
-        const area = data.areas[this.areaIndex];
-        if (area !== undefined) area.size.x = this.prevSizeX;
+        // 跨带路径可能扩宽了多个区域，逐个还原
+        for (const c of this.sizeChanges) {
+            const area = data.areas[c.areaIndex];
+            if (area !== undefined) area.size.x = c.prevSizeX;
+        }
+        this.sizeChanges = [];
     }
 
     merge() {

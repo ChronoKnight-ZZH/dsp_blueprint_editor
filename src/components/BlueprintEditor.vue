@@ -204,17 +204,21 @@ import {
 import {
     ROOT_GRID_SIZE,
     areaGridSize,
+    canvasBandArea,
     canvasTargetAt,
+    ensureCanvasArea,
     materializeCanvasTarget,
     planetToLocal,
 } from "@/blueprint/globe";
 import type { AreaGridOrigin, CanvasTarget } from "@/blueprint/globe";
 import { createBuilding, CreateBuildingCommand } from "@/blueprint/create";
 import {
+    adjacentAcrossAreas,
     buildBeltLine,
     collectBeltChain,
     CreateBeltLineCommand,
     InsertBeltLineCommand,
+    splitBeltPathToBands,
 } from "@/blueprint/beltLine";
 import type { BeltPathMode, BeltPortEnd } from "@/blueprint/beltLine";
 import {
@@ -1417,10 +1421,12 @@ onMounted(() => {
      *
      * 用户确认的规则：保留目标原线路不动（A→B→C→D 不变），新线路末格接到该节点，
      * 因此目标节点可以有多个上游。拒绝的情况：
-     * - 跨区域（一条带只能落在一个区域里）；
      * - 就是 A 点那条带（自己汇入自己）；
      * - A 点是**中间格**（那种情况走 {@link InsertBeltLineCommand} 的"从该格接出"模式）；
      * - 目标的下游链回到 A 点（会成环）。
+     *
+     * 跨区域（跨纬度带）的目标允许：路径按带拆组后，末格与目标物理相邻即可，
+     * `outputObjIdx` 按建筑全局 index 引用、不要求同区域（与游戏跨带蓝图的接法一致）。
      */
     const mergeTargetAt = (e: PointerCoords): BlueprintBuilding | null => {
         const queue = commandQueue.value;
@@ -1429,7 +1435,6 @@ onMounted(() => {
         if (hit === null) return null;
         const b = queue.data.buildings[hit.index];
         if (b === undefined || !isBelt(b.itemId)) return null;
-        if (b.areaIndex !== beltArea.areaIndex) return null;
         const startIdx = beltStartBuildingIndex.value;
         if (startIdx !== null) {
             const startBelt = queue.data.buildings[startIdx];
@@ -1453,18 +1458,31 @@ onMounted(() => {
         return b;
     };
     /**
-     * 汇入目标的精确格坐标（与目标带同格；用于预览/提交的路径终点）。
-     * 自由角度带的节点是分数坐标，不能取整。
+     * 汇入目标的精确格坐标，换到 A 点所在区域的坐标系（预览/提交的路径终点）。
+     * 自由角度带的节点是分数坐标，不能取整；跨带目标按物理经度比例换算
+     * （两条带的经向格数不同）。
      */
-    const mergeTargetCell = (
-        target: BlueprintBuilding,
-        gridSize: number
+    const mergeTargetPoint = (
+        target: BlueprintBuilding
     ): { x: number; y: number } => {
         const p = target.localOffset[0];
-        return {
-            x: ((p.x % gridSize) + gridSize) % gridSize,
-            y: p.y,
-        };
+        const origin =
+            beltArea !== null && b.value !== null
+                ? b.value.pos.areas[target.areaIndex]
+                : undefined;
+        if (
+            origin === undefined ||
+            beltArea === null ||
+            target.areaIndex === beltArea.areaIndex
+        ) {
+            // 同区域（或区域原点未知）：沿用旧规则，把 x 回绕到 0..turn
+            const turn =
+                beltArea !== null
+                    ? areaGridSize(beltArea.origin.segment)
+                    : ROOT_GRID_SIZE;
+            return { x: ((p.x % turn) + turn) % turn, y: p.y };
+        }
+        return convertLocal({ x: p.x, y: p.y }, origin, beltArea.origin);
     };
     /**
      * 放置建筑。
@@ -1802,13 +1820,13 @@ onMounted(() => {
             return;
         const target = placementTargetAt(e, true);
         if (target === null) return;
-        // 终点换算到"本条带所在区域"的局部坐标（跨带时按物理经度搬过来，随后按带边界截断）
+        // 终点换算到"本条带所在区域"的局部坐标（跨带时按物理经度搬过来，
+        // 拆组时再换回目标所在带的局部系，物理位置一格不动）
         const cur = convertLocal(
             { x: target.x, y: target.y },
             target.origin,
             beltArea.origin
         );
-        const area = commandQueue.value?.data.areas[beltArea.areaIndex];
         const gridSize = areaGridSize(beltArea.origin.segment);
         // 插入模式（A 点是中间格，见 InsertBeltLineCommand）：新线路从**光标端**
         // 流回目标格，终点高度 = 目标带高度、起点高度 = 建造高度（或光标口高度）
@@ -1827,75 +1845,96 @@ onMounted(() => {
         const mergeTarget = inserting ? null : mergeTargetAt(e);
         const endPoint =
             mergeTarget !== null
-                ? mergeTargetCell(mergeTarget, gridSize)
+                ? mergeTargetPoint(mergeTarget)
                 : cur;
         const endZ =
             mergeTarget !== null
                 ? mergeTarget.localOffset[0].z
                 : placement.beltZ;
         // 口不再按高度过滤：口高度与终点高度不同时由 buildBeltLine 自动生成坡度
-        const endPort = inserting || mergeTarget !== null ? null : portEndAt(e);
-        const startPort = inserting ? portEndAt(e) : beltStartPort;
+        // 跨带的建筑口先换到 A 点区域坐标系（口法线的经向分量按格宽比例缩放）
+        const cursorPort = portEndAt(e);
+        const endPort =
+            inserting || mergeTarget !== null || cursorPort === null
+                ? null
+                : portInBeltFrame(cursorPort);
+        const startPort =
+            inserting && cursorPort !== null
+                ? portInBeltFrame(cursorPort)
+                : beltStartPort;
 
         // latFirst / lonFirst / straight：统一用六边形节点 + 白色连线预览，
         // 与落位共用同一套路径构造（straight 现在是自由角度直线，节点可为分数）。
         // 起点/终点接建筑口时预览也会贴到口上。
         // 插入模式丢弃目标格本身（目标格已被占用，插入命令会把末格接回它）；
         // 汇入模式同理：末格停在目标节点前，输出指向目标节点。
-        const previewBelts = clipBeltPath(
-            inserting
-                ? buildBeltLine(
-                      itemId,
-                      modelIndex,
-                      cur,
-                      p0,
-                      placement.yaw,
-                      beltPathMode,
-                      startPort,
-                      endPort,
-                      gridSize,
-                      beltStartZ,
-                      placement.beltZ,
-                      beltStartTilt.value,
-                      placement.beltTilt
-                  ).slice(0, -1)
-                : mergeTarget !== null
-                ? buildBeltLine(
-                      itemId,
-                      modelIndex,
-                      p0,
-                      endPoint,
-                      placement.yaw,
-                      beltPathMode,
-                      startPort,
-                      null,
-                      gridSize,
-                      endZ,
-                      beltStartZ,
-                      placement.beltTilt,
-                      beltStartTilt.value
-                  ).slice(0, -1)
-                : buildBeltLine(
-                      itemId,
-                      modelIndex,
-                      p0,
-                      endPoint,
-                      placement.yaw,
-                      beltPathMode,
-                      startPort,
-                      endPort,
-                      gridSize,
-                      placement.beltZ,
-                      beltStartZ,
-                      placement.beltTilt,
-                      beltStartTilt.value
-                  ),
-            area
+        // 路径越出 A 点所在带时不再截断：按纬度带拆组，跨带部分用相邻带的区域原点。
+        const built = inserting
+            ? buildBeltLine(
+                  itemId,
+                  modelIndex,
+                  cur,
+                  p0,
+                  placement.yaw,
+                  beltPathMode,
+                  startPort,
+                  endPort,
+                  gridSize,
+                  beltStartZ,
+                  placement.beltZ,
+                  beltStartTilt.value,
+                  placement.beltTilt
+              ).slice(0, -1)
+            : mergeTarget !== null
+            ? buildBeltLine(
+                  itemId,
+                  modelIndex,
+                  p0,
+                  endPoint,
+                  placement.yaw,
+                  beltPathMode,
+                  startPort,
+                  null,
+                  gridSize,
+                  endZ,
+                  beltStartZ,
+                  placement.beltTilt,
+                  beltStartTilt.value
+              ).slice(0, -1)
+            : buildBeltLine(
+                  itemId,
+                  modelIndex,
+                  p0,
+                  endPoint,
+                  placement.yaw,
+                  beltPathMode,
+                  startPort,
+                  endPort,
+                  gridSize,
+                  placement.beltZ,
+                  beltStartZ,
+                  placement.beltTilt,
+                  beltStartTilt.value
+              );
+        const groups = previewBeltGroups(built);
+        if (groups === null) return;
+        // 跨带预览：每个节点用它所在带的区域原点定位（没建区域的带用规范虚拟原点）。
+        // `syntheticPos` 只含一个区域（下标 0），而跨带节点的 `areaIndex` 是真实下标
+        // 或 -1（该带尚无区域），`calcBuildingTrans` 会按 `areaIndex` 取 `areas[...]`，
+        // 必须把预览用 belt 的区域下标归一为 0，否则抛"引用了不存在的区域"。
+        const previewNodes = groups.flatMap((group) =>
+            group.belts.map((belt) => ({
+                belt: belt.areaIndex === 0 ? belt : { ...belt, areaIndex: 0 },
+                origin: group.origin,
+            }))
         );
-        const n = Math.min(previewBelts.length, BELT_PREVIEW_CAP);
-        const pos = syntheticPos(beltArea.origin);
+        const n = Math.min(previewNodes.length, BELT_PREVIEW_CAP);
         for (let i = 0; i < n; i++) {
-            const t = calcBuildingTrans(PLANET_RADIUS, pos, previewBelts[i])[0];
+            const t = calcBuildingTrans(
+                PLANET_RADIUS,
+                syntheticPos(previewNodes[i].origin),
+                previewNodes[i].belt
+            )[0];
             beltPreviewM.multiplyMatrices(t, beltLift);
             beltPreviewMesh.setMatrixAt(i, beltPreviewM);
             beltCellPos[i].setFromMatrixPosition(t);
@@ -1910,16 +1949,16 @@ onMounted(() => {
         if (n > 0) {
             const t0 = calcBuildingTrans(
                 PLANET_RADIUS,
-                pos,
-                previewBelts[0]
+                syntheticPos(previewNodes[0].origin),
+                previewNodes[0].belt
             )[0];
             beltPreviewM.multiplyMatrices(t0, beltLift);
             beltEndMarkerMesh.setMatrixAt(0, beltPreviewM);
             if (n > 1) {
                 const t1 = calcBuildingTrans(
                     PLANET_RADIUS,
-                    pos,
-                    previewBelts[n - 1]
+                    syntheticPos(previewNodes[n - 1].origin),
+                    previewNodes[n - 1].belt
                 )[0];
                 beltPreviewM.multiplyMatrices(t1, beltLift);
                 beltEndMarkerMesh.setMatrixAt(1, beltPreviewM);
@@ -1974,21 +2013,98 @@ onMounted(() => {
         return beltPathMode;
     };
     /**
-     * 传送带只能落在**一条纬度带**里（一个建筑只有一个 `areaIndex`）：
-     * 路径越出该带的行范围就在边界处截断，与"格已被占用"同样处理，老线路不受影响。
+     * 传送带路径按纬度带拆组（预览用）：越出 A 点所在带的部分落到相邻带的区域里，
+     * 还没建区域的带用规范虚拟原点 —— 提交时补建出的区域与虚拟原点完全一致
+     * （见 `@/blueprint/globe` 的画布约定），所以预览与落位不会错开。
      */
-    const clipBeltPath = (
-        belts: BlueprintBuilding[],
-        area: { size: { x: number; y: number } } | undefined
-    ): BlueprintBuilding[] => {
-        if (area === undefined) return belts;
-        const out: BlueprintBuilding[] = [];
-        for (const belt of belts) {
-            const y = belt.localOffset[0].y;
-            if (y < 0 || y >= area.size.y) break;
-            out.push(belt);
+    const previewBeltGroups = (belts: BlueprintBuilding[]) => {
+        const queue = commandQueue.value;
+        if (queue === null || b.value === null || beltArea === null) return null;
+        return splitBeltPathToBands(
+            belts,
+            beltArea.origin,
+            beltArea.areaIndex,
+            (band) => canvasBandArea(queue.data, b.value!.pos, band)
+        );
+    };
+    /**
+     * 传送带路径按纬度带拆组（提交用）：
+     *
+     * 1. 先按虚拟原点拆出路径涉及哪些带（顺便完成越出星球的截断）；
+     * 2. 逐带 `ensureCanvasArea` 补建区域（画布扩张，不进撤销栈，与普通放置的
+     *    `materializeTarget` 同一套；画布下已有区域都是规范整带，不会被挪动）；
+     * 3. 重新解算区域定位，用**真实原点**再拆一遍 —— 保证预览的截断判定、
+     *    提交的区域归属、渲染定位用同一套"物理行 → 带"映射。
+     *
+     * 返回拍平的节点列表（顺序 = 行进顺序）+ 与之同序的区域指派 + 区域原点表
+     * （命令层做跨带相邻 / 汇入判定用）。返回 null = 有带补建失败，调用方放弃整条。
+     */
+    const commitBeltGroups = (
+        belts: BlueprintBuilding[]
+    ): {
+        belts: BlueprintBuilding[];
+        areaAssignments: number[];
+        origins: (AreaGridOrigin | undefined)[];
+    } | null => {
+        const queue = commandQueue.value;
+        if (queue === null || b.value === null || beltArea === null) return null;
+        const planned = splitBeltPathToBands(
+            belts,
+            beltArea.origin,
+            beltArea.areaIndex,
+            (band) => canvasBandArea(queue.data, b.value!.pos, band)
+        );
+        for (const group of planned) {
+            if (group.areaIndex < 0) ensureCanvasArea(queue.data, group.band);
         }
-        return out;
+        // 补建可能加高/挪动已有区域（`ensureCanvasArea` 会补偿建筑坐标，绝对位置不变），
+        // 区域定位要重新解算，不能沿用补建前的 `b.value.pos`
+        const pos = findPosForAreas(queue.data.areas, PLANET_SEGMENT);
+        const groups = splitBeltPathToBands(
+            belts,
+            beltArea.origin,
+            beltArea.areaIndex,
+            (band) => {
+                const hit = canvasBandArea(queue.data, pos, band);
+                return hit.areaIndex >= 0 ? hit : null;
+            }
+        );
+        if (groups.some((group) => group.areaIndex < 0)) return null;
+        const flattened: BlueprintBuilding[] = [];
+        const areaAssignments: number[] = [];
+        const origins: (AreaGridOrigin | undefined)[] = [];
+        for (const group of groups) {
+            origins[group.areaIndex] = group.origin;
+            for (const belt of group.belts) {
+                flattened.push(belt);
+                areaAssignments.push(group.areaIndex);
+            }
+        }
+        return { belts: flattened, areaAssignments, origins };
+    };
+    /**
+     * 建筑口换到 A 点所在区域的坐标系：`buildBeltLine` 只认 A 点区域一种局部系，
+     * 跨带的口必须先把坐标按物理经度搬过来，口法线的经向分量也要按两条带的
+     * 格宽比例缩放（一个"那边"的格 = 这边 0.8 个格之类）。同区域的口原样返回。
+     */
+    const portInBeltFrame = (port: BeltPortEnd): BeltPortEnd => {
+        if (beltArea === null || b.value === null) return port;
+        if (port.building.areaIndex === beltArea.areaIndex) return port;
+        const origin = b.value.pos.areas[port.building.areaIndex];
+        if (origin === undefined) return port;
+        const p = convertLocal(
+            { x: port.point.x, y: port.point.y },
+            origin,
+            beltArea.origin
+        );
+        return {
+            ...port,
+            point: { x: p.x, y: p.y, z: port.point.z },
+            nx:
+                (port.nx * areaGridSize(origin.segment)) /
+                areaGridSize(beltArea.origin.segment),
+            ny: port.ny,
+        };
     };
     /** 点击 B 点：提交整条传送带（一次撤销）。仅在放置成功后清空 A 点。 */
     const commitBeltLine = (e: PointerCoords) => {
@@ -1999,16 +2115,12 @@ onMounted(() => {
         const modelIndex = placement.selectedModelIndex;
         if (!queue || !start || belt === null || itemId === null || modelIndex === null)
             return;
-        const area = queue.data.areas[belt.areaIndex];
-        if (area === undefined) return;
-        // 建筑口必须属于本条带所在区域（一条带 = 一个区域，跨区域的口无法用单条带表示）。
-        // 口高度与终点高度不一致时不再放弃绑定：buildBeltLine 会自动生成坡度爬升。
+        // 终点建筑口：跨带也允许绑定（口换到 A 点区域坐标系后参与铺线，
+        // 拆组后末端节点落在口所在的带）。口高度与终点高度不一致时不再放弃绑定：
+        // buildBeltLine 会自动生成坡度爬升。
         const hoveredEndPort = portEndAt(e);
         const endPort =
-            hoveredEndPort !== null &&
-            hoveredEndPort.building.areaIndex === belt.areaIndex
-                ? hoveredEndPort
-                : null;
+            hoveredEndPort === null ? null : portInBeltFrame(hoveredEndPort);
         const target = placementTargetAt(e, true);
         const end = endPort
             ? { x: Math.round(endPort.point.x), y: Math.round(endPort.point.y) }
@@ -2038,7 +2150,7 @@ onMounted(() => {
             isBelt(insertTarget.itemId) &&
             insertTarget.outputObjIdx >= 0
         ) {
-            const insertBelts = clipBeltPath(
+            const insertSplit = commitBeltGroups(
                 buildBeltLine(
                     itemId,
                     modelIndex,
@@ -2053,10 +2165,13 @@ onMounted(() => {
                     beltStartZ,
                     placement.beltTilt,
                     beltStartTilt.value
-                ),
-                area
+                )
             );
-            if (insertBelts.length < 2) {
+            if (insertSplit === null) {
+                showHint("铺带失败：无法创建该纬度带的区域");
+                return;
+            }
+            if (insertSplit.belts.length < 2) {
                 showHint("铺带失败：没有可放置的传送带格");
                 return;
             }
@@ -2066,14 +2181,22 @@ onMounted(() => {
                 showHint("该传送带已接入建筑口，无法在此插入");
                 return;
             }
-            const lastNew = insertBelts[insertBelts.length - 1];
-            // 末端接建筑口（endPort 非空）时不存在"断开原下游"的问题
+            const lastNew = insertSplit.belts[insertSplit.belts.length - 1];
+            // 末端接建筑口（endPort 非空）时不存在"断开原下游"的问题；
+            // 跨带时两条带的局部格不能直接比距离，按绝对位置判物理相邻
             const reconnect =
-                endPort === null &&
-                Math.hypot(
-                    lastNew.localOffset[0].x - oldDown.localOffset[0].x,
-                    lastNew.localOffset[0].y - oldDown.localOffset[0].y
-                ) < 1.5;
+                endPort !== null ||
+                (lastNew.areaIndex === oldDown.areaIndex
+                    ? Math.hypot(
+                          lastNew.localOffset[0].x - oldDown.localOffset[0].x,
+                          lastNew.localOffset[0].y - oldDown.localOffset[0].y
+                      ) < 1.5
+                    : adjacentAcrossAreas(
+                          lastNew,
+                          insertSplit.origins[lastNew.areaIndex],
+                          oldDown,
+                          b.value!.pos.areas[oldDown.areaIndex]
+                      ));
             beltStart = null;
             beltStartPort = null;
             beltStartZ = 0;
@@ -2085,10 +2208,14 @@ onMounted(() => {
             try {
                 queue.push(
                     new InsertBeltLineCommand(
-                        insertBelts,
+                        insertSplit.belts,
                         insertTarget,
                         belt.areaIndex,
-                        gridSize
+                        gridSize,
+                        {
+                            areaAssignments: insertSplit.areaAssignments,
+                            origins: insertSplit.origins,
+                        }
                     )
                 );
                 if (!reconnect)
@@ -2107,12 +2234,12 @@ onMounted(() => {
         // 目标原线路完全不动、允许多个上游 —— 与"末格续建""中间格插入"互斥。
         const mergeTarget = mergeTargetAt(e);
         if (mergeTarget !== null) {
-            const mergeBelts = clipBeltPath(
+            const mergeSplit = commitBeltGroups(
                 buildBeltLine(
                     itemId,
                     modelIndex,
                     start,
-                    mergeTargetCell(mergeTarget, gridSize),
+                    mergeTargetPoint(mergeTarget),
                     placement.yaw,
                     beltPathMode,
                     startPort,
@@ -2122,10 +2249,13 @@ onMounted(() => {
                     beltStartZ,
                     placement.beltTilt,
                     beltStartTilt.value
-                ).slice(0, -1),
-                area
+                ).slice(0, -1)
             );
-            if (mergeBelts.length === 0) {
+            if (mergeSplit === null) {
+                showHint("铺带失败：无法创建该纬度带的区域");
+                return;
+            }
+            if (mergeSplit.belts.length === 0) {
                 showHint("铺带失败：没有可放置的传送带格");
                 return;
             }
@@ -2139,12 +2269,16 @@ onMounted(() => {
             hideBeltPreview();
             try {
                 const cmd = new CreateBeltLineCommand(
-                    mergeBelts,
+                    mergeSplit.belts,
                     startPort,
                     null,
                     belt.areaIndex,
                     gridSize,
-                    mergeTarget
+                    mergeTarget,
+                    {
+                        areaAssignments: mergeSplit.areaAssignments,
+                        origins: mergeSplit.origins,
+                    }
                 );
                 queue.push(cmd);
                 if (!cmd.merged)
@@ -2154,7 +2288,7 @@ onMounted(() => {
             }
             return;
         }
-        const belts = clipBeltPath(
+        const split = commitBeltGroups(
             buildBeltLine(
                 itemId,
                 modelIndex,
@@ -2169,10 +2303,13 @@ onMounted(() => {
                 beltStartZ,
                 placement.beltTilt,
                 beltStartTilt.value
-            ),
-            area
+            )
         );
-        if (belts.length === 0) {
+        if (split === null) {
+            showHint("铺带失败：无法创建该纬度带的区域");
+            return;
+        }
+        if (split.belts.length === 0) {
             showHint("铺带失败：没有可放置的传送带格");
             return;
         }
@@ -2187,11 +2324,16 @@ onMounted(() => {
         try {
             queue.push(
                 new CreateBeltLineCommand(
-                    belts,
+                    split.belts,
                     startPort,
                     endPort,
                     belt.areaIndex,
-                    gridSize
+                    gridSize,
+                    null,
+                    {
+                        areaAssignments: split.areaAssignments,
+                        origins: split.origins,
+                    }
                 )
             );
         } catch {

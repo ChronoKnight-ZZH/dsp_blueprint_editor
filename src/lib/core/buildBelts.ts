@@ -68,6 +68,8 @@ export function buildBelts(
         type BeltLink = {
             source: number;
             target: number;
+            creationOrder: number;
+            outputToSlot: number;
             start: Vector3;
             end: Vector3;
             tangent: Vector3;
@@ -162,7 +164,8 @@ export function buildBelts(
         const outgoing = new Map<number, BeltLink[]>();
 
         // 先收集连接图。带段起点和终点分别读取两端节点的最终矩阵姿态。
-        for (const belt of belts) {
+        for (let beltOrder = 0; beltOrder < belts.length; beltOrder++) {
+            const belt = belts[beltOrder];
             if (belt.outputObjIdx < 0) continue;
             const target = transforms[belt.outputObjIdx];
             if (target === undefined || target[0] === undefined) continue;
@@ -177,6 +180,10 @@ export function buildBelts(
             const edge: BeltLink = {
                 source: belt.index,
                 target: belt.outputObjIdx,
+
+                creationOrder: beltOrder,
+                outputToSlot: belt.outputToSlot,
+
                 start: p1.clone(),
                 end: p2.clone(),
                 tangent,
@@ -960,10 +967,12 @@ export function buildBelts(
                     return { center, normal, side };
                 };
 
-                // 只有真正的物理末端才生成半圆端帽。
-                // 普通连接节点、T 字节点和多分支节点均不生成端帽。
+                // 只有真正的物理末端（该节点只有这一条带）才生成半圆端帽。
+                // 直线、转弯、T 字与多分支连接节点一律不生成：
+                // 端帽会盖住交汇区，并与补面、边框、护栏重叠。
                 const startCap = getNodeDegree(edge.source) === 1;
                 const endCap = getNodeDegree(edge.target) === 1;
+
                 const startRadius = startSideOffset.length();
                 const endRadius = endSideOffset.length();
 

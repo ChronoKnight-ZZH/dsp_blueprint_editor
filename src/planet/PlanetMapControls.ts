@@ -173,6 +173,9 @@ export class PlanetMapControls extends EventDispatcher<{
             // 窗口整个失焦时浏览器根本不派发 keyup，再用 blur / visibilitychange 清空。
             window.addEventListener("keyup", this.onWindowKeyUp);
             window.addEventListener("blur", this.onWindowBlur);
+            // 原生右键菜单会抢走键盘焦点且不派发 blur / keyup，只能靠 contextmenu 提前清键。
+            // 用冒泡阶段（非 capture）：页面自己 preventDefault 的右键（画布旋转/剔除）不算弹菜单。
+            window.addEventListener("contextmenu", this.onWindowContextMenu);
             document.addEventListener("visibilitychange", this.onVisibilityChange);
             this.keyFallbackBound = true;
         }
@@ -559,6 +562,10 @@ export class PlanetMapControls extends EventDispatcher<{
         if (this.keyFallbackBound) {
             window.removeEventListener("keyup", this.onWindowKeyUp);
             window.removeEventListener("blur", this.onWindowBlur);
+            window.removeEventListener(
+                "contextmenu",
+                this.onWindowContextMenu
+            );
             document.removeEventListener(
                 "visibilitychange",
                 this.onVisibilityChange
@@ -905,6 +912,15 @@ export class PlanetMapControls extends EventDispatcher<{
 
     private onWindowBlur = () => {
         this.resetKeys();
+    };
+
+    /**
+     * 右键菜单兜底：原生菜单弹出后页面收不到 keyup（菜单拿走键盘焦点且不触发 blur），
+     * 长按 WASD 会永久停在按下态。冒泡阶段检查 `defaultPrevented`，
+     * 只对真正会弹菜单的右键清键；画布上被 preventDefault 的右键（旋转/剔除）不受影响。
+     */
+    private onWindowContextMenu = (event: Event) => {
+        if (!event.defaultPrevented) this.resetKeys();
     };
 
     private onVisibilityChange = () => {

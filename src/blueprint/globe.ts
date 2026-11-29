@@ -237,6 +237,33 @@ export function canvasTargetAt(
 }
 
 /**
+ * 某条纬度带在画布上的区域：已有同段数、盖住整条带的区域 → 用它的真实原点；
+ * 还没有 → 返回规范布局的虚拟原点（`areaIndex = -1`），提交前先 `ensureCanvasArea` 补建。
+ *
+ * 与 `canvasTargetAt` 的区别：按**带**而不是按行查。跨带传送带路径按带拆组时
+ * （见 `@/blueprint/beltLine` 的 `splitBeltPathToBands`），路径还不知道会落在带内
+ * 哪一行，先要拿到每条带的区域与原点。预览与提交必须用它保证同一套映射。
+ */
+export function canvasBandArea(
+    bp: BlueprintData,
+    pos: PositionedBlueprint,
+    band: PlanetBand
+): { origin: AreaGridOrigin; areaIndex: number } {
+    for (let i = 0; i < bp.areas.length; i++) {
+        const area = bp.areas[i];
+        if (area.areaSegments !== band.segment) continue;
+        const origin = pos.areas[i];
+        if (origin === undefined) continue;
+        if (
+            band.rowLo >= origin.latitude &&
+            band.rowHi < origin.latitude + area.size.y
+        )
+            return { origin, areaIndex: i };
+    }
+    return { origin: canvasOrigin(band), areaIndex: -1 };
+}
+
+/**
  * 把某个区域的纬度平移到 `newLat`，并让它的建筑、子区域保持**绝对位置不变**：
  * 建筑局部 y 反向平移，直接子区域的锚点同步反向平移。
  * 只对根区域之外（`parentIndex >= 0`）的区域有意义 —— 根区域的纬度由 `size.y` 反推。
