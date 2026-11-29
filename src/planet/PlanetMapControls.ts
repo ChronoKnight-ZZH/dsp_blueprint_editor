@@ -8,6 +8,11 @@ import {
     Vector3,
 } from "three";
 
+import {
+    resolveCameraAction,
+    type InputBindings,
+} from "@/render/inputBindings";
+
 enum STATE {
     NONE,
     ROTATE,
@@ -22,7 +27,7 @@ enum STATE {
 const EPS = 0.000001;
 const DEG2RAD = Math.PI / 180;
 
-/** 入场姿态：由外部通过 setHome() 给出，reset() / N 键回到这里 */
+/** 可选入场姿态：由外部通过 setHome() 给出；未设置时 reset() / N 键回到 2R 全局视角 */
 export interface CameraHome {
     /** 球面上的单位方向向量（锚点 / 当地法线） */
     anchor: Vector3;
@@ -115,12 +120,21 @@ export class PlanetMapControls extends EventDispatcher<{
     /** 拖拽死区（css 像素）：位移小于它按点击处理，避免单击时抖一下视角 */
     dragThreshold = 3;
 
-    /** 左键平移、右键旋转；中键不承担任何操作（缩放只走滚轮） */
+    /** 未注入 `bindings` 时的回退映射：左键平移、右键旋转、中键无操作（缩放只走滚轮） */
     mouseButtons = {
         LEFT: MOUSE.PAN,
         MIDDLE: -1 as MOUSE,
         RIGHT: MOUSE.ROTATE,
     };
+
+    /**
+     * 键鼠绑定（编辑器「键鼠操作」设置注入）。
+     *
+     * 非 null 时**优先于** `mouseButtons`：按下哪个键做什么都由绑定表决定，
+     * 修饰键不匹配则该键不动作。滚轮滚动始终是缩放，不受绑定影响。
+     * 库侧不注入（保持 null），行为沿用 `mouseButtons` 的默认三键映射。
+     */
+    bindings: InputBindings | null = null;
 
     /** 触屏：单指平移（同左键）；双指开合缩放 + 双指拖动旋转（同右键） */
     touches = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
@@ -137,6 +151,8 @@ export class PlanetMapControls extends EventDispatcher<{
 
         this.domElement.addEventListener("pointerdown", this.onPointerDown);
         this.domElement.addEventListener("pointercancel", this.onPointerCancel);
+        this.domElement.addEventListener("mousedown", this.onBlockMiddleDefault);
+        this.domElement.addEventListener("auxclick", this.onBlockMiddleDefault);
         this.domElement.addEventListener("wheel", this.onMouseWheel, {
             passive: false,
         });
@@ -208,11 +224,11 @@ export class PlanetMapControls extends EventDispatcher<{
     }
 
     /**
-     * 重置视角（合并后统一实现，两种模式共用）：
-     *  - **编辑器**：调用过 `setHome` 时回到入场姿态（俯仰 + 锚在图纸质心），
-     *    即「预览蓝图替换」/ 按 N 键的行为；
-     *  - **库**：无 `home` 时按 `distance`（相机到**球心**的距离）回到正上方俯视，
-     *    `RenderCore.reset(2 * PLANET_RADIUS)` 走这一支。
+     * 重置视角（编辑器与库共用同一支）：
+     *  - **未设置 `home`**：按 `distance`（相机到**球心**的距离）回到 +Z 正上方俯瞰。
+     *    编辑器首帧 / 加载蓝图 / N 键与库 `RenderCore.resetCamera()` 都传 `2R`，
+     *    三处镜头因此完全一致；
+     *  - **调用过 `setHome`**：回到保存的入场姿态（供宿主自定义，优先级更高）。
      */
     reset(distance?: number) {
         this.dragging = false;
@@ -509,6 +525,12 @@ export class PlanetMapControls extends EventDispatcher<{
         );
         this.domElement.removeEventListener("wheel", this.onMouseWheel);
 
+        this.domElement.removeEventListener(
+            "mousedown",
+            this.onBlockMiddleDefault
+        );
+        this.domElement.removeEventListener("auxclick", this.onBlockMiddleDefault);
+
         this.domElement.removeEventListener("pointermove", this.onPointerMove);
         this.domElement.removeEventListener("pointerup", this.onPointerUp);
 
@@ -592,7 +614,9 @@ export class PlanetMapControls extends EventDispatcher<{
 
     protected handleKeyDown(event: KeyboardEvent) {
         if (event.code === "KeyN") {
-            this.reset();
+            // 与库侧 RenderCore.resetCamera() 同一入口：距球心 2R 的 +Z 俯瞰。
+            // 编辑器即使不设置 home，也能只靠控件自身完成复位。
+            this.reset(2 * this.planetRadius);
             event.preventDefault();
             return;
         }
@@ -748,18 +772,46 @@ export class PlanetMapControls extends EventDispatcher<{
         this.removePointer(event);
     };
 
+    /**
+     * 中键（按住滚轮）默认会触发 Windows 的自动滚动 / Linux 的中键粘贴。
+     *
+     * 只在「中键确实被绑成了相机动作」时拦掉默认行为；并且挂在
+     * `mousedown` / `auxclick` 而不是 `pointerdown` 上 —— cancel 掉 pointerdown 会连带
+     * 抑制 mousedown，而 `BlueprintEditor` 正靠 mousedown 记录按下位置区分点击与拖拽。
+     */
+    private onBlockMiddleDefault = (event: MouseEvent) => {
+        if (event.button !== 1) return;
+        const bindings = this.bindings;
+        if (bindings === null) return;
+        if (resolveCameraAction(bindings, 1, event) === null) return;
+        event.preventDefault();
+    };
+
     onMouseDown(event: PointerEvent) {
-        let mouseAction = -1;
-        switch (event.button) {
-            case 0:
-                mouseAction = this.mouseButtons.LEFT;
-                break;
-            case 1:
-                mouseAction = this.mouseButtons.MIDDLE;
-                break;
-            case 2:
-                mouseAction = this.mouseButtons.RIGHT;
-                break;
+        let mouseAction: MOUSE | number = -1;
+
+        if (this.bindings !== null) {
+            // 编辑器自定义绑定：按「输入 + 修饰键」查表，查不到就是无操作。
+            // 滚轮滚动走 onMouseWheel（缩放），这里只会收到「按住滚轮拖动」= 中键。
+            const action = resolveCameraAction(
+                this.bindings,
+                event.button,
+                event
+            );
+            if (action === "pan") mouseAction = MOUSE.PAN;
+            else if (action === "rotate") mouseAction = MOUSE.ROTATE;
+        } else {
+            switch (event.button) {
+                case 0:
+                    mouseAction = this.mouseButtons.LEFT;
+                    break;
+                case 1:
+                    mouseAction = this.mouseButtons.MIDDLE;
+                    break;
+                case 2:
+                    mouseAction = this.mouseButtons.RIGHT;
+                    break;
+            }
         }
 
         switch (mouseAction) {

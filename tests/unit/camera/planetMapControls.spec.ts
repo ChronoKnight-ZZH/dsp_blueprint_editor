@@ -227,4 +227,21 @@ describe('PlanetMapControls（星球地图相机）', () => {
         expect(camera.position.dot(controls.anchor))
             .toBeCloseTo(R + 1.5 + 240 * Math.sin(85 * DEG), 6);
     });
+
+    it('N 键在未 setHome 时回到距球心 2R 的 +Z 俯瞰（与库 resetCamera 一致）', () => {
+        const { camera, controls } = createControls();
+
+        anchor(controls.anchor, 0.5, 0.5, 0.7);
+        controls.viewDir.set(1, 0, 0);
+        controls.setTilt(0);
+        controls.setDistance(10);
+        controls.update();
+
+        (controls as unknown as { handleKeyDown(e: KeyboardEvent): void })
+            .handleKeyDown({ code: 'KeyN', preventDefault() { /* noop */ } } as KeyboardEvent);
+
+        expect(controls.anchor.angleTo(new Vector3(0, 0, 1))).toBeLessThan(1e-9);
+        expect(controls.tilt).toBeCloseTo(85 * DEG, 9);
+        expect(camera.position.length()).toBeCloseTo(2 * R, 6);
+    });
 });

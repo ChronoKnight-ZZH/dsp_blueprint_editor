@@ -287,6 +287,110 @@
                         </li>
                     </template>
                     <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
+                    <li class="input-settings-li">
+                        <section class="input-settings">
+                            <h3 class="input-settings-title">
+                                {{ t("键鼠操作") }}
+                            </h3>
+                            <!-- 区域一：相机 / 地图。滚轮滚动固定是缩放，
+                                 这里的「滚轮」一律指按住滚轮拖动（中键） -->
+                            <div class="input-group">
+                                <div class="input-group-title">
+                                    {{ t("相机 / 地图") }}
+                                </div>
+                                <div
+                                    v-for="row in cameraRows"
+                                    :key="row.action"
+                                    class="input-row"
+                                >
+                                    <span class="input-label">
+                                        {{ t(row.label) }}
+                                    </span>
+                                    <select
+                                        class="input-device"
+                                        v-model="row.binding.device"
+                                    >
+                                        <option
+                                            v-for="device in INPUT_DEVICES"
+                                            :key="device"
+                                            :value="device"
+                                        >
+                                            {{ t(deviceText[device]) }}
+                                        </option>
+                                    </select>
+                                    <select
+                                        class="input-modifier"
+                                        v-model="row.binding.modifier"
+                                    >
+                                        <option
+                                            v-for="modifier in INPUT_MODIFIERS"
+                                            :key="modifier"
+                                            :value="modifier"
+                                        >
+                                            {{ t(modifierText[modifier]) }}
+                                        </option>
+                                    </select>
+                                </div>
+                                <div
+                                    v-if="inputConflict"
+                                    class="settings-hint conflict"
+                                >
+                                    {{
+                                        t(
+                                            "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键"
+                                        )
+                                    }}
+                                </div>
+                                <!-- 视角灵敏度：乘在「每像素转角」上，只影响视角操作 -->
+                                <div class="sensitivity-row">
+                                    <div class="sensitivity-head">
+                                        <span class="input-label">
+                                            {{ t("视角灵敏度") }}
+                                        </span>
+                                        <span class="sensitivity-value">{{
+                                            rotateSpeedText
+                                        }}</span>
+                                    </div>
+                                    <input
+                                        type="range"
+                                        :min="rotateSpeedMin"
+                                        :max="rotateSpeedMax"
+                                        :step="rotateSpeedStep"
+                                        v-model.number="
+                                            inputSettings.rotateSpeed
+                                        "
+                                    />
+                                    <div class="slider-ticks">
+                                        <span>{{ rotateSpeedMin }}×</span>
+                                        <span>{{ rotateSpeedMax }}×</span>
+                                    </div>
+                                </div>
+                                <div class="settings-hint">
+                                    {{
+                                        t(
+                                            "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动"
+                                        )
+                                    }}
+                                </div>
+                            </div>
+                            <!-- 区域二：快捷操作（占位，后续把 R/X/N 等快捷键也纳入） -->
+                            <div class="input-group">
+                                <div class="input-group-title">
+                                    {{ t("快捷操作") }}
+                                </div>
+                                <div class="empty-hint">
+                                    {{ t("暂无可设置操作") }}
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                class="input-reset"
+                                @click="resetInputSettings"
+                            >
+                                {{ t("恢复默认") }}
+                            </button>
+                        </section>
+                    </li>
                     <li class="render-settings-li">
                         <section class="render-settings">
                             <button
@@ -583,6 +687,24 @@ import {
     captureRenderSettings,
 } from "@/render/renderSettings";
 import type { TextureChannel } from "@/render/renderSettings";
+import {
+    INPUT_DEVICES,
+    INPUT_MODIFIERS,
+    ROTATE_SPEED_MAX,
+    ROTATE_SPEED_MIN,
+    ROTATE_SPEED_STEP,
+    type CameraAction,
+    type InputBinding,
+    type InputDevice,
+    type InputModifier,
+} from "@/render/inputBindings";
+import {
+    inputBindings,
+    inputSettings,
+    hasBindingConflict,
+    persistInputSettings,
+    resetInputSettings,
+} from "@/render/inputSettings";
 // 仅用于类型标注，编译时擦除，不影响 defineAsyncComponent 的异步分包
 import type BlueprintEditorImpl from "./components/BlueprintEditor.vue";
 const BlueprintEditor = defineAsyncComponent(
@@ -625,6 +747,56 @@ const togglePin = () => {
     }
 };
 const activeTab = ref<"info" | "operations" | "stats">("info");
+
+// ---------- 键鼠操作设置 ----------
+
+/**
+ * 区域一「相机 / 地图」的两行绑定。
+ *
+ * `binding` 存的是响应式对象本身（不是拷贝），模板里的 `v-model` 才会写回
+ * `inputBindings` 并触发下面的持久化 watch。
+ */
+const cameraRows: {
+    action: CameraAction;
+    label: string;
+    binding: InputBinding;
+}[] = [
+    { action: "pan", label: "拖动操作", binding: inputBindings.pan },
+    { action: "rotate", label: "视角操作", binding: inputBindings.rotate },
+];
+
+/** 输入选项文案；「滚轮」= 按住滚轮拖动（滚轮滚动固定是缩放） */
+const deviceText: Record<InputDevice, string> = {
+    none: "不绑定",
+    left: "左键",
+    wheel: "滚轮",
+    right: "右键",
+};
+
+/** 修饰键选项文案 */
+const modifierText: Record<InputModifier, string> = {
+    none: "无",
+    ctrl: "Ctrl",
+    shift: "Shift",
+    alt: "Alt",
+};
+
+/**
+ * 视角操作灵敏度：滑条范围与步进取自 `inputBindings` 的常量，
+ * 避免 UI 与 `clampRotateSpeed()` 的夹取范围各写一份而漂移。
+ */
+const rotateSpeedMin = ROTATE_SPEED_MIN;
+const rotateSpeedMax = ROTATE_SPEED_MAX;
+const rotateSpeedStep = ROTATE_SPEED_STEP;
+
+/** 倍率文案（1 位小数，避免 1.2000000000000002 这类浮点尾巴） */
+const rotateSpeedText = computed(() => `${inputSettings.rotateSpeed.toFixed(1)}×`);
+
+/** 两个动作撞在同一「按键 + 修饰键」上 → 提示用户加修饰键 */
+const inputConflict = computed(() => hasBindingConflict());
+
+// 键鼠设置：改动立即写入 localStorage，且对相机立即生效（无需重新导入蓝图）
+watch(inputSettings, () => persistInputSettings(), { deep: true });
 
 // ---------- 渲染高级设置 ----------
 const advancedOpen = ref(false);
@@ -2021,6 +2193,93 @@ ul.operations > li.render-settings-li {
     }
 }
 
+/* ---------- 键鼠操作设置 ---------- */
+ul.operations > li.input-settings-li {
+    padding: 2px 0;
+}
+
+.input-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px 10px 10px;
+    font-size: 0.9rem;
+}
+
+.input-settings-title {
+    margin: 2px 0 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-left: 10px;
+    border-left: 2px solid rgba(100, 160, 220, 0.5);
+}
+
+.input-group-title {
+    font-size: 0.8rem;
+    color: #9ec4e8;
+}
+
+/* 一行 = 动作名 + 按键 + 修饰键，用 grid 对齐两个下拉 */
+.input-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.input-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.input-row select {
+    width: auto;
+    min-width: 52px;
+    padding: 1px 4px;
+    color: inherit;
+}
+
+.input-row .input-device {
+    min-width: 70px;
+}
+
+.input-settings .settings-hint.conflict {
+    color: #ff8f8f;
+}
+
+/* 视角灵敏度：标题行（名称 + 当前倍率）+ 滑条 + 两端刻度，整块归到区域一里 */
+.sensitivity-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    input[type="range"] {
+        width: 100%;
+        margin: 0;
+        accent-color: #64a0dc;
+    }
+}
+
+.sensitivity-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sensitivity-value {
+    flex: none;
+    font-size: 0.78rem;
+    color: #9ec4e8;
+}
+
 /* ---------- 离线模型包 ---------- */
 .pack-block {
     display: flex;
@@ -2218,7 +2477,26 @@ ul.operations > li.render-settings-li {
         "可选：把全部模型存到本地，断网也能看 3D 模型": "可选：把全部模型存到本地，断网也能看 3D 模型",
         "当前浏览器不支持本地缓存，模型仍可在联网时加载": "当前浏览器不支持本地缓存，模型仍可在联网时加载",
         "本地持久化已在构建配置中关闭，模型仍可在联网时加载": "本地持久化已在构建配置中关闭，模型仍可在联网时加载",
-        "正在检查本地已缓存的模型…": "正在检查本地已缓存的模型…"
+        "正在检查本地已缓存的模型…": "正在检查本地已缓存的模型…",
+
+        "键鼠操作": "键鼠操作",
+        "相机 / 地图": "相机 / 地图",
+        "拖动操作": "拖动操作",
+        "视角操作": "视角操作",
+        "视角灵敏度": "视角灵敏度",
+        "快捷操作": "快捷操作",
+        "暂无可设置操作": "暂无可设置操作",
+        "恢复默认": "恢复默认",
+        "左键": "左键",
+        "滚轮": "滚轮",
+        "右键": "右键",
+        "无": "无",
+        "不绑定": "不绑定",
+        "Ctrl": "Ctrl",
+        "Shift": "Shift",
+        "Alt": "Alt",
+        "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键": "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键",
+        "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动": "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动"
     },
     en: {
         "复制": "Copy",
@@ -2279,7 +2557,26 @@ ul.operations > li.render-settings-li {
         "可选：把全部模型存到本地，断网也能看 3D 模型": "Optional: store every model locally to view 3D models offline",
         "当前浏览器不支持本地缓存，模型仍可在联网时加载": "This browser does not support local caching; models still load while online",
         "本地持久化已在构建配置中关闭，模型仍可在联网时加载": "Local persistence is disabled in the build config; models still load while online",
-        "正在检查本地已缓存的模型…": "Checking locally cached models…"
+        "正在检查本地已缓存的模型…": "Checking locally cached models…",
+
+        "键鼠操作": "Mouse & keyboard",
+        "相机 / 地图": "Camera / map",
+        "拖动操作": "Pan (drag)",
+        "视角操作": "Orbit view (drag)",
+        "视角灵敏度": "View sensitivity",
+        "快捷操作": "Shortcuts",
+        "暂无可设置操作": "Nothing to configure yet",
+        "恢复默认": "Restore defaults",
+        "左键": "Left button",
+        "滚轮": "Wheel button",
+        "右键": "Right button",
+        "无": "None",
+        "不绑定": "Unbound",
+        "Ctrl": "Ctrl",
+        "Shift": "Shift",
+        "Alt": "Alt",
+        "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键": "Binding conflict: this input already has another action — add a modifier key",
+        "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动": "Scrolling the wheel always zooms; \"Wheel\" means holding the wheel down and dragging"
     },
 }
 </i18n>

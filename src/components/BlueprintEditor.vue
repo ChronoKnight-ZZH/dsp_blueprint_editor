@@ -181,6 +181,7 @@ import {
 import { setTextureMaxAnisotropy } from "@/models/textureMaps";
 import { setKtx2Renderer } from "@/models/ktx2";
 import { getAppliedRenderSettings } from "@/render/renderSettings";
+import { inputSettingsSnapshot } from "@/render/inputSettings";
 import { setSettingsProvider } from "@/models/glbLoader";
 import { IconTexture } from "@/icon/iconTexture";
 import {
@@ -1276,6 +1277,13 @@ onMounted(() => {
     c.maxTilt = (85 * Math.PI) / 180;
     c.tilt = (85 * Math.PI) / 180;
     c.distance = 150;
+    // 键鼠绑定与视角灵敏度来自「键鼠操作」设置：面板改完下一次按下鼠标就是新值。
+    // 这里传普通对象快照（planet 层不碰 Vue 代理），依赖由 snapshot 内部收集。
+    watchEffect(() => {
+        const snapshot = inputSettingsSnapshot();
+        c.bindings = snapshot.bindings;
+        c.rotateSpeed = snapshot.rotateSpeed;
+    });
     onUnmounted(() => c.dispose());
     c.update();
     // 有蓝图就锚到图纸质心，没有就停在「+Z 正上方俯瞰」的默认位置

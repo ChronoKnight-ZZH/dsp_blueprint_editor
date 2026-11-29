@@ -5,9 +5,9 @@
             {{ t("当前模式") }}：{{ t(modeTitle) }}
         </div>
         <div v-if="!collapsed" class="hint-rows">
-            <div v-for="row of rows" :key="row[0]" class="hint-row">
-                <span class="hint-key">{{ t(row[0]) }}</span>
-                <span class="hint-action">{{ t(row[1]) }}</span>
+            <div v-for="row of rows" :key="row.key + row.action" class="hint-row">
+                <span class="hint-key">{{ row.key }}</span>
+                <span class="hint-action">{{ row.action }}</span>
             </div>
             <div
                 class="hint-row tutorial-row"
@@ -29,6 +29,12 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { usePlacement } from "@/editor/placementState";
 import { isBelt } from "@/data/items";
+import {
+    type InputBinding,
+    type InputDevice,
+    type InputModifier,
+} from "@/render/inputBindings";
+import { inputBindings } from "@/render/inputSettings";
 
 const { t } = useI18n();
 const placement = usePlacement();
@@ -44,55 +50,92 @@ const modeTitle = computed(() => {
     return placement.mode === "deleting" ? "删除模式" : "编辑模式";
 });
 
-// 仅列已实现的快捷键
-const rows = computed<[string, string][]>(() => {
+/** 按键列文案；「滚轮」= 按住滚轮拖动（滚轮滚动固定是缩放） */
+const DEVICE_TEXT: Record<InputDevice, string> = {
+    none: "未绑定",
+    left: "左键",
+    wheel: "按住滚轮",
+    right: "右键",
+};
+
+/** 修饰键前缀；`none` 不加前缀 */
+const MODIFIER_PREFIX: Record<InputModifier, string> = {
+    none: "",
+    ctrl: "Ctrl+",
+    shift: "Shift+",
+    alt: "Alt+",
+};
+
+/** 把一条相机绑定渲染成「Shift+按住滚轮」这样的按键列 */
+const bindLabel = (binding: InputBinding) => {
+    if (binding.device === "none") return t("未绑定");
+    const device = t(DEVICE_TEXT[binding.device]);
+    const prefix = MODIFIER_PREFIX[binding.modifier];
+    return prefix === "" ? device : `${prefix}${device}`;
+};
+
+// 仅列已实现的快捷键。
+// 文案在这里过一次 t()（而不是在模板里），因为相机那一列要按用户的
+// 「键鼠操作」绑定拼出「Shift+按住滚轮」这类组合文本，模板再 t() 一次会变成查不到的键。
+const rows = computed<{ key: string; action: string }[]>(() => {
+    const camera = [
+        { key: bindLabel(inputBindings.pan), action: t("平移地图") },
+        { key: bindLabel(inputBindings.rotate), action: t("旋转视角") },
+    ];
+
     if (placement.appMode === "preview")
         return [
-            ["左键", "选中建筑"],
-            ["右键", "删除建筑"],
-            ["滚轮", "缩放"],
-            ["拖拽", "旋转"],
-            ["0 / O", "显示/隐藏列表"],
-            ["WASD", "上下左右滚动"],
-            ["N", "重置镜头"],
+            { key: t("左键"), action: t("选中建筑") },
+            { key: t("右键"), action: t("删除建筑") },
+            { key: t("滚轮"), action: t("缩放") },
+            ...camera,
+            { key: t("0 / O"), action: t("显示/隐藏列表") },
+            { key: t("WASD"), action: t("上下左右滚动") },
+            { key: t("N"), action: t("重置镜头") },
         ];
     if (placement.mode === "deleting")
         return [
-            ["左键", "删除建筑"],
-            ["右键 / Esc", "退出删除"],
-            ["N", "重置镜头"],
+            { key: t("左键"), action: t("删除建筑") },
+            { key: t("右键 / Esc"), action: t("退出删除") },
+            ...camera,
+            { key: t("N"), action: t("重置镜头") },
         ];
     if (placement.mode === "reforming")
         return [
-            ["左键", "铺/涂地基"],
-            ["右键 / Esc", "退出地基模式"],
-            ["N", "重置镜头"],
+            { key: t("左键"), action: t("铺/涂地基") },
+            { key: t("右键 / Esc"), action: t("退出地基模式") },
+            ...camera,
+            { key: t("N"), action: t("重置镜头") },
         ];
-    const rows: [string, string][] = [
-        ["1-9", "切换分类"],
-        ["F1-F12", "选建筑"],
-        ["左键", "放置/堆叠建筑"],
-        ["R", "旋转 90°"],
-        ["Tab", "切换变形样式"],
+    const list: { key: string; action: string }[] = [
+        { key: t("1-9"), action: t("切换分类") },
+        { key: t("F1-F12"), action: t("选建筑") },
+        { key: t("左键"), action: t("放置/堆叠建筑") },
+        { key: t("R"), action: t("旋转 90°") },
+        { key: t("Tab"), action: t("切换变形样式") },
     ];
     // 传送带专属：↑/↓ 调整整条带放置高度（整层步进）
     if (
         placement.selectedItemId !== null &&
         isBelt(placement.selectedItemId)
     ) {
-        rows.push(["↑ / ↓", `传送带高度（${placement.beltZ} 层）`]);
-        rows.push([
-            "← / →",
-            t("传送带倾斜度", { tilt: placement.beltTilt }),
-        ]);
+        list.push({
+            key: t("↑ / ↓"),
+            action: t("传送带高度", { layer: placement.beltZ }),
+        });
+        list.push({
+            key: t("← / →"),
+            action: t("传送带倾斜度", { tilt: placement.beltTilt }),
+        });
     }
-    rows.push(
-        ["X", "删除模式"],
-        ["Esc", "取消/收起"],
-        ["Shift", "自由放置"],
-        ["N", "重置镜头"]
+    list.push(
+        { key: t("X"), action: t("删除模式") },
+        { key: t("Esc"), action: t("取消/收起") },
+        { key: t("Shift"), action: t("自由放置") },
+        ...camera,
+        { key: t("N"), action: t("重置镜头") }
     );
-    return rows;
+    return list;
 });
 </script>
 
@@ -202,6 +245,11 @@ const rows = computed<[string, string][]>(() => {
         "右键": "右键",
         "滚轮": "滚轮",
         "拖拽": "拖拽",
+        "平移地图": "平移地图",
+        "旋转视角": "旋转视角",
+        "按住滚轮": "按住滚轮",
+        "未绑定": "未绑定",
+        "传送带高度": "传送带高度（{layer} 层）",
         "0 / O": "0 / O",
         "WASD": "WASD",
         "N": "N",
@@ -238,6 +286,11 @@ const rows = computed<[string, string][]>(() => {
         "右键": "Right click",
         "滚轮": "Scroll wheel",
         "拖拽": "Drag",
+        "平移地图": "Pan map",
+        "旋转视角": "Orbit view",
+        "按住滚轮": "Hold wheel",
+        "未绑定": "Unbound",
+        "传送带高度": "Belt height ({layer} layers)",
         "0 / O": "0 / O",
         "WASD": "WASD",
         "N": "N",
