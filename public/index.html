@@ -16,9 +16,15 @@
 </script>
 <% } %>
     <meta charset="utf-8">
-    <meta name="description" content="戴森球计划蓝图预览与编辑平台">
+    <meta name="description" content="戴森球计划（Dyson Sphere Program，DSP）蓝图预览与编辑器，支持 3D 星球网格可视化、蓝图编辑、批量替换和撤销重做。">
+    <meta name="keywords" content="戴森球计划, Dyson Sphere Program, DSP, 蓝图, 蓝图预览, 蓝图编辑器, 3D蓝图">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+    <meta name="theme-color" content="#000000">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="戴森球计划蓝图预览与编辑器">
+    <meta property="og:description" content="在线预览和编辑戴森球计划（DSP）蓝图，在 3D 星球网格中查看布局并进行批量替换。">
+    <meta property="og:locale" content="zh_CN">
     <link rel="icon" href="<%= BASE_URL %>favicon.ico">
     <link rel="apple-touch-icon" href="<%= BASE_URL %>img/icons/apple-touch-icon.png">
     <link rel="mask-icon" href="<%= BASE_URL %>img/icons/safari-pinned-tab.svg" color="#7F86B2">
@@ -27,17 +33,81 @@
     <script charset="UTF-8" id="LA_COLLECT" src="//sdk.51.la/js-sdk-pro.min.js"></script>
     <script>LA.init({id:"3RDSQAvkyRBnMeFa",ck:"3RDSQAvkyRBnMeFa",autoTrack:true})</script>
     <title>戴森球计划蓝图预览</title>
+    <style>
+      html,
+      body {
+        min-height: 100%;
+        margin: 0;
+      }
+
+      .app-loading {
+        box-sizing: border-box;
+        display: flex;
+        position: fixed;
+        inset: 0;
+        min-height: 100vh;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 24px;
+        background: #000;
+        color: #fff;
+        font-family: sans-serif;
+        text-align: center;
+      }
+
+      .app-loading__spinner {
+        width: 36px;
+        height: 36px;
+        border: 3px solid rgb(255 255 255 / 22%);
+        border-top-color: #7f86b2;
+        border-radius: 50%;
+        animation: app-loading-spin 0.9s linear infinite;
+      }
+
+      .app-loading__title,
+      .app-loading__description {
+        margin: 0;
+      }
+
+      .app-loading__title {
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      .app-loading__description {
+        max-width: 520px;
+        color: #b8b8b8;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+
+      @keyframes app-loading-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .app-loading__spinner {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <noscript>
-      <strong>请启用JavaScript以预览戴森球计划蓝图</strong>
-      <p>戴森球计划（Dyson Sphere Program, DSP）蓝图编辑器</p>
-      <p>一个基于 Vue 3 + Three.js 的纯前端单页应用，用于在 3D 星球网格上可视化、编辑、批量替换、撤销/重做戴森球计划蓝图。</p>
+      <strong>请启用 JavaScript 以使用戴森球计划蓝图预览与编辑器。</strong>
+      <p>戴森球计划（Dyson Sphere Program，DSP）蓝图工具，可在 3D 星球网格中预览和编辑蓝图，并支持批量替换、撤销与重做。</p>
     </noscript>
-    <div id="app"><div style="padding:20px;font-family:sans-serif;">
-    <p>戴森球计划蓝图预览</p>
-    <p>正在加载，请稍候…</p>
-  </div></div>
+    <div id="app">
+      <div class="app-loading" role="status" aria-live="polite" aria-label="页面正在加载">
+        <div class="app-loading__spinner" aria-hidden="true"></div>
+        <p class="app-loading__title">戴森球计划蓝图预览与编辑器</p>
+        <p class="app-loading__description">正在加载 DSP 蓝图工具，请稍候…</p>
+      </div>
+    </div>
     <!-- built files will be auto injected -->
   </body>
 </html>

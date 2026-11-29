@@ -2845,7 +2845,7 @@ CommandQueue.push / undo / redo
 | `Ctrl+Shift+Z` | `commandQueue.redo()` | 同上分支 |
 | `Ctrl+Y` | `commandQueue.redo()` | 要求 `!event.shiftKey` |
 | `Ctrl+Alt+…` / `Alt+…` / `Meta+…` | 不处理 | `ctrlKey && !altKey` 才进 Ctrl 分支，随后 `altKey || metaKey` 直接返回 |
-| `O` 或 `0`（`Digit0`） | 切换侧栏展开；展开时把 `activeTab` 切到 `info` | `pinned` 固定态不响应；焦点在 `INPUT` / `TEXTAREA` / `SELECT` / `contentEditable` 时不触发 |
+| `O`（`KeyO`） | 切换侧栏展开；展开时把 `activeTab` 切到 `info` | `pinned` 固定态不响应；焦点在 `INPUT` / `TEXTAREA` / `SELECT` / `contentEditable` 时不触发 |
 
 相机键位在 `PlanetMapControls`（只挂在编辑器根 div 上，需要该 div 有焦点）：
 

@@ -1577,8 +1577,8 @@ const hotkey = (event: KeyboardEvent) => {
         renderer.value?.resetCamera();
         return;
     }
-    // O 或 0：快速打开蓝图面板（放置模式下不触发）
-    if (event.code === "KeyO" || event.code === "Digit0") {
+    // O：快速打开蓝图面板（放置模式下不触发）
+    if (event.code === "KeyO") {
         // if (placement.mode === 'placing') return;
         if (pinned.value) return; // 固定状态时不响应快捷键
         expandSidebar.value = !expandSidebar.value;
