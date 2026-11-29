@@ -23,7 +23,6 @@ const props = defineProps<{
     flex-direction: row;
     justify-content: space-between;
 
-    background: #b2b2b2;
     &.opened {
         background: #4a8ba8;
     }

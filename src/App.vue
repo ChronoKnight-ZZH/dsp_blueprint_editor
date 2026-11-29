@@ -289,106 +289,120 @@
                     <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
                     <li class="input-settings-li">
                         <section class="input-settings">
-                            <h3 class="input-settings-title">
-                                {{ t("键鼠操作") }}
-                            </h3>
-                            <!-- 区域一：相机 / 地图。滚轮滚动固定是缩放，
-                                 这里的「滚轮」一律指按住滚轮拖动（中键） -->
-                            <div class="input-group">
-                                <div class="input-group-title">
-                                    {{ t("相机 / 地图") }}
-                                </div>
-                                <div
-                                    v-for="row in cameraRows"
-                                    :key="row.action"
-                                    class="input-row"
-                                >
-                                    <span class="input-label">
-                                        {{ t(row.label) }}
-                                    </span>
-                                    <select
-                                        class="input-device"
-                                        v-model="row.binding.device"
-                                    >
-                                        <option
-                                            v-for="device in INPUT_DEVICES"
-                                            :key="device"
-                                            :value="device"
-                                        >
-                                            {{ t(deviceText[device]) }}
-                                        </option>
-                                    </select>
-                                    <select
-                                        class="input-modifier"
-                                        v-model="row.binding.modifier"
-                                    >
-                                        <option
-                                            v-for="modifier in INPUT_MODIFIERS"
-                                            :key="modifier"
-                                            :value="modifier"
-                                        >
-                                            {{ t(modifierText[modifier]) }}
-                                        </option>
-                                    </select>
-                                </div>
-                                <div
-                                    v-if="inputConflict"
-                                    class="settings-hint conflict"
-                                >
-                                    {{
-                                        t(
-                                            "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键"
-                                        )
-                                    }}
-                                </div>
-                                <!-- 视角灵敏度：乘在「每像素转角」上，只影响视角操作 -->
-                                <div class="sensitivity-row">
-                                    <div class="sensitivity-head">
-                                        <span class="input-label">
-                                            {{ t("视角灵敏度") }}
-                                        </span>
-                                        <span class="sensitivity-value">{{
-                                            rotateSpeedText
-                                        }}</span>
-                                    </div>
-                                    <input
-                                        type="range"
-                                        :min="rotateSpeedMin"
-                                        :max="rotateSpeedMax"
-                                        :step="rotateSpeedStep"
-                                        v-model.number="
-                                            inputSettings.rotateSpeed
-                                        "
-                                    />
-                                    <div class="slider-ticks">
-                                        <span>{{ rotateSpeedMin }}×</span>
-                                        <span>{{ rotateSpeedMax }}×</span>
-                                    </div>
-                                </div>
-                                <div class="settings-hint">
-                                    {{
-                                        t(
-                                            "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动"
-                                        )
-                                    }}
-                                </div>
-                            </div>
-                            <!-- 区域二：快捷操作（占位，后续把 R/X/N 等快捷键也纳入） -->
-                            <div class="input-group">
-                                <div class="input-group-title">
-                                    {{ t("快捷操作") }}
-                                </div>
-                                <div class="empty-hint">
-                                    {{ t("暂无可设置操作") }}
-                                </div>
-                            </div>
                             <button
                                 type="button"
-                                class="input-reset"
-                                @click="resetInputSettings"
+                                class="advanced-toggle"
+                                :class="{ open: inputSettingsOpen }"
+                                @click="inputSettingsOpen = !inputSettingsOpen"
                             >
-                                {{ t("恢复默认") }}
+                                <span>{{ t("键鼠操作") }}</span>
+                                <span
+                                    class="switch-track decorative"
+                                    :class="{ on: inputSettingsOpen }"
+                                ></span>
                             </button>
+                            <div
+                                v-show="inputSettingsOpen"
+                                class="input-settings-body"
+                            >
+                                <!-- 区域一：相机 / 地图。滚轮滚动固定是缩放，
+                                     这里的「滚轮」一律指按住滚轮拖动（中键） -->
+                                <div class="input-group">
+                                    <div class="input-group-title">
+                                        {{ t("相机 / 地图") }}
+                                    </div>
+                                    <div
+                                        v-for="row in cameraRows"
+                                        :key="row.action"
+                                        class="input-row"
+                                    >
+                                        <span class="input-label">
+                                            {{ t(row.label) }}
+                                        </span>
+                                        <select
+                                            class="input-device"
+                                            v-model="row.binding.device"
+                                        >
+                                            <option
+                                                v-for="device in INPUT_DEVICES"
+                                                :key="device"
+                                                :value="device"
+                                            >
+                                                {{ t(deviceText[device]) }}
+                                            </option>
+                                        </select>
+                                        <select
+                                            class="input-modifier"
+                                            v-model="row.binding.modifier"
+                                        >
+                                            <option
+                                                v-for="modifier in INPUT_MODIFIERS"
+                                                :key="modifier"
+                                                :value="modifier"
+                                            >
+                                                {{ t(modifierText[modifier]) }}
+                                            </option>
+                                        </select>
+                                    </div>
+                                    <div
+                                        v-if="inputConflict"
+                                        class="settings-hint conflict"
+                                    >
+                                        {{
+                                            t(
+                                                "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键"
+                                            )
+                                        }}
+                                    </div>
+                                    <!-- 视角灵敏度：乘在「每像素转角」上，只影响视角操作 -->
+                                    <div class="sensitivity-row">
+                                        <div class="sensitivity-head">
+                                            <span class="input-label">
+                                                {{ t("视角灵敏度") }}
+                                            </span>
+                                            <span class="sensitivity-value">{{
+                                                rotateSpeedText
+                                            }}</span>
+                                        </div>
+                                        <input
+                                            type="range"
+                                            :min="rotateSpeedMin"
+                                            :max="rotateSpeedMax"
+                                            :step="rotateSpeedStep"
+                                            v-model.number="
+                                                inputSettings.rotateSpeed
+                                            "
+                                        />
+                                        <div class="slider-ticks">
+                                            <span>{{ rotateSpeedMin }}×</span>
+                                            <span>{{ rotateSpeedMax }}×</span>
+                                        </div>
+                                    </div>
+                                    <div class="settings-hint">
+                                        {{
+                                            t(
+                                                "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动"
+                                            )
+                                        }}
+                                    </div>
+                                </div>
+                                <!-- 区域二：快捷操作（占位，后续把 R/X/N 等快捷键也纳入） -->
+                                <div class="input-group">
+                                    <div class="input-group-title">
+                                        {{ t("快捷操作") }}
+                                    </div>
+                                    <div class="empty-hint">
+                                        {{ t("暂无可设置操作") }}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    class="input-reset"
+                                    @click="resetInputSettings"
+                                >
+                                    {{ t("恢复默认") }}
+                                </button>
+                            </div>
                         </section>
                     </li>
                     <li class="render-settings-li">
@@ -797,6 +811,9 @@ const inputConflict = computed(() => hasBindingConflict());
 
 // 键鼠设置：改动立即写入 localStorage，且对相机立即生效（无需重新导入蓝图）
 watch(inputSettings, () => persistInputSettings(), { deep: true });
+
+// 键鼠操作面板折叠状态（与「高级」一致，默认收起）
+const inputSettingsOpen = ref(false);
 
 // ---------- 渲染高级设置 ----------
 const advancedOpen = ref(false);
@@ -1752,6 +1769,9 @@ body {
     box-sizing: border-box;
     background: #000000b0;
     color: white;
+    /* 侧栏展开时置于最上层：高于底部建筑面板（10）与 3D 覆盖层，避免被遮挡；
+       仍需低于弹窗（100），保证侧栏内打开的对话框正常覆盖 */
+    z-index: 20;
     display: none;
     padding-left: 10px;
     padding-right: 10px;
@@ -2034,8 +2054,33 @@ ul.operations {
 .operations-panel {
     display: flex;
     flex-direction: column;
-    flex: auto;
+    /* 固定高度：预留顶部 tabs（60px）与底部 footer 的空间，剩余部分由面板自持。
+       内容超出时在面板内滚动，避免把最底部的 footer 顶出视口。 */
+    height: calc(100vh - 100px);
+    flex: none;
     min-height: 0;
+    overflow-y: auto;
+
+    /* 自定义细滚动条：与 TutorialModal / SWStatus 的深色主题保持一致 */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(128, 124, 124, 0.4) rgba(255, 255, 255, 0.08);
+
+    &::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(100, 160, 220, 0.35);
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+        background: rgba(100, 160, 220, 0.55);
+    }
 }
 
 ul.operations > li.render-settings-li {
@@ -2043,7 +2088,8 @@ ul.operations > li.render-settings-li {
     padding: 2px 0;
 }
 
-.render-settings {
+.render-settings,
+.input-settings {
     flex: none;
     margin: 6px 0;
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -2053,7 +2099,8 @@ ul.operations > li.render-settings-li {
 }
 
 /* 用两级类名压过 .sidebar button 的通用按钮样式 */
-.render-settings .advanced-toggle {
+.render-settings .advanced-toggle,
+.input-settings .advanced-toggle {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2071,7 +2118,8 @@ ul.operations > li.render-settings-li {
     }
 }
 
-.render-settings .switch-track {
+.render-settings .switch-track,
+.input-settings .switch-track {
     position: relative;
     flex: none;
     width: 38px;
@@ -2123,7 +2171,8 @@ ul.operations > li.render-settings-li {
     }
 }
 
-.advanced-body {
+.advanced-body,
+.input-settings-body {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -2195,21 +2244,13 @@ ul.operations > li.render-settings-li {
 
 /* ---------- 键鼠操作设置 ---------- */
 ul.operations > li.input-settings-li {
+    border-bottom: 0;
     padding: 2px 0;
 }
 
 .input-settings {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 4px 10px 10px;
-    font-size: 0.9rem;
-}
-
-.input-settings-title {
-    margin: 2px 0 0;
-    font-size: 0.95rem;
-    font-weight: 600;
 }
 
 .input-group {
