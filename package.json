@@ -1,6 +1,6 @@
 {
     "name": "dsp_blueprint_editor",
-    "version": "1.5.0",
+    "version": "2.0.0",
     "private": true,
     "main": "dist-lib/dsp-blueprint-editor.umd.js",
     "module": "dist-lib/dsp-blueprint-editor.esm.js",

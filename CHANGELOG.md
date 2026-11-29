@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.0.0](///compare/v1.5.0...v2.0.0) (2026-11-29)
+
+### Features
+
+* **blueprint:** 新增蓝图创建、图片导入与生产统计能力
+* **building:** 支持建筑堆叠、配方修改、物流配置及多选编辑
+* **belt:** 支持转角、坡度、滚转、续建、汇入、节点插入与跨纬度拆组 78e66fa
+* **inserter:** 完善分拣器模型、滚动箭头与实体幽灵预览 cc5b0e3
+* **camera:** 新增键鼠操作设置与触屏手势 a7283b9
+* **model:** 支持 KTX2 内嵌纹理、离线模型包和本地缓存 b25a7a0
+* **preview:** 新增增量预览、批量删除和统计公开 API 56ce42a
+* **ui:** 新增教程、动态更新日志和 Service Worker 更新提示 bede0d4
+
+### Bug Fixes
+
+* **blueprint:** 修复时间戳精度丢失与建筑 tilt 异常 12620d8
+* **belt:** 修复接头缝隙、货物动画与姿态连续性问题 5ef6b43
+* **input:** 修复窗口失焦及右键菜单导致按键状态卡住 e7061dc
+
 ## [1.5.0](///compare/v1.3.0...v1.5.0) (2026-11-03)
 
 
