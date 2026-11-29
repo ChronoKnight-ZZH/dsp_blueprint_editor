@@ -162,10 +162,25 @@ export class PlanetMapControls extends EventDispatcher<{
     }
 
     private domElementKeyEvents: GlobalEventHandlers | null = null;
+    /** 窗口级兜底监听是否已挂（避免重复 listenToKeyEvents 时重复绑定） */
+    private keyFallbackBound = false;
     listenToKeyEvents(domElement: GlobalEventHandlers) {
         domElement.addEventListener("keydown", this.onKeyDown);
         domElement.addEventListener("keyup", this.onKeyUp);
         this.domElementKeyEvents = domElement;
+        if (!this.keyFallbackBound) {
+            // 兜底：菜单/面板抢走焦点后 keyup 不再冒泡到原元素，窗口级 keyup 仍能清键；
+            // 窗口整个失焦时浏览器根本不派发 keyup，再用 blur / visibilitychange 清空。
+            window.addEventListener("keyup", this.onWindowKeyUp);
+            window.addEventListener("blur", this.onWindowBlur);
+            document.addEventListener("visibilitychange", this.onVisibilityChange);
+            this.keyFallbackBound = true;
+        }
+    }
+
+    /** 清空键盘按下状态（失焦兜底，也可由外部强制重置） */
+    resetKeys() {
+        this.downKeys.clear();
     }
 
     /** 入场姿态；null 时 reset() 不做事 */
@@ -541,6 +556,16 @@ export class PlanetMapControls extends EventDispatcher<{
             );
             this.domElementKeyEvents.removeEventListener("keyup", this.onKeyUp);
         }
+        if (this.keyFallbackBound) {
+            window.removeEventListener("keyup", this.onWindowKeyUp);
+            window.removeEventListener("blur", this.onWindowBlur);
+            document.removeEventListener(
+                "visibilitychange",
+                this.onVisibilityChange
+            );
+            this.keyFallbackBound = false;
+        }
+        this.resetKeys();
     }
 
     private state = STATE.NONE;
@@ -871,6 +896,19 @@ export class PlanetMapControls extends EventDispatcher<{
 
     onKeyUp = (event: KeyboardEvent) => {
         this.handleKeyUp(event);
+    };
+
+    /** 窗口级 keyup：焦点被菜单/面板抢走后仍能清掉按键状态（清空 Set 是幂等的） */
+    private onWindowKeyUp = (event: KeyboardEvent) => {
+        this.downKeys.delete(event.code);
+    };
+
+    private onWindowBlur = () => {
+        this.resetKeys();
+    };
+
+    private onVisibilityChange = () => {
+        if (document.visibilityState === "hidden") this.resetKeys();
     };
 
     onTouchStart(event: PointerEvent) {

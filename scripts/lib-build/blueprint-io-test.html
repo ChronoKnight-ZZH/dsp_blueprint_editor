@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>蓝图导入 / 导出测试页（纯静态 / UMD）</title>
+<style>
+    :root {
+        --bg: #0d1117;
+        --panel: #161b22;
+        --line: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --ok: #3fb950;
+        --err: #f85149;
+        --warn: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0 auto;
+        padding: 20px;
+        max-width: 900px;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    h1 { font-size: 18px; margin: 0 0 6px; }
+    .hint { color: var(--muted); margin: 0 0 14px; }
+    code { background: #21262d; padding: 1px 5px; border-radius: 4px; }
+    .banner {
+        padding: 10px 14px;
+        border-radius: 6px;
+        font-weight: 600;
+        margin-bottom: 14px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        word-break: break-all;
+    }
+    .banner.running { color: var(--muted); }
+    .banner.ok { color: var(--ok); border-color: var(--ok); }
+    .banner.fail { color: var(--err); border-color: var(--err); }
+    fieldset {
+        margin: 0 0 14px;
+        padding: 10px 12px 12px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--panel);
+    }
+    legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+    .rows { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .rows + .rows { margin-top: 8px; }
+    button {
+        background: #21262d;
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px 12px;
+        cursor: pointer;
+        font: inherit;
+    }
+    button:hover { border-color: var(--muted); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    fieldset button { padding: 5px 10px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+    input[type=file] {
+        color: var(--muted);
+        font: 12px/1.5 ui-monospace, Consolas, monospace;
+    }
+    label { color: var(--muted); font-size: 12px; }
+    textarea {
+        width: 100%;
+        height: 160px;
+        margin-top: 6px;
+        resize: vertical;
+        background: #0d1117;
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 6px;
+        font: 11px/1.5 ui-monospace, Consolas, monospace;
+        word-break: break-all;
+    }
+</style>
+</head>
+<body>
+<h1>蓝图导入 / 导出测试页（纯静态 / UMD）</h1>
+<p class="hint">
+    导入蓝图代码文件或粘贴代码后自动解析；<code>下载 JSON</code> 会把数据对象存成
+    <code>&lt;shortDesc&gt;.json</code>（<code>Date</code> / <code>Uint8Array</code> 均可被
+    <code>loadBlueprintJSON</code> 无损还原）。
+    必须用 <code>http(s)://</code> 打开（<code>file://</code> 会被浏览器 CORS 拦住）。
+    控制台可用 <code>window.api</code> / <code>window.getBlueprintData()</code> / <code>window.getBlueprintCode()</code>。
+</p>
+
+<div id="banner" class="banner running">等待导入蓝图代码文件…</div>
+
+<fieldset>
+    <legend>导入蓝图代码</legend>
+    <div class="rows">
+        <input id="fileInput" type="file" accept=".txt,text/plain" />
+        <button id="btnSample" type="button">载入样本</button>
+        <button id="btnClear" type="button">清空</button>
+    </div>
+    <div class="rows" style="display:block">
+        <label for="codeInput">或粘贴蓝图代码（BLUEPRINT:…），输入后自动导入</label>
+        <textarea id="codeInput" placeholder="BLUEPRINT:…"></textarea>
+    </div>
+</fieldset>
+
+<fieldset>
+    <legend>下载</legend>
+    <div class="rows">
+        <button id="btnDownload" type="button">下载 JSON（<span id="downloadName">blueprint.json</span>）</button>
+    </div>
+</fieldset>
+
+<!-- 唯一的库依赖：UMD 产物（全局名 DSPBlueprintEditor） -->
+<script src="./dsp-blueprint-editor.umd.js"></script>
+
+<script>
+(function () {
+    var api = window.DSPBlueprintEditor;
+    var bannerEl = document.getElementById('banner');
+    var codeInput = document.getElementById('codeInput');
+    var fileInput = document.getElementById('fileInput');
+    var downloadNameEl = document.getElementById('downloadName');
+    var downloadBtn = document.getElementById('btnDownload');
+
+    /** 最近一次成功解析的数据对象；解析失败即清空，避免下载到旧数据 */
+    var currentData = null;
+    var importTimer = null;
+
+    window.api = api;
+
+    function setBanner(state, text) {
+        bannerEl.className = 'banner ' + state;
+        bannerEl.textContent = text;
+    }
+
+    /** 下载文件名：直接用 shortDesc，去掉文件名非法字符；为空时退回 blueprint */
+    function downloadBaseName() {
+        var name = String(currentData && currentData.header.shortDesc || '').trim();
+        name = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
+        return name === '' ? 'blueprint' : name;
+    }
+
+    function refreshDownloadLabel() {
+        downloadNameEl.textContent = downloadBaseName() + '.json';
+        downloadBtn.disabled = currentData === null;
+    }
+
+    /** 蓝图代码 → 数据对象；失败时清空数据并给出错误 */
+    function importCode(text, sourceName) {
+        var code = String(text).replace(/^\uFEFF/, '').trim();
+        if (code === '') {
+            currentData = null;
+            refreshDownloadLabel();
+            setBanner('running', '等待导入蓝图代码文件…');
+            return false;
+        }
+
+        try {
+            var data = api.parseBlueprint(code);
+            currentData = data;
+            refreshDownloadLabel();
+            setBanner('ok', '导入成功（' + (sourceName || '文本') + '）：'
+                + data.buildings.length + ' 栋建筑，'
+                + data.areas.length + ' 个区域，shortDesc='
+                + JSON.stringify(data.header.shortDesc));
+            console.log('✓ 导入成功', data);
+            return true;
+        }
+        catch (e) {
+            currentData = null;
+            refreshDownloadLabel();
+            setBanner('fail', '导入失败：' + (e && e.message ? e.message : e));
+            console.error('✗ 导入失败', e);
+            return false;
+        }
+    }
+
+    /** 读取文件并导入（File.text 不可用时退回 FileReader） */
+    function importFile(file) {
+        if (typeof file.text === 'function') {
+            file.text().then(function (text) {
+                codeInput.value = text.trim();
+                importCode(text, file.name);
+            }, function (e) {
+                setBanner('fail', '读取文件失败：' + (e && e.message ? e.message : e));
+            });
+            return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+            codeInput.value = String(reader.result || '').trim();
+            importCode(reader.result, file.name);
+        };
+        reader.onerror = function () {
+            setBanner('fail', '读取文件失败');
+        };
+        reader.readAsText(file, 'utf-8');
+    }
+
+    function download(text, fileName, mime) {
+        var blob = new Blob([text], { type: mime });
+        var url = URL.createObjectURL(blob);
+        var anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = fileName;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        // 稍后释放，避免某些浏览器下载尚未开始就失效
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    // ---------------------------------------------------------------- 对外暴露
+
+    /** 蓝图数据对象（最近一次成功解析） */
+    window.getBlueprintData = function () {
+        return currentData;
+    };
+
+    /** 蓝图代码：数据对象 → 蓝图字符串 */
+    window.getBlueprintCode = function () {
+        return currentData === null ? null : api.serializeBlueprint(currentData);
+    };
+
+    // ---------------------------------------------------------------- 初始化
+
+    if (typeof api === 'undefined') {
+        setBanner('fail', 'dsp-blueprint-editor.umd.js 没有加载成功（检查同目录下是否存在该文件）');
+        return;
+    }
+
+    refreshDownloadLabel();
+
+    // ---------------------------------------------------------------- 事件绑定
+
+    fileInput.addEventListener('change', function () {
+        var file = fileInput.files && fileInput.files[0];
+        if (file)
+            importFile(file);
+        // 清空，保证同一个文件再选一次也会触发 change
+        fileInput.value = '';
+    });
+
+    // 输入 / 粘贴后自动导入（防抖，避免逐字解析）
+    codeInput.addEventListener('input', function () {
+        clearTimeout(importTimer);
+        importTimer = setTimeout(function () {
+            importCode(codeInput.value, '文本');
+        }, 400);
+    });
+
+    document.getElementById('btnSample').addEventListener('click', function () {
+        fetch('./fixtures/sample_blueprint.txt').then(function (response) {
+            if (!response.ok)
+                throw new Error('HTTP ' + response.status);
+            return response.text();
+        }).then(function (text) {
+            codeInput.value = text.trim();
+            importCode(text, 'sample_blueprint.txt');
+        }).catch(function (e) {
+            setBanner('fail', '载入样本失败：' + (e && e.message ? e.message : e));
+        });
+    });
+
+    document.getElementById('btnClear').addEventListener('click', function () {
+        clearTimeout(importTimer);
+        codeInput.value = '';
+        fileInput.value = '';
+        currentData = null;
+        refreshDownloadLabel();
+        setBanner('running', '已清空，等待导入蓝图代码文件…');
+    });
+
+    downloadBtn.addEventListener('click', function () {
+        if (currentData === null) {
+            setBanner('fail', '下载失败：尚未导入蓝图代码');
+            return;
+        }
+        // 与库里的 stringifyBlueprintJSON 同一约定：Date → ISO、Uint8Array → {"0":…}
+        var json = JSON.stringify(currentData, null, 2);
+        var fileName = downloadBaseName() + '.json';
+        download(json, fileName, 'application/json');
+        setBanner('ok', '已下载：' + fileName + '（' + json.length + ' 字符）');
+    });
+})();
+</script>
+</body>
+</html>

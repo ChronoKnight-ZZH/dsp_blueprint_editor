@@ -1639,15 +1639,33 @@ const onKeyUp = (event: KeyboardEvent) => {
     if (event.code === "ShiftLeft" || event.code === "ShiftRight")
         placement.freePlacement = false;
 };
+// 失焦兜底：窗口失焦 / 页面隐藏时浏览器不再派发 keyup，
+// 强制清空「按住 Shift = 自由放置」等按键状态，避免卡在按下态。
+const resetHeldKeys = () => {
+    placement.freePlacement = false;
+};
+const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") resetHeldKeys();
+};
+// 原生右键菜单同样会吞掉 keyup；只对真的会弹菜单的右键复位（画布右键已被 preventDefault）
+const onContextMenuFallback = (event: Event) => {
+    if (!event.defaultPrevented) resetHeldKeys();
+};
 // 添加事件监听
 onMounted(() => {
     document.body.addEventListener("keydown", hotkey);
     document.body.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", resetHeldKeys);
+    window.addEventListener("contextmenu", onContextMenuFallback);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 });
 // 移除事件监听
 onUnmounted(() => {
     document.body.removeEventListener("keydown", hotkey);
     document.body.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", resetHeldKeys);
+    window.removeEventListener("contextmenu", onContextMenuFallback);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
 });
 // 初始化建筑面板
 const palette = ref<InstanceType<typeof BuildingPalette> | null>(null);
@@ -1700,6 +1718,8 @@ body {
     width: 60px;
     background: url(@/assets/icons/menu.svg) center no-repeat, #00000060;
     border: 0;
+    /* 右上角开关按钮：高于侧栏（20），侧栏展开时仍可点击 */
+    z-index: 21;
 
     &.expanded {
         background: url(@/assets/icons/close.svg) center no-repeat;
@@ -1714,6 +1734,8 @@ body {
     height: 60px;
     width: 60px;
     border: 0;
+    /* 置顶按钮：与关闭按钮同层，高于侧栏（20） */
+    z-index: 21;
     opacity: 0.55;
     background: url(@/assets/icons/pin.svg) center / 24px no-repeat, #00000060;
     transition: opacity 0.2s, background-color 0.2s, transform 0.2s;
