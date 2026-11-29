@@ -1845,7 +1845,8 @@ console.log(m.serializeBlueprint(d).length === s.length);
 │ 宿主页面 / Wails / MES                                     │
 │   └─ BlueprintViewer（门面：生命周期、错误分类、选中、预览） │
 │        ├─ RenderCore（场景构建、相机、拾取、BVH、主题）       │
-│        │    ├─ buildBuildings / AllBuildings / BVH           │
+│        │    ├─ buildBuildings / buildBelts /               │
+│        │    │   buildInserters / AllBuildings / BVH        │
 │        │    ├─ planet / theme / iconHelpers                  │
 │        │    └─ PreviewLayer（增量预览临时层）                 │
 │        └─ parseBlueprint / serializeBlueprint（数据层）       │

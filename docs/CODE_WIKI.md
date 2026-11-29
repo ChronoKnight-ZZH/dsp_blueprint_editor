@@ -524,14 +524,17 @@ src/
 │   ├── gen_tech_icons.py              # → techIconsData.ts
 │   ├── gen_color_palette.py           # → color.ts
 │   └── i18n.py                        # 由游戏 ProtoSet + locale json 生成多语言名称映射（-o 指定输出）
-├── lib/                               # 发布库（无头渲染门面，不依赖 Vue），24 个文件
+├── lib/                               # 发布库（无头渲染门面，不依赖 Vue），27 个文件
 │   ├── index.ts                       # 库入口：导出 BlueprintViewer、parseBlueprint、serializeBlueprint、configureAssetBaseUrl（导出面刻意收窄）
 │   ├── BlueprintViewer.ts             # 门面类：挂载/重建/拾取/预览增量/主题/设置，内部委托 RenderCore
 │   ├── blueprintJSON.ts               # BlueprintData ↔ JSON（自定义 reviver 还原 Date 与 Uint8Array）
 │   ├── types.ts                       # 公开类型（复用 @/renderSettingsTypes，不引入 Vue）
 │   ├── core/
 │   │   ├── RenderCore.ts              # 渲染内核：场景/相机/渲染器装配、原子重建、拾取、主题
-│   │   ├── buildBuildings.ts          # 建筑实例化（元数据盒 + GLB 两条路径）
+│   │   ├── buildBuildings.ts          # 建筑装配入口（分类 + 盒/GLB + 图标 + 统计）
+│   │   ├── buildBelts.ts              # 传送带条带网格构建（buildBelts）
+│   │   ├── buildInserters.ts          # 分拣器横梁 / 支架 / 轮廓构建（buildInserters）
+│   │   ├── buildingColor.ts           # 建筑元数据配色与未知建筑占位色（colorOf）
 │   │   ├── AllBuildings.ts            # 一栋蓝图的可渲染内容集合（建筑网格 + 图标 + 货物 + 下标）
 │   │   ├── buildBVH.ts                # 由建筑表构建 BVH
 │   │   ├── planetScene.ts             # 星球本体/网格/光照等静态场景元素
@@ -728,7 +731,10 @@ src/
 | `src/lib/types.ts` | 门面公共类型：`ViewerOptions`（container / 初始设置 / previewAnimation / autoResize / pixelRatio / keyboardTarget / keepCamera / width·height / theme / settingsPort）、`SettingsPort`、`BuildingPickPayload`、`BuildingInfoPayload`、`ViewerCallbacks`（select / remove / cameraChange / rebuild / error）、`RebuildInfo`、`BlueprintLoadResult` / `BlueprintLoadOutcome`、`ViewerErrorCode` / `ViewerErrorPhase`、`Building(s)LocateResult`、`ViewerQueryResult`、`FocusOptions`、`ThemeName` / `ThemeColors`。 |
 | `src/lib/blueprintJSON.ts` | `BlueprintData` ⇄ JSON 的保形转换：`reviveBlueprintData` 把 `header.time` 还原成 `Date`、`buildings[].extraBytes` 还原成 `Uint8Array`（否则 `toStr` 会抛错或算错字节数），`parseBlueprintJSON` / `stringifyBlueprintJSON` / `formatBlueprintJSON`（返回 `BlueprintJSONOutcome`）与 `JSONImportError`（`json-syntax` / `json-shape`）。 |
 | `src/lib/core/RenderCore.ts` | 共享渲染内核（不依赖 Vue，编辑器与 Viewer 共用）：scene / camera / `WebGLRendererLike` / `PlanetMapControls` / rAF 循环、原子式 `rebuildScene`（`findPosForAreas` → `buildBuildings` + `buildBVH`，失败保留旧场景）、图标图集跨重建复用、`setBlueprintData / notifyDataChanged / setRenderSettings / resize / setTheme / setCustomTheme`、选中与多选 `setSelectedIndex(es) / clearSelection / selectByBuildingId / focusBuilding`、预览五连 `beginPreview / applyPreviewDelta / discardPreview / previewing / getPreviewStats`、`toDataURL / toBlob / lastBuildStats / dispose`；重建原因 `RebuildReason = load | settings | data | models`。 |
-| `src/lib/core/buildBuildings.ts` | `buildBuildings(transforms, buildings, options)`：按设置把建筑分成外部 GLB（`GlbModelInstances`）与元数据白模/占位盒两路，装配图标（`Icons` + `IconTexture`）、货物（`Cargos`）、下标（`IconSubscript`），返回 `{ buildings: AllBuildings, stats: BuildStats, iconTexture }`；未知 `modelIndex` 用占位色兜底不再抛错，`maxInstancesPerModel` 以「存在 glbName 的实例数」计数。 |
+| `src/lib/core/buildBuildings.ts` | `buildBuildings(transforms, buildings, options)`：按设置把建筑分成外部 GLB（`GlbModelInstances`）与元数据白模/占位盒两路，装配图标（`Icons` + `IconTexture`）、货物（`Cargos`）、下标（`IconSubscript`），返回 `{ buildings: AllBuildings, stats: BuildStats, iconTexture }`；未知 `modelIndex` 用占位色兜底不再抛错，`maxInstancesPerModel` 以「存在 glbName 的实例数」计数。传送带与分拣器的程序化几何分别委托给 `buildBelts` / `buildInserters`。 |
+| `src/lib/core/buildBelts.ts` | `buildBelts(transforms, belts, cargosMesh, modelRef)` → `Object3D[]`：构建条带 ribbon（带身 + 半圆端帽 + 弧形护栏 + 类型色边缘线/方向箭头，顶点色 `MeshLambertMaterial`），逐段 `cargosMesh.addTrack(...)` 并写 `modelRef`；带厚常量 `BELT_RIBBON_THICKNESS` / 抬升 `BELT_CARGO_LIFT` 也在这里。 |
+| `src/lib/core/buildInserters.ts` | `buildInserters(transforms, inserters, cargosMesh, modelRef)` → `[Inserters, InserterSupports, InstancedMesh]`：分拣器横梁 + 门形支架 + 两侧深色轮廓，逐实例写 `cargosMesh.addTrack(...)` 与 `modelRef`；首元素横梁供帧循环驱动 `cargoMove`。 |
+| `src/lib/core/buildingColor.ts` | `colorOf(modelIndex)` 取 `buildingMeta` 配色、未知建筑回退 `UNKNOWN_BUILDING_COLOR`（占位色），供 `buildBelts` / `buildInserters` / `buildBoxes` 共用。 |
 | `src/lib/core/AllBuildings.ts` | 一栋蓝图全部可渲染内容的容器（`Object3D`）：持有 `iconsMesh / iconTexture / cargos / modelRef / subscriptMesh / subscriptMap` 并提供 `icons` 访问器与 `dispose()`（跳过 `userData.sharedResource` 的共享几何，图集由 RenderCore 统一释放）。 |
 | `src/lib/core/buildBVH.ts` | `buildBVH(transforms, buildings)` → `{ bvh, unknownModelIndexes }`：按 `selectUnitBoxTrans` 生成选择盒（分拣器走 `inserterTrans` 定向盒），未知模型用 1e-6 极小缩放占位（不可见/不可拾取，避免零缩放触发 `Unexpected empty box`）。 |
 | `src/lib/core/planetScene.ts` | `buildPlanetGrid(...)`（粗线 + 可选细线，细线按 `gridAreas` 加密）与 `createPlanetScene(radius, segment, addFineGrid)` → `PlanetSceneParts { root, dirLight, sphereMaterial, gridMaterial, fineGridMaterial?, updateGridLOD(), dispose() }`：球体 + 经纬网格 + 环境光 0.3 / 平行光 2，细线用双阈值迟滞做 LOD。 |
@@ -1835,7 +1841,7 @@ DOM 监听：`click`（仅 `interactions.select`）→ 先 `setSelectedIndex(ind
 
 顺序要点：`cancelAnimationFrame` → 清 `modelTimer` → 撤销 `onBuildingModelsChanged` 订阅 → 若自建则 `setSettingsProvider(null)` → 解绑 click / mousedown / contextmenu → `resizeObserver.disconnect()` → `controls.dispose()` → `bundle.buildings.dispose()` → `discardPreview()` → `disposeKtx2Loader()`（**必须在 `renderer.dispose()` 之前**，否则转码器还持有已失效的 GPU 能力引用）→ 自建才 `iconTexture.dispose()` → 清选中池、释放自建几何/材质 → `sky.dispose()` / `planet.dispose()` → `scene.clear()` → `renderer.dispose()` → 从容器移除 canvas。`assertAlive()` 在已销毁时会抛 `Error("RenderCore already disposed")`，但直接 `return` 的幂等方法（`setTheme` / `setCustomTheme` / `setSize` / `clearExplicitSize` / `resetCamera` / `setSelectedIndex(es)` / `focusBuilding` / `applyPreviewDelta` / `discardPreview` / `dispose`）不会抛。
 
-### 6.16 `lib/core/buildBuildings.ts` + `AllBuildings.ts` 建筑构建与实例化
+### 6.16 `lib/core/buildBuildings.ts`（+ `buildBelts.ts` / `buildInserters.ts`）+ `AllBuildings.ts` 建筑构建与实例化
 
 #### 函数签名
 
@@ -1860,6 +1866,21 @@ export function buildBuildings(
     buildings: BlueprintBuilding[],
     options: BuildBuildingsOptions
 ): BuildBuildingsResult
+
+// 传送带 / 分拣器几何已拆到独立文件
+export function buildBelts(
+    transforms: Matrix4[][],
+    belts: BlueprintBuilding[],
+    cargosMesh: Cargos,
+    modelRef: BuildingModelRef[]
+): Object3D[]
+
+export function buildInserters(
+    transforms: Matrix4[][],
+    inserters: BlueprintBuilding[],
+    cargosMesh: Cargos,
+    modelRef: BuildingModelRef[]
+): [Inserters, InserterSupports, InstancedMesh]
 ```
 
 #### 构建流程
@@ -1867,18 +1888,20 @@ export function buildBuildings(
 1. `reapplyMaterials !== false` 时 `reapplyLoadedModelMaterials(options.textureSettings)`（材质共享，原地生效）。
 2. 分类：`belts = buildings.filter(b => isBelt(b.itemId))`（2001–2003）、`inserters = buildings.filter(b => isInserter(b.itemId))`（2011–2014）、`boxes = 其余`（元数据盒或 GLB）。
 3. `buildBoxes(boxes)`：解析模型来源 → 分组 → GLB 实例化 → 元数据盒回退（详见下节）。
-4. `buildBelts(belts)`：圆盘 `InstancedMesh`（`CylinderGeometry(0.32, 0.32, 0.1, 8)`，预乘 `translate(0,0,0.05) × rotateX(π/2)`）+ 连线 `InstancedMesh`（`BoxGeometry(0.15, 0.06, 1.0)`，`0.6 × thickness`；用 `lookAt(p1, p2, p1)` + `scale(1,1,len)` + `translate(0, linkThickness/2, -0.5)`）；只有 `outputObjIdx >= 0` 的格产生连线，产生连线时同时 `addCargo(trans, color, len)`。
-5. `buildInserters(inserters)`：`BoxGeometry(0.15, 0.06, 1.0)`，姿态与长度由 `inserterTrans(transforms[b.index], trans)` 给出（沿用 `INSERTER_HEIGHT = 0.3` 沿法线抬升），同样写 `addCargo`。
-6. 货物：`new Cargos(belts.length + inserters.length)`，`setCargoDistanceAt` 记录每段长度；`count = numCargos` 并标脏 `cargoDistance`。
+4. `buildBelts(transforms, belts, cargosMesh, modelRef)`（`core/buildBelts.ts`）：按输出连接生成条带 ribbon（带身 + 半圆端帽 + 弧形护栏 + 类型色边缘线与方向箭头，顶点色 `MeshLambertMaterial`），逐段 `cargosMesh.addTrack({ start, end, up, startUp, endUp, distance, fadeIn, fadeOut, lift })`，并把节点中心写入 `modelRef[b.index] = { matrix }`。
+5. `buildInserters(transforms, inserters, cargosMesh, modelRef)`（`core/buildInserters.ts`）：`Inserters` 横梁 + `InserterSupports` 门形支架 + `InstancedMesh` 两侧深色轮廓；姿态与臂长由 `inserterTrans(transforms[b.index], trans)` 给出（沿用 `INSERTER_HEIGHT = 0.3` 沿法线抬升），同样 `cargosMesh.addTrack(...)`；返回的首元素横梁交给 `AllBuildings` 驱动 `cargoMove`。
+6. 货物：`new Cargos(belts.length + inserters.length)`；`buildBelts` / `buildInserters` 各自 `addTrack(...)` 记录轨迹，最后由 `cargosMesh.finish()` 统一裁剪 `count` 并上传属性。
 7. 图标：`buildIcons(iconBuildings, iconBelts, iconInserters, iconTexture)`（见下）。
 8. 组装 `AllBuildings`，统计 `BuildStats` 返回。
+
+> 传送带与分拣器的几何已下沉到 `src/lib/core/buildBelts.ts` / `buildInserters.ts`，共用配色在 `buildingColor.ts`。两个构建器只通过参数拿到 `transforms / cargosMesh / modelRef`，不闭包捕获 `buildBuildings` 的内部状态。
 
 #### 程序化几何 vs GLB
 
 | 类别 | 几何来源 |
 | ---- | ---- |
-| 传送带（2001–2003） | 程序化：圆盘 + 连线 + 货物，材质 `MeshLambertMaterial` |
-| 分拣器（2011–2014） | 程序化：一条拉伸的盒子 + 货物 |
+| 传送带（2001–2003） | 程序化（`buildBelts.ts`）：条带 ribbon（带身 + 端帽 + 护栏 + 方向箭头）+ 货物轨迹，材质 `MeshLambertMaterial` |
+| 分拣器（2011–2014） | 程序化（`buildInserters.ts`）：横梁 + 门形支架 + 两侧轮廓 + 货物轨迹 |
 | 其余建筑 | 外部 GLB（`resolveBuildingModel` 命中且已加载）；未加载/超上限/未知时退回元数据盒 `BoxGeometry(1,1,1) × meta.unitBoxTrans` |
 
 GLB 分组的判定：
@@ -2924,7 +2947,7 @@ URL 由两套 `assetResolver` 实现生成，选择发生在构建层（`vue.con
 | `noIconBuildings` | 6 个 **itemId**：2020 四向分流器、2040 自动集装机、2030 流速监测器、2313 喷涂机、2201 电力感应塔、2202 无线输电塔 | `src/lib/core/buildBuildings.ts` 过滤图标面片；`src/icons.ts` 的 `updateIconId()` 对没有图标实例的建筑静默跳过（注释点名 `noIconBuildings`） |
 | `stationSlotTrans` | 12 个 `Matrix4` 平移（`o1 = 1.256`、`o2 = 2.7` 的正十二边形环） | **当前 `src/` 内没有任何引用**（物流塔槽位的绘制已不走这张表） |
 
-消费方：`src/lib/core/buildBuildings.ts`（`unitBoxTrans` 渲染盒 + `selectUnitBoxTrans` 锚点）、`src/lib/core/buildBVH.ts`（`selectUnitBoxTrans` 拼拾取盒）、`src/lib/core/iconHelpers.ts`（`iconTrans` 定图标面片）、`src/lib/core/describeBuild.ts`（只用 `buildingMeta.has()` 判定未知模型）、`src/lib/preview/pools.ts`（`unitBoxTrans`）、`src/models/buildingModel.ts`（`boxSize` / `boxCenter` 做 GLB 对齐）。
+消费方：`src/lib/core/buildBuildings.ts`（`unitBoxTrans` 渲染盒 + `selectUnitBoxTrans` 锚点）、`src/lib/core/buildBelts.ts` / `buildInserters.ts` / `buildingColor.ts`（经 `colorOf` 取 `meta.color`）、`src/lib/core/buildBVH.ts`（`selectUnitBoxTrans` 拼拾取盒）、`src/lib/core/iconHelpers.ts`（`iconTrans` 定图标面片）、`src/lib/core/describeBuild.ts`（只用 `buildingMeta.has()` 判定未知模型）、`src/lib/preview/pools.ts`（`unitBoxTrans`）、`src/models/buildingModel.ts`（`boxSize` / `boxCenter` 做 GLB 对齐）。
 
 ### 10.3 静态数据表与汇总导出
 
@@ -3703,7 +3726,10 @@ fetch(`${process.env.BASE_URL}update-log.json?t=${Date.now()}`, { cache: "no-sto
 | `src/models/modelPack.ts` | 「离线模型包」：`resolvePackFiles / inspectPack / downloadPack / clearPack`，只补缺失文件、按文件粒度报进度、`AbortController` 可取消。 |
 | `src/data/modelTransform.ts` | 逐模型偏移/旋转/缩放/着色表（**62 行**，与 `buildingMeta` 同键）。 |
 | `src/data/building.ts` | `buildingMeta`（62 条）：`unitBoxTrans` / `selectUnitBoxTrans` / `boxSize` / `boxCenter`；后两者是 GLB 对齐的数据来源。 |
-| `src/lib/core/buildBuildings.ts` | 建筑装配总入口：分类、GLB 分组、实例化、回退盒、图标、`BuildStats`（编辑器与库共用）。 |
+| `src/lib/core/buildBuildings.ts` | 建筑装配总入口：分类、GLB 分组、实例化、回退盒、图标、`BuildStats`（编辑器与库共用）；传送带/分拣器几何委托 `buildBelts` / `buildInserters`。 |
+| `src/lib/core/buildBelts.ts` | 传送带程序化几何：条带 ribbon（带身/端帽/护栏/方向箭头）+ 货物轨迹（`buildBelts`）。 |
+| `src/lib/core/buildInserters.ts` | 分拣器程序化几何：横梁 + 门形支架 + 侧轮廓 + 货物轨迹（`buildInserters`）。 |
+| `src/lib/core/buildingColor.ts` | 建筑配色：`colorOf(modelIndex)` + 未知建筑占位色 `UNKNOWN_BUILDING_COLOR`。 |
 | `src/lib/core/AllBuildings.ts` | 一次蓝图全部可渲染对象的容器；`dispose()` 跳过 `userData.sharedResource` 的几何。 |
 | `src/lib/assets/assetResolver.webpack.ts` / `assetResolver.ts` | GLB 清单与 URL 的两种实现：编辑器用 `require.context`；库构建用构建期注入的资产清单 + `resolveAssetUrl()`。 |
 | `scripts/glb-ktx2/` | 「外置 PNG → GLB 内嵌 → KTX2」三段式离线管线，外加 `copy-basis-transcoder.mjs`（把 three 的 Basis 转码器拷进 `public/basis/`）。 |
