@@ -31,8 +31,12 @@ export const CARGO_COLOR = new Color(0xf5e6c8);
  * 条带货物的端点淡出宽度（`cargoMove` 单位，0..0.5）。
  *
  * 立方体在 `cargoMove ∈ [0, FADE]`（刚在端点"生成"）和 `[1−FADE, 1]`（到达端点"消失"）
- * 两段里缩到 0，因此货物**不会被画到条带端点之外**；相邻格子的货物会在接缝处一收一放，
- * 正好接上。0.06 ≈ 一格的 6%（默认约 7.5cm 行程），肉眼看是"在端点出现/消失"。
+ * 两段里缩到 0，因此货物**不会被画到条带端点之外**。0.06 ≈ 一格的 6%，肉眼看是
+ * "在端点出现/消失"。
+ *
+ * 只给**真正断链**的端点：线路起点淡入、线路终点淡出。中段相邻格共用节点带面法线
+ * （见 `CargoTrack` 的 `startUp` / `endUp`），货物在接缝处是同一位置、同一底面法线
+ * 的交接，不需要缩放，也不该缩放 —— 否则整条线会每秒同时闪一次。
  */
 export const CARGO_FADE = 0.06;
 
@@ -61,36 +65,13 @@ export const CARGO_LIFT_ABOVE_SURFACE = CARGO_SIZE / 2 + CARGO_GAP;
  */
 export const CARGO_PERIOD_MS = 1000;
 
-/**
- * 货物需要的圆弧 / 坡度子集（不含支线贴边的外延信息）。
- *
- * 由 `buildBuildings` 写入，与条带 ribbon 的转角计算**同源同值**：货物必须走
- * 与承托面完全一致的那条曲线，否则会横着滑出条带。字段全部已在几何空间算好。
- */
-export interface CargoArcShape {
-    /** 弧的起始角（弧度）：`u = 0`（后缘 / 入射端）落在 `center + R·(cos, sin)` */
-    theta0: number;
-    /** 弧的结束角（弧度）：`u = 1`（前缘 / 出射端）；直段时等于 theta0 */
-    theta1: number;
-    /** 圆心（几何空间的 x，世界单位） */
-    centerX: number;
-    /** 圆心（几何空间的 z，世界单位） */
-    centerZ: number;
-    /** 后端 → 前端的坡度（世界单位，平地 0） */
-    slope: number;
-}
-
 class CargoGeometry extends BoxGeometry {
     /** 逐实例滑动距离（条带 = 段长，分拣器 = 臂长） */
     cargoDistance: InstancedBufferAttribute;
-    /** 逐实例坡度（世界单位）；直段平地为 0 */
-    cargoSlope: InstancedBufferAttribute;
-    /**
-     * 逐实例圆弧参数 `(theta0, theta1, cx, cz)`，与条带的 `aBeltArc` **同源同值**。
-     *
-     * 分拣器不弯折 → 全 0（`sweep = 0` 直接跳过转角分支）。
-     */
-    cargoArc: InstancedBufferAttribute;
+
+    /** 带身顶面两端的承托面法线（实例局部空间） */
+    cargoUpStart: InstancedBufferAttribute;
+    cargoUpEnd: InstancedBufferAttribute;
 
     /**
      * 逐实例两端淡入 / 淡出宽度 `(fadeIn, fadeOut)`（`cargoMove` 单位，0..0.5；0 = 该端不淡出）。
@@ -103,13 +84,13 @@ class CargoGeometry extends BoxGeometry {
     cargoFade: InstancedBufferAttribute;
 
     /**
-     * 逐实例垂直抬升（世界单位，沿货物局部 `+y` = 承托面法线）。
+     * 逐实例垂直抬升（世界单位，沿**当前承托面法线** = `cargoPose` 的 up）。
      *
      * 条带给「ribbon 顶面 + `CARGO_LIFT_ABOVE_SURFACE`」，分拣器给 0 —— 它的
      * 高度预算已经写进实例矩阵，不能再抬一次。
      *
-     * 与段长 / 淡出 / 圆弧一样是**逐实例静态参数**：实例矩阵保持纯姿态，
-     * 帧循环只改一个 uniform；转角分支只改 x/z，抬升在任何姿态下都沿承托面法线。
+     * 抬升方向与底面法线同一个来源：节点处前后两段共用同一条法线，货物中心
+     * 不会在接缝处沿两条不同法线各抬一次而跳变。
      */
     cargoLift: InstancedBufferAttribute;
 
@@ -120,16 +101,18 @@ class CargoGeometry extends BoxGeometry {
             1
         );
         this.setAttribute("cargoDistance", this.cargoDistance);
-        this.cargoSlope = new InstancedBufferAttribute(
-            new Float32Array(count),
-            1
-        );
-        this.setAttribute("aCargoSlope", this.cargoSlope);
-        this.cargoArc = new InstancedBufferAttribute(
-            new Float32Array(count * 4),
-            4
-        );
-        this.setAttribute("aCargoArc", this.cargoArc);
+
+        const frame = (name: string) => {
+            const attribute = new InstancedBufferAttribute(
+                new Float32Array(count * 3),
+                3
+            );
+            this.setAttribute(name, attribute);
+            return attribute;
+        };
+        this.cargoUpStart = frame("aCargoUpStart");
+        this.cargoUpEnd = frame("aCargoUpEnd");
+
         this.cargoFade = new InstancedBufferAttribute(
             new Float32Array(count * 2),
             2
@@ -157,13 +140,34 @@ class CargoMaterial extends MeshLambertMaterial {
             .replace(
                 "#include <common>",
                 `attribute float cargoDistance;
-attribute float aCargoSlope;
-attribute vec4 aCargoArc;   // (theta0, theta1, cx, cz)：与条带同一份圆弧参数
+attribute vec3 aCargoUpStart; // 带身顶面起点法线（实例局部空间）
+attribute vec3 aCargoUpEnd;   // 带身顶面终点法线（实例局部空间）
 attribute vec2 aCargoFade;  // (fadeIn, fadeOut)：两端各自的淡出宽度，0 = 该端不淡出
-attribute float aCargoLift; // 垂直抬升（沿局部 +y：条带贴承托面顶，分拣器 0）
+attribute float aCargoLift; // 垂直抬升（沿当前承托面法线：条带贴承托面顶，分拣器 0）
 uniform float cargoMove;
 
-#include <common>`
+#include <common>
+
+// 货物在 cargoMove 处的局部姿态（叠在实例矩阵之上的刚性旋转）。
+// up 与带身顶面共用两端节点 frame 的法线，避免沿相邻路线平均方向掰弯姿态。
+mat3 cargoPose(float m) {
+    vec3 up = mix(aCargoUpStart, aCargoUpEnd, m);
+    float upLen = length(up);
+    // 退化兜底：退回实例自身的上方向（局部 +y）
+    up = upLen > 1e-4 ? up / upLen : vec3(0.0, 1.0, 0.0);
+    vec3 chord = vec3(0.0, 0.0, -1.0);
+    vec3 fwd = chord - up * dot(chord, up);
+    float fwdLen = length(fwd);
+    // 法线几乎与弦向平行（异常数据）：退回局部 -z，避免 NaN
+    fwd = fwdLen > 1e-4 ? fwd / fwdLen : chord;
+    return mat3(cross(fwd, up), up, -fwd);
+}`
+            )
+            .replace(
+                "#include <beginnormal_vertex>",
+                `#include <beginnormal_vertex>
+// 姿态旋转也要作用到法线：否则立方体倾斜了、光照还停在弦向上
+objectNormal = cargoPose(cargoMove) * objectNormal;`
             )
             .replace(
                 "#include <skinning_vertex>",
@@ -179,36 +183,14 @@ float scaleOut = aCargoFade.y > 0.0
     : 1.0;
 float sizeScale = scaleIn * scaleOut;
 
-// 直段滑动（转角分支里会重写 transformed.x/z，这里只是先算好坡度用的 z）
-transformed.x = position.x * sizeScale;
-transformed.y = position.y * sizeScale;
-transformed.z = position.z * sizeScale - cargoMove * cargoDistance;
+// 底面、抬升与带身法线使用同一姿态数据。
+mat3 pose = cargoPose(cargoMove);
+vec3 localPos = position * sizeScale;
+localPos.y += aCargoLift;
 
-// 坡度：对 transformed.z 做剪切，同时给出「中心抬升 m·slope」与「沿坡面的倾斜」，
-// 使立方体底面与条带顶面严格平行（用 position.z 只会平移不倾斜 → 一角插进条带）
-transformed.y -= (transformed.z / cargoDistance) * aCargoSlope;
-
-// 垂直抬升：把立方体托到承托面之上。转角分支只改 x/z，所以抬升在任何姿态下
-// 都保持「沿承托面法线」，不会被绕开。
-transformed.y += aCargoLift;
-
-// 转角：货物**不能逐顶点弯折**（立方体跨 27° 会扭歪），改为
-// 「中心沿圆弧平移 + 整块绕 y 刚性旋转」（GL12 / S14）
-float sweep = aCargoArc.y - aCargoArc.x;
-if (abs(sweep) > 1e-4) {
-    float R = cargoDistance * 0.5;              // 条带货物 = 段长，半径 = 半段长（网格转角唯一解）
-    float th = aCargoArc.x + sweep * cargoMove; // 与条带顶点同一相位：u = cargoMove
-    float beta = th - aCargoArc.x - sweep * 0.5; // 与 v3 的 h·(π/2)·(m − 0.5) 等价
-    float cb = cos(beta);
-    float sb = sin(beta);
-
-    // 先存再写：边写边读 transformed 会读到已改写的值（S14）；局部尺寸已乘 sizeScale
-    float lx = position.x * sizeScale;
-    float lz = position.z * sizeScale;
-    // 货物实例矩阵比条带多一个 +z 位移 R（见 buildBelts 的 cargoTrans），这里减回去
-    transformed.x = aCargoArc.z + R * cos(th) + lx * cb - lz * sb;
-    transformed.z = aCargoArc.w + R * sin(th) - R + lx * sb + lz * cb;
-}
+// 立方体整体刚性旋转（转角不逐顶点弯折），中心沿弦向滑行（局部 -z = 段方向）。
+transformed = pose * localPos;
+transformed.z -= cargoMove * cargoDistance;
 `
             );
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
@@ -222,16 +204,23 @@ const WORLD_UP = new Vector3(0, 1, 0);
  * 一条货物轨迹：调用方只提供几何事实，姿态 / 参数由 `Cargos.addTrack` 落地。
  *
  * 二选一的姿态来源：
- *   - 条带：`start` + `end`（+ `up` = 带面法线，含 roll）；
+ *   - 条带：`start` + `end`（+ `up` = 段起点带面法线，含 roll）；
  *   - 分拣器：`matrix`（横梁朝向与货物下移已在矩阵里）。
+ *
+  * 条带还可以给**两端承托面法线**（`startUp` / `endUp`）；它们描述节点处带面姿态，
+  * 相邻段在同一节点上必须给同一组法线。省略时使用 `up`（平地直段）。
  */
 export interface CargoTrack {
     /** 条带：段起点（世界坐标） */
     start?: Vector3;
     /** 条带：段终点（世界坐标） */
     end?: Vector3;
-    /** 条带：`lookAt` 的 up = 带面法线；省略时退回世界 +Y */
+    /** 条带：`lookAt` 的 up = 段起点带面法线；省略时退回世界 +Y */
     up?: Vector3;
+    /** 条带：起点的承托面法线（世界）；省略 = `up` */
+    startUp?: Vector3;
+    /** 条带：终点的承托面法线（世界）；省略 = `up` */
+    endUp?: Vector3;
     /** 分拣器：已算好的姿态矩阵，与 `start`/`end` 二选一 */
     matrix?: Matrix4;
     /** 滑行距离：条带 = 段长，分拣器 = 臂长 */
@@ -250,11 +239,12 @@ export interface CargoTrack {
      * 只有「线路终点」（该节点没有出边、没有后一段货物接班）才该给非 0。
      */
     fadeOut?: number;
-    /** 垂直抬升（沿承托面法线）；省略 = 0 */
+    /** 垂直抬升（沿当前承托面法线）；省略 = 0 */
     lift?: number;
-    /** 圆弧 / 坡度，与条带同源；省略 = 直段平地 */
-    arc?: CargoArcShape | null;
 }
+
+/** 分拣器（`matrix` 分支）的承托面法线：不额外旋转，姿态全由实例矩阵决定 */
+const LOCAL_UP = new Vector3(0, 1, 0);
 
 export class Cargos extends InstancedMesh {
     declare geometry: CargoGeometry;
@@ -268,6 +258,11 @@ export class Cargos extends InstancedMesh {
 
     /** `addTrack` 复用，避免逐轨迹 new */
     private readonly trackMatrix = new Matrix4();
+    private readonly basisX = new Vector3();
+    private readonly basisY = new Vector3();
+    private readonly basisZ = new Vector3();
+    private readonly localUpStart = new Vector3();
+    private readonly localUpEnd = new Vector3();
 
     constructor(count: number) {
         super(new CargoGeometry(count), new CargoMaterial(), count);
@@ -278,18 +273,16 @@ export class Cargos extends InstancedMesh {
         (this.geometry.cargoDistance.array as Float32Array)[i] = d;
     }
 
-    /**
-     * 写第 i 个货物的形状参数；必须与条带用**同一组**圆弧参数，否则货物会走出条带。
-     *
-     * 省略 / 传 `null` 表示直段平地（分拣器走这里）。
-     */
-    setCargoShapeAt(i: number, arc: CargoArcShape | null) {
-        const a = this.geometry.cargoArc.array as Float32Array;
-        a[i * 4] = arc?.theta0 ?? 0;
-        a[i * 4 + 1] = arc?.theta1 ?? 0;
-        a[i * 4 + 2] = arc?.centerX ?? 0;
-        a[i * 4 + 3] = arc?.centerZ ?? 0;
-        (this.geometry.cargoSlope.array as Float32Array)[i] = arc?.slope ?? 0;
+    /** 写第 i 个货物两端的承托面法线（实例局部空间）。 */
+    setCargoSurfaceNormalsAt(i: number, upStart: Vector3, upEnd: Vector3) {
+        (this.geometry.cargoUpStart.array as Float32Array).set(
+            [upStart.x, upStart.y, upStart.z],
+            i * 3
+        );
+        (this.geometry.cargoUpEnd.array as Float32Array).set(
+            [upEnd.x, upEnd.y, upEnd.z],
+            i * 3
+        );
     }
 
     /**
@@ -304,7 +297,7 @@ export class Cargos extends InstancedMesh {
     }
 
     /**
-     * 写第 i 个货物的垂直抬升（沿承托面法线，世界单位；0 = 不抬升）。
+     * 写第 i 个货物的垂直抬升（沿当前姿态的法线，世界单位；0 = 不抬升）。
      *
      * 条带给「承托面顶面 + `CARGO_LIFT_ABOVE_SURFACE`」，分拣器给 0。
      */
@@ -312,15 +305,24 @@ export class Cargos extends InstancedMesh {
         (this.geometry.cargoLift.array as Float32Array)[i] = lift;
     }
 
+    /** 世界方向 → 实例局部方向（`basis*` 是实例矩阵的世界列向量，等价于 Rᵀ·w） */
+    private localize(out: Vector3, world: Vector3): Vector3 {
+        return out.set(
+            world.dot(this.basisX),
+            world.dot(this.basisY),
+            world.dot(this.basisZ)
+        );
+    }
+
     /**
      * 追加一条货物轨迹：**货物动画自己的入口**，调用方只给几何事实。
      *
-     * - 条带：给 `start` / `end` / `up`，内部用 `lookAt` 求姿态（局部 -z 指向终点，
-     *   与着色器的 `transformed.z -= cargoMove * distance` 一致）；
+     * - 条带：给 `start` / `end` / `up`，内部用 `lookAt` 求弦向姿态（局部 -z 指向终点，
+     *   与着色器的 `transformed.z -= cargoMove * distance` 一致），并提供两端带面法线；
      * - 分拣器：给 `matrix`，姿态（横梁朝向、货物下移）由调用方算好，
      *   本方法只写逐实例参数。
      *
-     * 其余参数都有默认值：颜色 = `CARGO_COLOR`、淡出 / 抬升 / 圆弧 = 0，
+     * 其余参数都有默认值：颜色 = `CARGO_COLOR`、淡出 / 抬升 = 0、两端法线 = `up`，
      * 因此「条带货物是米白色」这类视觉约定不再散落在建筑装配代码里。
      */
     addTrack(track: CargoTrack): void {
@@ -335,6 +337,7 @@ export class Cargos extends InstancedMesh {
 
         if (track.matrix !== undefined) {
             this.setMatrixAt(i, track.matrix);
+            this.setCargoSurfaceNormalsAt(i, LOCAL_UP, LOCAL_UP);
         } else if (track.start !== undefined && track.end !== undefined) {
             // 先求朝向再补平移：Matrix4.lookAt 只写旋转部分，平移要单独落位
             const m = this.trackMatrix
@@ -342,6 +345,13 @@ export class Cargos extends InstancedMesh {
                 .lookAt(track.start, track.end, track.up ?? WORLD_UP);
             m.setPosition(track.start);
             this.setMatrixAt(i, m);
+
+            // 节点法线是世界方向；换算到实例局部空间后，两端仍保持同一世界姿态。
+            m.extractBasis(this.basisX, this.basisY, this.basisZ);
+            const instanceUp = track.up ?? WORLD_UP;
+            this.localize(this.localUpStart, track.startUp ?? instanceUp);
+            this.localize(this.localUpEnd, track.endUp ?? instanceUp);
+            this.setCargoSurfaceNormalsAt(i, this.localUpStart, this.localUpEnd);
         } else {
             throw new Error(
                 "addTrack 需要 matrix，或同时给 start + end（可选 up）"
@@ -352,7 +362,6 @@ export class Cargos extends InstancedMesh {
         this.setCargoDistanceAt(i, track.distance);
         this.setCargoFadeAt(i, track.fadeIn ?? 0, track.fadeOut ?? 0);
         this.setCargoLiftAt(i, track.lift ?? 0);
-        this.setCargoShapeAt(i, track.arc ?? null);
 
         this.trackCount += 1;
     }
@@ -369,8 +378,8 @@ export class Cargos extends InstancedMesh {
         this.geometry.cargoDistance.needsUpdate = true;
         this.geometry.cargoFade.needsUpdate = true;
         this.geometry.cargoLift.needsUpdate = true;
-        this.geometry.cargoSlope.needsUpdate = true;
-        this.geometry.cargoArc.needsUpdate = true;
+        this.geometry.cargoUpStart.needsUpdate = true;
+        this.geometry.cargoUpEnd.needsUpdate = true;
     }
 
     /** 实际货物数量（`finish()` 之后的 `count` 同值，供 stats 使用） */

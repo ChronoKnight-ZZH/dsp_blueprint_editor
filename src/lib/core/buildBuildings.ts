@@ -76,13 +76,7 @@ function colorOf(modelIndex: number): Color {
  */
 const BELT_RIBBON_THICKNESS = 0.05;
 
-/**
- * 条带货物中心相对节点平面的抬升（沿带面法线）。
- *
- * ribbon 顶面（`BELT_RIBBON_THICKNESS`）之上再留「货半高 + 间隙」，那半份由
- * `cargos.ts` 的 `CARGO_LIFT_ABOVE_SURFACE` 单点定义；旧的盒式条带抬升常量
- * 是按盒式厚度反推的，不能直接套用到 ribbon。
- */
+/** 条带货物中心相对节点平面的抬升：带厚 + 货半高 + 视觉间隙。 */
 const BELT_CARGO_LIFT = BELT_RIBBON_THICKNESS + CARGO_LIFT_ABOVE_SURFACE;
 
 export interface BuildBuildingsOptions {
@@ -299,6 +293,7 @@ export function buildBuildings(
                 linkedBelts.add(edge.source);
                 linkedBelts.add(edge.target);
             }
+
             const isolatedBelts = belts.filter((b) => !linkedBelts.has(b.index));
             for (const b of belts) {
                 // 带子不再依赖 InstancedMesh 实例做 modelRef，
@@ -482,12 +477,18 @@ export function buildBuildings(
                     );
                 }
 
-                // 货物在抬升/重定向之后再加：start / end / up 与带面完全同源。
+                // 两端的法线取带身共用的节点 frame，确保接缝两侧位置与法线连续。
                 for (const edge of links) {
+                    const startFrame = nodeFrames.get(edge.source);
+                    const endFrame = nodeFrames.get(edge.target);
+                    if (startFrame === undefined || endFrame === undefined)
+                        continue;
                     cargosMesh.addTrack({
                         start: edge.start,
                         end: edge.end,
                         up: edge.startFrame.normal,
+                        startUp: startFrame.normal,
+                        endUp: endFrame.normal,
                         distance: edge.start.distanceTo(edge.end),
                         fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                         fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
@@ -880,6 +881,49 @@ export function buildBuildings(
                     (incoming.get(nodeId)?.length ?? 0) +
                     (outgoing.get(nodeId)?.length ?? 0);
 
+                // 判断节点是否为 90° 或其他角度的转弯节点
+                const isTurnNode = (nodeId: number): boolean => {
+                    const ins = incoming.get(nodeId) ?? [];
+                    const outs = outgoing.get(nodeId) ?? [];
+
+                    if (ins.length + outs.length !== 2) return false;
+
+                    // 将两条边转换成从节点向外的方向
+                    const directions = [
+                        ...ins.map(edge => edge.tangent.clone().negate()),
+                        ...outs.map(edge => edge.tangent.clone())
+                    ];
+
+                    const dot = directions[0]
+                        .normalize()
+                        .dot(directions[1].normalize());
+
+                    // 接近 -1 表示直线，其他情况视为转弯
+                    return dot > -0.985;
+                };
+
+                // 判断两条连接边是否构成真正的转弯。
+                // 直线连接不需要补面，90° 转弯需要补面。
+                const isBentDegree2Node = (
+                    nodeId: number,
+                    ins: BeltLink[],
+                    outs: BeltLink[]
+                ): boolean => {
+                    if (ins.length + outs.length !== 2) return false;
+
+                    const outwardDirections = [
+                        ...ins.map(edge => edge.tangent.clone().negate()),
+                        ...outs.map(edge => edge.tangent.clone())
+                    ];
+
+                    const dot = outwardDirections[0]
+                        .normalize()
+                        .dot(outwardDirections[1].normalize());
+
+                    // 两条射线近似反向代表直线连接。
+                    return dot > -0.985;
+                };
+
                 const getEdgeSideOffset = (
                     nodeId: number,
                     frame: EndpointFrame,
@@ -918,6 +962,17 @@ export function buildBuildings(
                 // ============================================================
                 const surfacePositions: number[] = [];
                 const surfaceColors: number[] = [];
+                // 缓存 90° 转弯节点处两条边缘装饰带的端截面。
+                // 后续使用两条截面生成转角连接补片。
+                type TurnBorderEnd = {
+                    color: Color;
+                    plusInner: Vector3;
+                    plusOuter: Vector3;
+                    minusInner: Vector3;
+                    minusOuter: Vector3;
+                };
+
+                const turnBorderEnds = new Map<number, TurnBorderEnd[]>();
                 const arrowLighten = new Color(0xc8d0c8);
 
                 const addSurfaceTriangle = (
@@ -994,26 +1049,32 @@ export function buildBuildings(
                         return { center, normal, side };
                     };
 
-                    // 端帽半径取该端实际半宽；带身始终从节点中心铺到节点中心，
-                    // 端帽朝带段外侧延伸，嘴部正好与带身端面重合，不再留缝。
-                    const startCap =
-                        (incoming.get(edge.source)?.length ?? 0) === 0;
-                    const endCap =
-                        (outgoing.get(edge.target)?.length ?? 0) === 0;
+                    // 只有真正的物理末端才生成半圆端帽。
+                    // 普通连接节点、T 字节点和多分支节点均不生成端帽。
+                    const startCap = getNodeDegree(edge.source) === 1;
+                    const endCap = getNodeDegree(edge.target) === 1;
                     const startRadius = startSideOffset.length();
                     const endRadius = endSideOffset.length();
 
-                    // 顶面两侧各铺一条窄类型色饰边，形成图示中的彩色轮廓线。
+                    // 转弯节点和多分支节点都需要收缩装饰边缘线，
+                    // 避免相邻带段的边缘线伸入转弯区域。
                     const borderStartInset = startCap
                         ? 0.02
-                        : getNodeDegree(edge.source) >= 3
-                        ? 0.22
-                        : 0.015;
+                        : (
+                            getNodeDegree(edge.source) >= 3 ||
+                            isTurnNode(edge.source)
+                        )
+                            ? 0.22
+                            : 0.015;
+
                     const borderEndInset = endCap
                         ? 0.02
-                        : getNodeDegree(edge.target) >= 3
-                        ? 0.22
-                        : 0.015;
+                        : (
+                            getNodeDegree(edge.target) >= 3 ||
+                            isTurnNode(edge.target)
+                        )
+                            ? 0.22
+                            : 0.015;
                     const borderLength =
                         surfaceEdgeLength - borderStartInset - borderEndInset;
                     const borderOuterSpan = halfWidth - 0.006;
@@ -1052,6 +1113,42 @@ export function buildBuildings(
                                     frame.normal,
                                     linkThickness + borderLift
                                 );
+                        // 保存转角处边缘装饰带的两个端截面。
+                        // +side 和 -side 分开记录，避免内外侧连接交叉。
+                        const recordTurnBorderEnd = (
+                            nodeId: number,
+                            innerFrame: typeof aInner,
+                            outerFrame: typeof aOuter
+                        ) => {
+                            if (!isTurnNode(nodeId)) return;
+
+                            const ends = turnBorderEnds.get(nodeId) ?? [];
+
+                            ends.push({
+                                color: edge.color.clone(),
+
+                                plusInner: liftPoint(innerFrame, 1),
+                                plusOuter: liftPoint(outerFrame, 1),
+
+                                minusInner: liftPoint(innerFrame, -1),
+                                minusOuter: liftPoint(outerFrame, -1),
+                            });
+
+                            turnBorderEnds.set(nodeId, ends);
+                        };
+
+                        // 记录起点和终点的截断截面。
+                        recordTurnBorderEnd(
+                            edge.source,
+                            aInner,
+                            aOuter
+                        );
+
+                        recordTurnBorderEnd(
+                            edge.target,
+                            bInner,
+                            bOuter
+                        );
 
                         // +side 一侧
                         addSurfaceQuad(
@@ -1077,13 +1174,13 @@ export function buildBuildings(
                     const arrowStartInset = startCap
                         ? 0.05
                         : getNodeDegree(edge.source) >= 3
-                        ? 0.28
-                        : 0.18;
+                            ? 0.28
+                            : 0.18;
                     const arrowEndInset = endCap
                         ? 0.05
                         : getNodeDegree(edge.target) >= 3
-                        ? 0.28
-                        : 0.18;
+                            ? 0.28
+                            : 0.18;
                     const arrowAvailable =
                         surfaceEdgeLength - arrowStartInset - arrowEndInset;
                     if (arrowAvailable >= 0.42) {
@@ -1172,12 +1269,20 @@ export function buildBuildings(
                     // 护栏内侧贴合带面边缘，向带面外侧延伸，不侵占有效运输宽度。
                     // 多分支节点收短 0.16，避免 T 字中心出现护栏交叉和重叠。
                     const bodyLength = startBody.distanceTo(endBody);
-                    const startTrim = startCap
-                        ? 0
-                        : Math.min(junctionRailInset, bodyLength * 0.2);
-                    const endTrim = endCap
-                        ? 0
-                        : Math.min(junctionRailInset, bodyLength * 0.2);
+                    const startJunction = getNodeDegree(edge.source) >= 3;
+                    const endJunction = getNodeDegree(edge.target) >= 3;
+
+                    // 普通直线和 90° 转弯不提前截断护栏。
+                    // 只有 T 字及多分支节点才收短。
+                    const startTrim =
+                        !startCap && startJunction
+                            ? Math.min(junctionRailInset, bodyLength * 0.2)
+                            : 0;
+
+                    const endTrim =
+                        !endCap && endJunction
+                            ? Math.min(junctionRailInset, bodyLength * 0.2)
+                            : 0;
                     const startOutward = startSideOffset.clone().normalize();
                     const endOutward = endSideOffset.clone().normalize();
 
@@ -1293,6 +1398,42 @@ export function buildBuildings(
                 }
 
                 // ============================================================
+                // 90° 转弯边缘装饰补片
+                //
+                // 直线边缘线已经在转角前收缩，
+                // 这里使用相邻两段的截断截面连接内外两侧。
+                // 不修改带面主体、护栏和端帽。
+                // ============================================================
+
+                for (const ends of turnBorderEnds.values()) {
+                    // 一个正常的两段式转弯必须恰好有两个边缘截面。
+                    if (ends.length !== 2) continue;
+
+                    const [a, b] = ends;
+
+                    // 如果相邻传送带颜色不同，使用两者的中间颜色。
+                    const patchColor = a.color.clone().lerp(b.color, 0.5);
+
+                    // +side：连接一侧的橙色装饰边缘。
+                    addSurfaceQuad(
+                        a.plusInner,
+                        a.plusOuter,
+                        b.plusOuter,
+                        b.plusInner,
+                        patchColor
+                    );
+
+                    // -side：连接另一侧的橙色装饰边缘。
+                    addSurfaceQuad(
+                        a.minusOuter,
+                        a.minusInner,
+                        b.minusInner,
+                        b.minusOuter,
+                        patchColor
+                    );
+                }
+
+                // ============================================================
                 // 多分支交会节点补面
                 //
                 // 关键修复：
@@ -1313,7 +1454,14 @@ export function buildBuildings(
 
                     const degree = ins.length + outs.length;
 
-                    if (degree < 3) continue;
+                    // T 字、多分支节点始终补面。
+                    // degree=2 时，仅对真正的弯折连接补面。
+                    if (
+                        degree < 2 ||
+                        (degree === 2 && !isBentDegree2Node(nodeId, ins, outs))
+                    ) {
+                        continue;
+                    }
 
                     const center = new Vector3().setFromMatrixPosition(
                         transforms[nodeId][0]
@@ -1746,7 +1894,7 @@ export function buildBuildings(
             const withinLimit =
                 r !== null &&
                 (glbInstanceCounts.get(r.modelIndex) ?? 0) <=
-                    settings.maxInstancesPerModel;
+                settings.maxInstancesPerModel;
             if (
                 settings.showRealModels &&
                 withinLimit &&

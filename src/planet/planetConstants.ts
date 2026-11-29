@@ -14,6 +14,14 @@
 /** 星球半径（世界单位）。`planet.ts` 的 `calcBuildingTrans` 与相机距离都用它 */
 export const PLANET_RADIUS = 200.2;
 
+/**
+ * 全局复位视角的相机距离（到球心）：2R。
+ *
+ * 编辑器首帧 / 加载蓝图 / N 键与库 `RenderCore.resetCamera()` 共用这一个值，
+ * 避免两边各写一份 `2 * PLANET_RADIUS` 后漂移。
+ */
+export const HOME_CAMERA_RADIUS = 2 * PLANET_RADIUS;
+
 /** 星球球面与经纬网格的细分段数（横向）；纵向是它的一半 */
 export const PLANET_SEGMENT = 200;
 

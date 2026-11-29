@@ -97,9 +97,17 @@ export function setBeltTilt(tilt: number): number {
     return state.beltTilt;
 }
 
-/** ←/→：每次按 15° 调整传送带拧转角度。 */
+/**
+ * ←/→：每次按 15° 调整传送带拧转角度。
+ * 越界后循环（不回弹到 0）：180° 再加 → -165°，-180° 再减 → +165°，
+ * 与游戏一致（0 → -180 → 0 → +180 → 0 的连续拧转）。
+ */
 export function adjustBeltTilt(delta: number): number {
-    return setBeltTilt(state.beltTilt + delta);
+    let v = state.beltTilt + delta;
+    while (v > 180) v -= 360;
+    while (v < -180) v += 360;
+    state.beltTilt = Math.round(v * 10) / 10;
+    return state.beltTilt;
 }
 
 /** 选择地基：进入地基模式（铺/涂一格），不做建筑放置 */

@@ -40,7 +40,24 @@ const emit = defineEmits<{
     (e: "remove-by-item", itemId: number): void;
 }>();
 
-const commandQueue = inject(commandQueueKey)!.value!;
+const commandQueueRef = inject(commandQueueKey)!;
+
+/**
+ * 设施列表的数据源：`commandQueue.data.buildings`（建筑）与
+ * `data.reformData.rects`（地基，按矩形瓦片数计入）。
+ *
+ * 生命周期：`parseBp` 替换 `data` → App 的 `commandQueue` computed 重建实例；
+ * 之后每条命令（含 silent）只保证 `stateVersion` 递增，`execVersion` 仅非 silent 递增。
+ * 因此这里不能只订阅 `execVersion`，也不能在 setup 时把队列解包成常量：
+ * - 载入新蓝图 → 访问注入的 queue ref 才能拿到新实例；
+ * - 任意命令 → 读 `stateVersion` 才能收到更新。
+ * 每次统计都在 computed 内调用本函数，等于每次蓝图更新都强制同步一次设施列表。
+ */
+const currentQueue = () => {
+    const q = commandQueueRef.value;
+    q?.stateVersion.value;
+    return q;
+};
 
 /** 地基对应的 itemId（items 表中 "地基"） */
 const FOUNDATION_ITEM_ID = 1131;
@@ -54,8 +71,7 @@ const onIconContextMenu = (itemId: number) => {
 
 /** 地基瓦片数 = Σ(矩形宽 × 高) */
 const foundationTiles = computed(() => {
-    commandQueue.execVersion.value;
-    const rects = commandQueue.data.reformData?.rects;
+    const rects = currentQueue()?.data.reformData?.rects;
     if (!rects) return 0;
     let tiles = 0;
     for (const r of rects) tiles += r.w * r.h;
@@ -63,17 +79,20 @@ const foundationTiles = computed(() => {
 });
 
 const total = computed(() => {
-    // 命令（剔除同类 / 撤销 / 重做）后重新统计
-    commandQueue.execVersion.value;
-    return commandQueue.data.buildings.length + foundationTiles.value;
+    // 每次蓝图更新（载入新蓝图 / 任意命令 / 撤销 / 重做）后重新统计
+    const queue = currentQueue();
+    if (!queue) return 0;
+    return queue.data.buildings.length + foundationTiles.value;
 });
 
 const buildingCounter = computed(() => {
-    commandQueue.execVersion.value;
     const counter = new Map<number, number>();
-    for (const b of commandQueue.data.buildings) {
-        const count = counter.get(b.itemId) ?? 0;
-        counter.set(b.itemId, count + 1);
+    const buildings = currentQueue()?.data.buildings;
+    if (buildings) {
+        for (const b of buildings) {
+            const count = counter.get(b.itemId) ?? 0;
+            counter.set(b.itemId, count + 1);
+        }
     }
     // 地基按瓦片数作为一项建筑计入列表
     const tiles = foundationTiles.value;

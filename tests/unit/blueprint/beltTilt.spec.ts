@@ -10,24 +10,32 @@ import {
 } from "@/editor/placementState";
 
 /**
- * 传送带拧转（tilt）：A 点锁定起始角，终点由 ←/→ 调整（每次 15°，±180°）。
+ * 传送带拧转（tilt）：A 点锁定起始角，终点由 ←/→ 调整（每次 15°，越过 ±180° 循环）。
  * 未设 A 点时整条带同角度；设了 A 点后按节点从起始角插值到目标角。
  */
 
 const Y0 = 80; // 赤道行：cos(lat)=1
 
 describe("传送带拧转角", () => {
-    test("adjustBeltTilt：左减右加、每次 15°，夹在 ±180°", () => {
+    test("adjustBeltTilt：左减右加、每次 15°", () => {
         setBeltTilt(0);
         expect(adjustBeltTilt(15)).toBe(15);
         expect(adjustBeltTilt(-15)).toBe(0);
         expect(adjustBeltTilt(-15)).toBe(-15);
+    });
 
-        setBeltTilt(180);
-        expect(adjustBeltTilt(15)).toBe(180); // 正值一侧保持 +180
-
-        setBeltTilt(-180);
-        expect(adjustBeltTilt(-15)).toBe(-180); // 负值一侧保持 -180
+    test("adjustBeltTilt：越过 ±180° 后循环到另一侧", () => {
+        // 165 右键 → 180，再右键 → -165，左键 → -180（用户给的例子）
+        setBeltTilt(165);
+        expect(adjustBeltTilt(15)).toBe(180);
+        expect(adjustBeltTilt(15)).toBe(-165);
+        expect(adjustBeltTilt(-15)).toBe(-180);
+        // 继续向左：-195 → +165，形成 0 → -180 → 0 → +180 → 0 的连续拧转
+        expect(adjustBeltTilt(-15)).toBe(165);
+        expect(adjustBeltTilt(-15)).toBe(150);
+        // 直接赋值（继承蓝图 tilt 等）仍夹在 ±180°
+        expect(setBeltTilt(200)).toBe(180);
+        expect(setBeltTilt(-200)).toBe(-180);
     });
 
     test("未设 A 点：整条带使用同一拧转角", () => {

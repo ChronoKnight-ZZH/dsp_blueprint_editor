@@ -31,7 +31,11 @@ import type {
 } from "@/render/renderSettingsTypes";
 import type { BuildingPickPayload, ThemeColors, ThemeName } from "../types";
 import { THEME_PALETTE, resolveTheme } from "./theme";
-import { PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
+import {
+    HOME_CAMERA_RADIUS,
+    PLANET_RADIUS,
+    PLANET_SEGMENT,
+} from "@/planet/planetConstants";
 import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
 import { buildBuildings } from "./buildBuildings";
@@ -266,7 +270,7 @@ export class RenderCore {
         this._camera = new PerspectiveCamera(50);
         this._camera.near = 0.5;
         this._camera.far = 3000;
-        this._camera.position.z = 2 * PLANET_RADIUS;
+        this._camera.position.z = HOME_CAMERA_RADIUS;
 
         // 图标图集：跨重建复用
         this.ownsIconTexture = options.createIconTexture === undefined;
@@ -653,7 +657,7 @@ export class RenderCore {
 
     resetCamera(): void {
         if (this.disposed) return;
-        this.controls.reset(2 * PLANET_RADIUS);
+        this.controls.reset(HOME_CAMERA_RADIUS);
     }
 
     /**

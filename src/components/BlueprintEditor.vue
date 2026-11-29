@@ -3,16 +3,14 @@
         <!-- 放置/铺带失败提示：编辑交互层唯一的文字反馈，不改变 App.vue 的状态 -->
         <div v-if="hint !== ''" class="editor-hint">{{ hint }}</div>
         <!-- 建造高度/倾斜度提示：铺传送带时跟随鼠标，挂在光标左下角
-             （与游戏内"建造高度:N层"+"倾斜度:A → B"一致，无值时对应行隐藏） -->
+             （与游戏内"建造高度:N层"+"倾斜度:15° / 0° → 15°"一致，无值时对应行隐藏） -->
         <div
             v-if="beltTipVisible"
             class="belt-z-tip"
             :style="{ left: beltTipPos.x + 'px', top: beltTipPos.y + 'px' }"
         >
             <div v-if="beltTipHeightVisible">建造高度:{{ beltTipLayer }}</div>
-            <div v-if="beltTipTiltVisible">
-                倾斜度:{{ beltTipStartTilt }} → {{ beltTipEndTilt }}
-            </div>
+            <div v-if="beltTipTiltVisible">{{ beltTipTiltText }}</div>
         </div>
     </div>
 </template>
@@ -30,7 +28,7 @@ import { calcBuildingTrans, PositionedBlueprint } from "@/planet/planet";
 import { Vector3 } from "three";
 import { itemIconId } from "@/data/icons";
 import { Updater } from "@/render/command";
-import { PLANET_RADIUS } from "@/planet/planetConstants";
+import { HOME_CAMERA_RADIUS, PLANET_RADIUS } from "@/planet/planetConstants";
 import { AllBuildings } from "@/lib/core/AllBuildings";
 import {
     buildingIconId,
@@ -305,7 +303,7 @@ const camera = new PerspectiveCamera(50);
 // 再往小会让 24 位深度缓冲在 z≈200 处的精度掉到 0.015 的地基抬升量以下，地基会闪
 camera.near = 0.5;
 camera.far = 3000;
-camera.position.z = 2 * PLANET_RADIUS;
+camera.position.z = HOME_CAMERA_RADIUS;
 attachCamera(root, camera);
 
 // 天光/星空背景：平视时地平线上一条大气雾带 + 头顶星空；拉远时星球带一圈大气边缘光
@@ -460,8 +458,8 @@ const isPlacingSorter = () =>
     placement.selectedItemId !== null &&
     isInserter(placement.selectedItemId);
 
-// ---- 建造高度提示（HTML 覆盖层）：铺传送带时挂在光标左下角 ----
-// 游戏里地面层叫"1层"，beltZ=0 是地面层 → 显示 beltZ + 1。
+// ---- 建造高度/倾斜度提示（HTML 覆盖层）：铺传送带时挂在光标左下角 ----
+// beltZ=0 是地面层，游戏里地面不显示高度；抬升后按离地格数显示（beltZ=1 → 1层）。
 // 可见性做成 computed（依赖 placement）：鼠标静止时用右键退出铺带模式也能立即消失，
 // 不用等下一次 pointermove 才刷新。
 const beltTipPos = ref({ x: 0, y: 0 });
@@ -500,8 +498,8 @@ let beltStartZ = 0;
 /** A 点拧转角（按下时锁定）；未设 A 点时整条带使用 placement.beltTilt。 */
 const beltStartTilt = ref(0);
 /**
- * 是否已确定 A 点（仅用于提示文案的反应式刷新）。
- * 游戏里确定起点后才显示"建造高度"（地面层也显示 1 层），未确定 A 点时地面层不显示。
+ * 是否已确定 A 点。`beltStart` 是普通变量，提示文案与高亮覆盖层需要 ref
+ * 才能在"确认/取消 A 点"时立即重算，所以用它做反应式开关。
  */
 const beltStartActive = ref(false);
 /**
@@ -519,26 +517,30 @@ let beltArea: { areaIndex: number; origin: AreaGridOrigin } | null = null;
 const sorterSource = ref<number | null>(null);
 
 // ---- 建造高度 / 倾斜度提示文案 ----
-// 高度：非地面层，或已确定 A 点（图二）；倾斜：起始/目标任一非 0。
+// 高度：地面层（beltZ=0）不显示；抬升后按"离地格数"显示（beltZ=1 → 1层）。
+// 倾斜：0° 不显示；未定 A 点时只显示单值，定了 A 点显示"A → 目标"。
 // 两项都无值时整个提示不出现（与游戏一致）。
-const beltTipLayer = computed(() => `${placement.beltZ + 1}层`);
-const beltTipHeightVisible = computed(
-    () => placement.beltZ !== 0 || beltStartActive.value
-);
+const beltTipLayer = computed(() => `${placement.beltZ}层`);
+const beltTipHeightVisible = computed(() => placement.beltZ >= 1);
+/** 起始角：未定 A 点时整条带同角，视为 0 起点（只显示单值） */
 const beltTipStartTiltValue = () =>
-    beltStart === null ? 0 : beltStartTilt.value;
+    beltStartActive.value ? beltStartTilt.value : 0;
 const beltTipTiltVisible = computed(
     () => beltTipStartTiltValue() !== 0 || placement.beltTilt !== 0
 );
 const formatBeltTilt = (tilt: number) => {
     // 继承自蓝图的 tilt 是 float32，显示前收敛到 0.1°，避免 12.30000019 这类尾巴
     const v = Math.round(tilt * 10) / 10;
-    return `${v > 0 ? "+" : ""}${v}°`;
+    return `${v}°`;
 };
-const beltTipStartTilt = computed(() =>
-    formatBeltTilt(beltTipStartTiltValue())
-);
-const beltTipEndTilt = computed(() => formatBeltTilt(placement.beltTilt));
+const beltTipTiltText = computed(() => {
+    const start = beltTipStartTiltValue();
+    const end = placement.beltTilt;
+    // 未定 A 点（或首尾同角）时只显示当前角度，不写成 "0° → 15°"
+    if (!beltStartActive.value || start === end)
+        return `倾斜度:${formatBeltTilt(end)}`;
+    return `倾斜度:${formatBeltTilt(start)} → ${formatBeltTilt(end)}`;
+});
 const beltTipVisible = computed(
     () =>
         pointerInside.value &&
@@ -1176,90 +1178,15 @@ watchEffect(() => {
     }
 });
 
-/** 入场仰角：85° ≈ 俯瞰（旧版的「正上方地图」视角） */
-const HOME_TILT = (85 * Math.PI) / 180;
-
 /**
- * 按当前场景算出入场姿态并回到它。
+ * 复位到与库侧一致的全局视角：相机距球心 2R、锚点 +Z、仰角 85°。
  *
- * 锚点 = 所有建筑的世界坐标质心对应的球面点，距离按图纸外接圆半径给，
- * 朝向取「垂直于图纸长边的切向」，这样打开蓝图时图纸长边横在屏幕水平方向。
+ * 与 `RenderCore.resetCamera()` 走同一支 `PlanetMapControls.reset(2R)`，
+ * 且不设置 `home` —— 编辑器与库共用一套入场姿态，避免两处镜头不一致。
+ * 首帧（onMounted）、加载蓝图数据、N 键都调用它。
  */
-const applyHome = () => {
-    const c = controls;
-    if (c === null) return;
-
-    let distance = 150;
-    const boxes = b.value?.bvh.boxes;
-    if (boxes !== undefined && boxes.length > 0) {
-        // 质心
-        let cx = 0,
-            cy = 0,
-            cz = 0;
-        for (const m of boxes) {
-            const e = m.elements;
-            cx += e[12];
-            cy += e[13];
-            cz += e[14];
-        }
-        const n = boxes.length;
-        cx /= n;
-        cy /= n;
-        cz /= n;
-        const length = Math.hypot(cx, cy, cz);
-        if (length > 1e-6) {
-            // 锚点：球面法线
-            const nx = cx / length,
-                ny = cy / length,
-                nz = cz / length;
-            // 切平面基：e1 取 +Z 在切平面上的投影（退化成 +X）
-            let e1x = -nz * nx,
-                e1y = -nz * ny,
-                e1z = 1 - nz * nz;
-            if (e1x * e1x + e1y * e1y + e1z * e1z < 1e-6) {
-                e1x = 1 - nx * nx;
-                e1y = -nx * ny;
-                e1z = -nx * nz;
-            }
-            const e1Len = Math.hypot(e1x, e1y, e1z);
-            e1x /= e1Len;
-            e1y /= e1Len;
-            e1z /= e1Len;
-            // e2 = n × e1
-            const e2x = ny * e1z - nz * e1y;
-            const e2y = nz * e1x - nx * e1z;
-            const e2z = nx * e1y - ny * e1x;
-            // 在切平面上量一下图纸的延展
-            let min1 = Infinity,
-                max1 = -Infinity,
-                min2 = Infinity,
-                max2 = -Infinity;
-            for (const m of boxes) {
-                const e = m.elements;
-                const px = e[12] - cx,
-                    py = e[13] - cy,
-                    pz = e[14] - cz;
-                const a = px * e1x + py * e1y + pz * e1z;
-                const b2 = px * e2x + py * e2y + pz * e2z;
-                min1 = Math.min(min1, a);
-                max1 = Math.max(max1, a);
-                min2 = Math.min(min2, b2);
-                max2 = Math.max(max2, b2);
-            }
-            const extent1 = max1 - min1;
-            const extent2 = max2 - min2;
-            // 相机站在「垂直于长边」的方向上，长边自然横在屏幕水平方向
-            const long = extent1 >= extent2;
-            c.anchor.set(nx, ny, nz);
-            if (long) c.viewDir.set(e2x, e2y, e2z);
-            else c.viewDir.set(e1x, e1y, e1z);
-            // 外接圆半径 → 视野刚好兜住图纸的距离
-            distance = Math.max(40, 0.5 * Math.hypot(extent1, extent2) * 2.4);
-        }
-    }
-
-    c.setHome(c.anchor, c.viewDir, HOME_TILT, distance);
-    c.reset();
+const resetHomeView = () => {
+    controls?.reset(HOME_CAMERA_RADIUS);
 };
 
 onMounted(() => {
@@ -1275,8 +1202,6 @@ onMounted(() => {
     c.minHeight = 1.5;
     c.minTilt = 0;
     c.maxTilt = (85 * Math.PI) / 180;
-    c.tilt = (85 * Math.PI) / 180;
-    c.distance = 150;
     // 键鼠绑定与视角灵敏度来自「键鼠操作」设置：面板改完下一次按下鼠标就是新值。
     // 这里传普通对象快照（planet 层不碰 Vue 代理），依赖由 snapshot 内部收集。
     watchEffect(() => {
@@ -1286,8 +1211,8 @@ onMounted(() => {
     });
     onUnmounted(() => c.dispose());
     c.update();
-    // 有蓝图就锚到图纸质心，没有就停在「+Z 正上方俯瞰」的默认位置
-    applyHome();
+    // 首帧与库一致：距球心 2R 的 +Z 俯瞰（之后由 resetCamera / N 键复现）
+    resetHomeView();
 
     const ray = new Ray();
     const planetSphere = new Sphere(new Vector3(), PLANET_RADIUS);
@@ -2709,9 +2634,9 @@ const getModel = (index: number) => {
     }
     return ref.matrix;
 };
-/** 重置相机视角到入场姿态（俯瞰 + 锚在图纸质心） */
+/** 重置相机视角到入场姿态（与库一致：距球心 2R、+Z 俯瞰） */
 const resetCamera = () => {
-    applyHome();
+    resetHomeView();
 };
 defineExpose({
     selectBoxes,
@@ -2746,7 +2671,7 @@ defineExpose({
     z-index: 10;
 }
 
-/* 建造高度提示：挂在光标左下角（left/top 由 pointermove 写入，向左平移自身宽度、
+/* 建造高度/倾斜度提示：挂在光标左下角（left/top 由 pointermove 写入，向左平移自身宽度、
    下沉到光标下方），跟随鼠标移动，不拦截鼠标 */
 .belt-z-tip {
     position: absolute;
