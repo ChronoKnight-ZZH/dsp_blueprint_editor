@@ -70,6 +70,8 @@ export function buildBelts(
             target: number;
             creationOrder: number;
             outputToSlot: number;
+            /** 连接两端同 (x,y)、仅 z 不同 => 竖直堆叠段 */
+            vertical: boolean;
             start: Vector3;
             end: Vector3;
             tangent: Vector3;
@@ -84,6 +86,28 @@ export function buildBelts(
             tangent: Vector3
         ): EndpointFrame => {
             matrix.extractBasis(axisX, axisY, axisZ);
+
+            // 竖直堆叠段：切线≈局部 +Z（径向），带面法线无法由 +Z 投影得到，
+            // 改用水平侧向 axisX 构造稳定帧，避免两端各自退化产生隐性拧转。
+            if (Math.abs(axisZ.dot(tangent)) > 0.999) {
+                const side = axisX
+                    .clone()
+                    .addScaledVector(tangent, -axisX.dot(tangent));
+                if (side.lengthSq() < 1e-8) {
+                    side
+                        .copy(axisY)
+                        .addScaledVector(tangent, -axisY.dot(tangent));
+                }
+                if (side.lengthSq() < 1e-8) {
+                    side.set(1, 0, 0).addScaledVector(tangent, -tangent.x);
+                }
+                side.normalize();
+                // 与水平段保持同号约定：normal = side × tangent。
+                const normal = new Vector3()
+                    .crossVectors(side, tangent)
+                    .normalize();
+                return { side, normal };
+            }
 
             // 局部 +Z 是 Matrix4 中的实际带面法线（已包含 roll）。
             // 投影到垂直于连接切线的平面，保证截面与带段相接。
@@ -108,6 +132,15 @@ export function buildBelts(
                 .normalize();
 
             return { normal, side };
+        };
+
+        /** 切线是否≈节点径向（同 (x,y) 仅 z 不同的竖直堆叠段） */
+        const isVerticalTangent = (
+            matrix: Matrix4,
+            tangent: Vector3
+        ): boolean => {
+            matrix.extractBasis(axisX, axisY, axisZ);
+            return Math.abs(axisZ.dot(tangent)) > 0.999;
         };
 
         /**
@@ -183,6 +216,10 @@ export function buildBelts(
 
                 creationOrder: beltOrder,
                 outputToSlot: belt.outputToSlot,
+                vertical: isVerticalTangent(
+                    transforms[belt.index][0],
+                    tangent
+                ),
 
                 start: p1.clone(),
                 end: p2.clone(),
@@ -248,8 +285,17 @@ export function buildBelts(
                 // 再结合相邻段姿态做符号一致的平均，兼容节点处的 roll 变化。
                 transforms[nodeId][0].extractBasis(axisX, axisY, axisZ);
                 const normal = axisZ.clone();
-                for (const frame of incidentFrames) {
-                    const n = frame.normal.clone();
+                // 竖直段的带面法线是水平的，若混入径向基准会把节点法线拉成 ~45°；
+                // 这些节点只保留水平段的法线做平均，竖直段改用 edge frame 自己的法线。
+                for (const edge of ins) {
+                    if (edge.vertical) continue;
+                    const n = edge.endFrame.normal.clone();
+                    if (normal.dot(n) < 0) n.negate();
+                    normal.add(n);
+                }
+                for (const edge of outs) {
+                    if (edge.vertical) continue;
+                    const n = edge.startFrame.normal.clone();
                     if (normal.dot(n) < 0) n.negate();
                     normal.add(n);
                 }
@@ -385,6 +431,10 @@ export function buildBelts(
                 const len = direction.length();
                 if (len < 1e-6) continue;
                 edge.tangent = direction.multiplyScalar(1 / len).clone();
+                edge.vertical = isVerticalTangent(
+                    transforms[edge.source][0],
+                    edge.tangent
+                );
                 edge.startFrame = getEndpointFrame(
                     transforms[edge.source][0],
                     edge.tangent
@@ -401,12 +451,19 @@ export function buildBelts(
                 const endFrame = nodeFrames.get(edge.target);
                 if (startFrame === undefined || endFrame === undefined)
                     continue;
+                // 竖直段节点的合并法线不可靠，直接使用该段自身的水平法线当承托面。
+                const startUp = edge.vertical
+                    ? edge.startFrame.normal
+                    : startFrame.normal;
+                const endUp = edge.vertical
+                    ? edge.endFrame.normal
+                    : endFrame.normal;
                 cargosMesh.addTrack({
                     start: edge.start,
                     end: edge.end,
                     up: edge.startFrame.normal,
-                    startUp: startFrame.normal,
-                    endUp: endFrame.normal,
+                    startUp,
+                    endUp,
                     distance: edge.start.distanceTo(edge.end),
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
@@ -922,6 +979,15 @@ export function buildBelts(
                 if (startFrame === undefined || endFrame === undefined)
                     continue;
 
+                // 竖直段的节点合并法线是径向，若沿它做厚度会与行进方向重合而退化；
+                // 该段改用自身 edge frame 的水平法线，水平/坡度段仍用节点法线。
+                const startNormal = edge.vertical
+                    ? edge.startFrame.normal
+                    : startFrame.normal;
+                const endNormal = edge.vertical
+                    ? edge.endFrame.normal
+                    : endFrame.normal;
+
                 const startSideOffset = getEdgeSideOffset(
                     edge.source,
                     edge.startFrame,
@@ -1175,16 +1241,16 @@ export function buildBelts(
 
                 const bodyStartTopLeft = bodyStartLeft
                     .clone()
-                    .addScaledVector(startFrame.normal, linkThickness);
+                    .addScaledVector(startNormal, linkThickness);
                 const bodyStartTopRight = bodyStartRight
                     .clone()
-                    .addScaledVector(startFrame.normal, linkThickness);
+                    .addScaledVector(startNormal, linkThickness);
                 const bodyEndTopLeft = bodyEndLeft
                     .clone()
-                    .addScaledVector(endFrame.normal, linkThickness);
+                    .addScaledVector(endNormal, linkThickness);
                 const bodyEndTopRight = bodyEndRight
                     .clone()
-                    .addScaledVector(endFrame.normal, linkThickness);
+                    .addScaledVector(endNormal, linkThickness);
 
                 // 护栏内侧贴合带面边缘，向带面外侧延伸，不侵占有效运输宽度。
                 // 多分支节点收短 0.16，避免 T 字中心出现护栏交叉和重叠。
@@ -1210,8 +1276,8 @@ export function buildBelts(
                     addGuardRail(
                         bodyStartTopLeft,
                         bodyEndTopLeft,
-                        startFrame.normal,
-                        endFrame.normal,
+                        startNormal,
+                        endNormal,
                         startOutward,
                         endOutward,
                         startTrim,
@@ -1222,8 +1288,8 @@ export function buildBelts(
                     addGuardRail(
                         bodyStartTopRight,
                         bodyEndTopRight,
-                        startFrame.normal,
-                        endFrame.normal,
+                        startNormal,
+                        endNormal,
                         startOutward.clone().negate(),
                         endOutward.clone().negate(),
                         startTrim,
@@ -1240,7 +1306,7 @@ export function buildBelts(
                 if (startCap && startRadius > 1e-6) {
                     addCurvedRail(
                         edge.start,
-                        startFrame.normal,
+                        startNormal,
                         startSideDir,
                         edge.tangent.clone().negate(),
                         startRadius,
@@ -1248,7 +1314,7 @@ export function buildBelts(
                     );
                     addHalfDiscCap(
                         edge.start,
-                        startFrame.normal,
+                        startNormal,
                         startSideDir,
                         edge.tangent.clone().negate(),
                         startRadius,
@@ -1259,7 +1325,7 @@ export function buildBelts(
                 if (endCap && endRadius > 1e-6) {
                     addCurvedRail(
                         edge.end,
-                        endFrame.normal,
+                        endNormal,
                         endSideDir,
                         edge.tangent,
                         endRadius,
@@ -1267,7 +1333,7 @@ export function buildBelts(
                     );
                     addHalfDiscCap(
                         edge.end,
-                        endFrame.normal,
+                        endNormal,
                         endSideDir,
                         edge.tangent,
                         endRadius,

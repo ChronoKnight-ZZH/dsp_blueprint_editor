@@ -1,24 +1,38 @@
 <template>
-    <div class="shortcut-hint">
-        <div class="hint-title" @click="collapsed = !collapsed">
+    <div class="shortcut-hint" :class="{ collapsed }">
+        <div
+            class="hint-title"
+            role="button"
+            tabindex="0"
+            :aria-expanded="!collapsed"
+            @click="collapsed = !collapsed"
+            @keydown.enter="collapsed = !collapsed"
+        >
             <span class="hint-arrow">{{ collapsed ? "▸" : "▾" }}</span>
             {{ t("当前模式") }}：{{ t(modeTitle) }}
         </div>
-        <div v-if="!collapsed" class="hint-rows">
-            <div v-for="row of rows" :key="row.key + row.action" class="hint-row">
-                <span class="hint-key">{{ row.key }}</span>
-                <span class="hint-action">{{ row.action }}</span>
-            </div>
-            <div
-                class="hint-row tutorial-row"
-                role="button"
-                tabindex="0"
-                :title="t('使用教程')"
-                @click="emit('open-tutorial')"
-                @keydown.enter="emit('open-tutorial')"
-            >
-                <span class="hint-key">?</span>
-                <span class="hint-action">{{ t("使用教程") }}</span>
+        <!-- 折叠时整块列表向左收缩到 0，只保留上方「当前模式」标题 -->
+        <div class="hint-fold" :aria-hidden="collapsed">
+            <div class="hint-rows">
+                <div
+                    v-for="row of rows"
+                    :key="row.key + row.action"
+                    class="hint-row"
+                >
+                    <span class="hint-key">{{ row.key }}</span>
+                    <span class="hint-action">{{ row.action }}</span>
+                </div>
+                <div
+                    class="hint-row tutorial-row"
+                    role="button"
+                    :tabindex="collapsed ? -1 : 0"
+                    :title="t('使用教程')"
+                    @click="emit('open-tutorial')"
+                    @keydown.enter="emit('open-tutorial')"
+                >
+                    <span class="hint-key">?</span>
+                    <span class="hint-action">{{ t("使用教程") }}</span>
+                </div>
             </div>
         </div>
     </div>
@@ -165,13 +179,40 @@ const rows = computed<{ key: string; action: string }[]>(() => {
         color: #64a0dc;
     }
 
-    &:hover {
+    &:hover,
+    &:focus-visible {
         color: #a8d0f0;
     }
 }
 
-.hint-rows {
+/*
+ * 列表折叠：行列都动画到 0fr（子项 min-width/min-height: 0 才能收干净），
+ * 面板宽度由标题撑开，于是视觉上朝左收成只剩「当前模式」一条。
+ */
+.hint-fold {
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
     margin-top: 4px;
+    opacity: 1;
+    overflow: hidden;
+    transition:
+        grid-template-columns 0.22s ease,
+        grid-template-rows 0.22s ease,
+        margin-top 0.22s ease,
+        opacity 0.18s ease;
+}
+
+.shortcut-hint.collapsed .hint-fold {
+    grid-template-columns: 0fr;
+    grid-template-rows: 0fr;
+    margin-top: 0;
+    opacity: 0;
+}
+
+.hint-rows {
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
