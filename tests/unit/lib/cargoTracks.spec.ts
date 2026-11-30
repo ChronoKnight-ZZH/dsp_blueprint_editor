@@ -20,6 +20,8 @@ import {
     CARGO_SIZE,
     CARGO_VERTICAL_TIP,
     Cargos,
+    clearGlobalCargoAppearance,
+    setGlobalCargoAppearance,
 } from "@/Animation/cargos";
 import { isBelt, isInserter } from "@/data/items";
 
@@ -586,6 +588,149 @@ describe("Cargos.tick：自持相位", () => {
             // 自定义周期（冻结 / 倍速的入口）
             expect(cargos.tick(250, 500)).toBeCloseTo(0.5, 6);
             expect(cargos.tick(250, 0)).toBe(0);
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+});
+
+describe("全局货物外观（快速体验开关）", () => {
+    afterEach(() => {
+        clearGlobalCargoAppearance();
+    });
+
+    it("未传 appearance 的轨迹使用全局堆叠与颜色，先建实例后设置也生效", () => {
+        const cargos = new Cargos(2);
+        try {
+            // 全局在 addTrack 时解析，因此实例先创建、后设置仍然生效
+            setGlobalCargoAppearance({
+                stack: 4,
+                color: 0x397eb5,
+                arrows: 3,
+                icon: 1101,
+            });
+
+            cargos.addTrack({
+                start: new Vector3(0, 0, 0),
+                end: new Vector3(1, 0, 0),
+                distance: 1,
+            });
+            cargos.addTrack({
+                matrix: new Matrix4(),
+                distance: 1,
+            });
+            cargos.finish();
+
+            const color = new Color();
+            for (const i of [0, 1]) {
+                expect(cargos.getCargoStackAt(i)).toBe(4);
+                cargos.getColorAt(i, color);
+                expect(color.getHex()).toBe(0x397eb5);
+            }
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+
+    it("显式 color 优先于全局颜色，堆叠仍套用全局", () => {
+        const cargos = new Cargos(1);
+        try {
+            setGlobalCargoAppearance({ stack: 3, color: 0x397eb5 });
+            cargos.addTrack({
+                start: new Vector3(0, 0, 0),
+                end: new Vector3(1, 0, 0),
+                distance: 1,
+                color: new Color(0xff0000),
+            });
+
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(0xff0000);
+            expect(cargos.getCargoStackAt(0)).toBe(3);
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+
+    it("轨迹自带 appearance 优先于全局外观", () => {
+        const cargos = new Cargos(1);
+        try {
+            setGlobalCargoAppearance({ stack: 4, color: 0x397eb5 });
+            cargos.addTrack({
+                start: new Vector3(0, 0, 0),
+                end: new Vector3(1, 0, 0),
+                distance: 1,
+                appearance: { stack: 2, color: 0x55aadd },
+            });
+
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(0x55aadd);
+            expect(cargos.getCargoStackAt(0)).toBe(2);
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+
+    it("applyGlobalAppearanceToAll 刷新已 finish 的货物", () => {
+        const cargos = new Cargos(2);
+        try {
+            cargos.addTrack({
+                start: new Vector3(0, 0, 0),
+                end: new Vector3(1, 0, 0),
+                distance: 1,
+            });
+            cargos.addTrack({
+                matrix: new Matrix4(),
+                distance: 1,
+            });
+            cargos.finish();
+            expect(cargos.getCargoStackAt(0)).toBe(1);
+
+            setGlobalCargoAppearance({ stack: 2, color: 0x55aadd });
+            cargos.applyGlobalAppearanceToAll();
+
+            const color = new Color();
+            for (const i of [0, 1]) {
+                expect(cargos.getCargoStackAt(i)).toBe(2);
+                cargos.getColorAt(i, color);
+                expect(color.getHex()).toBe(0x55aadd);
+            }
+            // 逐实例属性需要重新上传
+            expect(cargos.geometry.cargoPath.version).toBeGreaterThan(0);
+            expect(cargos.instanceColor?.version).toBeGreaterThan(0);
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+
+    it("clearGlobalCargoAppearance 恢复旧行为，且不再刷新已有货物", () => {
+        const cargos = new Cargos(1);
+        try {
+            setGlobalCargoAppearance({ stack: 4, color: 0x397eb5 });
+            clearGlobalCargoAppearance();
+
+            cargos.addTrack({
+                start: new Vector3(0, 0, 0),
+                end: new Vector3(1, 0, 0),
+                distance: 1,
+            });
+
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
+            expect(cargos.getCargoStackAt(0)).toBe(1);
+
+            // 清除后 apply 是空操作
+            cargos.applyGlobalAppearanceToAll();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
+            expect(cargos.getCargoStackAt(0)).toBe(1);
         } finally {
             cargos.dispose();
             cargos.geometry.dispose();
