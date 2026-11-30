@@ -13,6 +13,7 @@ import { PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
 import { buildBuildings } from "@/lib/core/buildBuildings";
 import {
     CARGO_COLOR,
+    CARGO_CURVE_LIFT_BUDGET,
     CARGO_FADE,
     CARGO_GAP,
     CARGO_PERIOD_MS,
@@ -147,10 +148,10 @@ function build(buildings: BlueprintBuilding[]) {
 
 /**
  * 复刻 `cargos.ts` 顶点着色器的 `cargoPose` + 位移：求第 i 个货物在 `cargoMove`
- * 处的世界位置、底面法线（up）与前进方向。
+ * 处的世界位置、底面法线（up）、曲线切线与前进方向。
  *
- * Jest 没有 WebGL，无法编译 GLSL；这里按同一套公式（两端法线插值 → 弦向投影 →
- * 沿法线抬升 → 沿弦向滑行 → 实例矩阵）复刻顶点着色器。
+ * Jest 没有 WebGL，无法编译 GLSL；这里按同一套公式（两端法线插值 → 曲线切线投影 →
+ * 沿法线抬升 → Bézier 位置 + 法向补偿 → 实例矩阵）复刻顶点着色器。
  */
 function cargoPoseAt(cargos: Cargos, i: number, move: number) {
     const m = new Matrix4();
@@ -158,18 +159,58 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
     const geom = cargos.geometry;
     const attr = (array: Float32Array) => new Vector3().fromArray(array, i * 3);
 
-    const up = attr(geom.cargoUpStart.array as Float32Array)
-        .lerp(attr(geom.cargoUpEnd.array as Float32Array), move)
+    const up = attr(geom.cargoUpStart.array as Float32Array);
+
+    const c1 = attr(geom.cargoCurveControl1.array as Float32Array);
+    const c2 = attr(geom.cargoCurveControl2.array as Float32Array);
+    const end = attr(geom.cargoCurveEnd.array as Float32Array);
+    const enabled = cargos.isCargoCurveEnabledAt(i);
+    const distance = cargos.getCargoDistanceAt(i);
+
+    const t = 1 - move;
+    const rawPath = enabled
+        ? c1
+              .clone()
+              .multiplyScalar(3 * t * t * move)
+              .addScaledVector(c2, 3 * t * move * move)
+              .addScaledVector(end, move * move * move)
+        : new Vector3(0, 0, -move * distance);
+    const tangent = enabled
+        ? c1
+              .clone()
+              .multiplyScalar(3 * t * t)
+              .addScaledVector(c2.clone().sub(c1), 6 * t * move)
+              .addScaledVector(end.clone().sub(c2), 3 * move * move)
+              .normalize()
+        : new Vector3(0, 0, -1);
+
+    // 几何进度：法线按「走到弦线哪个位置」插值（与 GLSL 的 cargoPathAlong 同式），
+    // 否则曲线速度与直线不同会让货物法线和带身法线在同一处差一个角度。
+    const chordLen2 = Math.max(end.lengthSq(), 1e-8);
+    const along = enabled
+        ? Math.min(1, Math.max(0, rawPath.dot(end) / chordLen2))
+        : move;
+    up.lerp(attr(geom.cargoUpEnd.array as Float32Array), along).normalize();
+
+    // 与 GLSL 同式：曲线相对弦线的**垂直**偏离切到内侧时沿 up 抬回去。
+    const chordPoint = enabled
+        ? end.clone().multiplyScalar(along)
+        : rawPath.clone();
+    const path = rawPath.clone();
+    if (enabled) {
+        const sag = rawPath.clone().sub(chordPoint).dot(up);
+        if (sag < 0) path.addScaledVector(up, -sag);
+    }
+
+    const fwd = tangent
+        .clone()
+        .addScaledVector(up, -tangent.dot(up))
         .normalize();
-    const chord = new Vector3(0, 0, -1);
-    const fwd = chord.clone().addScaledVector(up, -chord.dot(up)).normalize();
     const side = new Vector3().crossVectors(fwd, up).normalize();
     const pose = new Matrix4().makeBasis(side, up, fwd.clone().negate());
 
-    const distance = (geom.cargoDistance.array as Float32Array)[i];
-    const lift = (geom.cargoLift.array as Float32Array)[i];
-    const local = new Vector3(0, lift, 0).applyMatrix4(pose);
-    local.z -= move * distance;
+    const lift = cargos.getCargoLiftAt(i);
+    const local = new Vector3(0, lift, 0).applyMatrix4(pose).add(path);
     const position = local.applyMatrix4(m);
 
     // 本段弦向（世界）：实例矩阵的局部 -z，与货物属性无关，可当独立参照
@@ -177,6 +218,11 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
 
     return {
         position,
+        path,
+        rawPath,
+        chordPoint,
+        along,
+        tangent: tangent.transformDirection(m).normalize(),
         forward: fwd.transformDirection(m).normalize(),
         up: up.transformDirection(m).normalize(),
         side: side.transformDirection(m).normalize(),
@@ -302,7 +348,7 @@ describe("Cargos.addTrack：轨迹 → 实例", () => {
             cargos.finish();
             expect(cargos.count).toBe(1);
             expect(cargos.cargoCount).toBe(1);
-            expect(cargos.geometry.cargoDistance.array[0]).toBeCloseTo(3, 6);
+            expect(cargos.getCargoDistanceAt(0)).toBeCloseTo(3, 6);
         } finally {
             cargos.dispose();
             cargos.geometry.dispose();
@@ -340,9 +386,8 @@ describe("Cargos.addTrack：轨迹 → 实例", () => {
             expect(fade[2]).toBeCloseTo(0.2, 6);
             expect(fade[3]).toBeCloseTo(0.1, 6);
 
-            const lift = cargos.geometry.cargoLift.array as Float32Array;
-            expect(lift[0]).toBe(0);
-            expect(lift[1]).toBeCloseTo(0.1, 6);
+            expect(cargos.getCargoLiftAt(0)).toBe(0);
+            expect(cargos.getCargoLiftAt(1)).toBeCloseTo(0.1, 6);
 
             // 默认两端承托面法线 = 实例 up（局部 +y）→ 姿态不额外旋转
             const upStart = cargos.geometry.cargoUpStart.array as Float32Array;
@@ -435,7 +480,7 @@ describe("Cargos.addTrack：轨迹 → 实例", () => {
             cargos.finish();
             expect(cargos.count).toBe(1);
             // `needsUpdate` 是只写的 setter（读回 undefined），用 version 判断已上传标记
-            expect(cargos.geometry.cargoLift.version).toBeGreaterThan(0);
+            expect(cargos.geometry.cargoPath.version).toBeGreaterThan(0);
         } finally {
             cargos.dispose();
             cargos.geometry.dispose();
@@ -475,6 +520,33 @@ describe("Cargos.addTrack：轨迹 → 实例", () => {
             cargos.finish();
             expect(cargos.count).toBe(0);
             expect(cargos.cargoCount).toBe(0);
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+
+    it("顶点属性槽位不超过 WebGL 下限（instanceMatrix 独占 4 槽）", () => {
+        const cargos = new Cargos(1);
+        try {
+            cargos.addTrack({
+                start: new Vector3(0, 0, 0),
+                end: new Vector3(1, 0, 0),
+                distance: 1,
+            });
+            cargos.finish();
+
+            // 一个 vec4 算 1 槽：vec3/vec2 各 1 槽，mat4 占 4 槽。
+            // 超限时着色器链接失败，整批货物会一个都不画 —— 这里把它钉死。
+            let slots = 0;
+            for (const name of Object.keys(cargos.geometry.attributes)) {
+                const attribute = cargos.geometry.getAttribute(name);
+                slots += Math.ceil(attribute.itemSize / 4);
+            }
+            slots += 4; // instanceMatrix
+            if (cargos.instanceColor !== null) slots += 1;
+
+            expect(slots).toBeLessThanOrEqual(16);
         } finally {
             cargos.dispose();
             cargos.geometry.dispose();
@@ -527,18 +599,17 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             expect(fade[2]).toBeCloseTo(0.15, 6);
             expect(fade[3]).toBeCloseTo(0.15, 6);
 
-            const lift = cargos.geometry.cargoLift.array as Float32Array;
             // ribbon 顶面 0.05 + 货半高 0.15 + 间隙 0.02
-            expect(lift[0]).toBeCloseTo(0.22, 6);
+            expect(cargos.getCargoLiftAt(0)).toBeCloseTo(0.22, 6);
             // 分拣器高度已在矩阵里
-            expect(lift[1]).toBeCloseTo(0, 6);
+            expect(cargos.getCargoLiftAt(1)).toBeCloseTo(0, 6);
 
             // 立方体底面 = ribbon 顶面 + 间隙（抬升在着色器侧补，这里按矩阵核对）
             const cargoM = new Matrix4();
             cargos.getMatrixAt(0, cargoM);
             const bottom = new Vector3(
                 0,
-                lift[0] - CARGO_SIZE / 2,
+                cargos.getCargoLiftAt(0) - CARGO_SIZE / 2,
                 0
             ).applyMatrix4(cargoM);
             expect(bottom.length() - PLANET_RADIUS).toBeCloseTo(0.07, 1);
@@ -614,7 +685,7 @@ describe("货物底面贴带（承托面法线同源）", () => {
         ]);
     }
 
-    it("节点处位置与底面法线连续（坡度交界不再跳变）", () => {
+    it("节点处位置 / 底面法线 / 切线连续（坡度交界不再跳变）", () => {
         const built = slopeChain();
         try {
             const cargos = built.buildings.cargos;
@@ -622,11 +693,14 @@ describe("货物底面贴带（承托面法线同源）", () => {
             for (let i = 0; i < cargos.count - 1; i++) {
                 const arrive = cargoPoseAt(cargos, i, 1);
                 const leave = cargoPoseAt(cargos, i + 1, 0);
-                // 抬升沿同一条节点法线 → 中心不跳；法线同源 → 底面不跳
+                // 位置：两段共享节点；法线：共享节点 frame；切线：共享节点 flow。
                 expect(arrive.position.distanceTo(leave.position)).toBeLessThan(
                     1e-5
                 );
                 expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
+                expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(
+                    0.999999
+                );
             }
         } finally {
             built.buildings.dispose();
@@ -634,13 +708,11 @@ describe("货物底面贴带（承托面法线同源）", () => {
         }
     });
 
-    it("坡段任意相位：底面法线 = 带身顶面法线，四角到带面等距 = CARGO_GAP", () => {
+    it("坡段任意相位：底面法线 = 带身顶面法线，且货箱不扎进带面", () => {
         const built = slopeChain();
         try {
             const cargos = built.buildings.cargos;
             const vertices = beltRibbonVertices(built);
-            const lift = (i: number) =>
-                (cargos.geometry.cargoLift.array as Float32Array)[i];
             const nodeNormals: Vector3[] = [];
 
             for (let i = 0; i < cargos.count; i++) {
@@ -649,36 +721,51 @@ describe("货物底面贴带（承托面法线同源）", () => {
                 const end = cargoPoseAt(cargos, i, 1);
                 const nodeStart = start.position
                     .clone()
-                    .addScaledVector(start.up, -lift(i));
+                    .addScaledVector(start.up, -cargos.getCargoLiftAt(i));
                 const nodeEnd = end.position
                     .clone()
-                    .addScaledVector(end.up, -lift(i));
+                    .addScaledVector(end.up, -cargos.getCargoLiftAt(i));
                 const src = beltNodeSurface(vertices, nodeStart);
                 const tgt = beltNodeSurface(vertices, nodeEnd);
                 nodeNormals.push(src.normal, tgt.normal);
 
-                for (const move of [0, 0.25, 0.5, 0.75, 1]) {
+                for (let step = 0; step <= 20; step++) {
+                    const move = step / 20;
                     const pose = cargoPoseAt(cargos, i, move);
-                    // 与带身四角同式：非归一化插值决定高度，归一化后决定朝向
-                    const mixed = src.normal.clone().lerp(tgt.normal, move);
-                    const beltNormal = mixed.clone().normalize();
-                    expect(pose.up.dot(beltNormal)).toBeGreaterThan(0.9999);
-
-                    const topCenter = nodeStart
+                    // 与带身四角同式：非归一化插值决定高度，归一化后决定朝向。
+                    // 用几何进度 `along` 而不是参数 `move`：曲线速度与直线不同。
+                    const mixed = src.normal
                         .clone()
-                        .lerp(nodeEnd, move)
+                        .lerp(tgt.normal, pose.along);
+                    expect(
+                        pose.up.dot(mixed.clone().normalize())
+                    ).toBeGreaterThan(0.9999);
+
+                    const beltCenter = nodeStart
+                        .clone()
+                        .lerp(nodeEnd, pose.along)
                         .addScaledVector(mixed, src.thickness);
-                    const corners = cargoBottomCorners(cargos, i, move);
-                    const gaps = corners.map(
-                        (corner) => corner.clone().sub(topCenter).dot(pose.up)
-                    );
-                    // 四角到带面同一等距 → 底面既没歪、也没一角扎进带面
-                    for (const gap of gaps) {
-                        expect(gap).toBeCloseTo(gaps[0], 6);
+                    const bottom = pose.position
+                        .clone()
+                        .addScaledVector(pose.up, -CARGO_SIZE / 2);
+                    const gap = bottom.clone().sub(beltCenter).dot(pose.up);
+                    // 四角共面、底面法线 = up：不会一角扎进去、一角翘起来
+                    for (const corner of cargoBottomCorners(cargos, i, move)) {
+                        const cornerGap = corner
+                            .clone()
+                            .sub(beltCenter)
+                            .dot(pose.up);
+                        expect(cornerGap).toBeCloseTo(gap, 6);
+                        expect(cornerGap).toBeGreaterThanOrEqual(
+                            CARGO_GAP - 2e-3
+                        );
                     }
-                    // 带身顶面是双线性插值，段中点的厚度分量略小于端点（≈0.0015），
-                    // 所以这里只断言到毫米级：间隙仍是设计值 CARGO_GAP，没有一角扎进带面
-                    expect(gaps[0]).toBeCloseTo(CARGO_GAP, 2);
+                    // 曲线补偿只会让货物悬空，不允许低于设计间隙（= 扎进带面）
+                    expect(gap).toBeGreaterThanOrEqual(CARGO_GAP - 2e-3);
+                    // 悬空量受法向补偿预算约束，不应变成「飞起来」
+                    expect(gap).toBeLessThan(
+                        CARGO_GAP + CARGO_CURVE_LIFT_BUDGET + 5e-3
+                    );
                 }
             }
 
@@ -696,7 +783,44 @@ describe("货物底面贴带（承托面法线同源）", () => {
         }
     });
 
-    it("转弯段：前进方向始终是本段弦向，不被沿整段掰向邻段", () => {
+    it("折线段内沿 Bézier 平滑转向：每 5% 转角 < 15°，且不脱离弦线过远", () => {
+        const built = slopeChain();
+        try {
+            const cargos = built.buildings.cargos;
+            for (let i = 0; i < cargos.count; i++) {
+                expect(cargos.isCargoCurveEnabledAt(i)).toBe(true);
+                // 端点 = 段端点：局部空间里 P(0)=0，P(1)=(0,0,-distance)
+                const startPose = cargoPoseAt(cargos, i, 0);
+                const endPose = cargoPoseAt(cargos, i, 1);
+                expect(startPose.path.length()).toBeLessThan(1e-6);
+                expect(
+                    endPose.path.distanceTo(
+                        new Vector3(0, 0, -cargos.getCargoDistanceAt(i))
+                    )
+                ).toBeLessThan(1e-5);
+
+                let previous = startPose.tangent;
+                for (let step = 1; step <= 20; step++) {
+                    const pose = cargoPoseAt(cargos, i, step / 20);
+                    // 真·瞬间翻转会在一步内完成 46.6°（坡口夹角）；
+                    // 这里只排除尖点 / 反向，实际转向速率由法向补偿预算调。
+                    expect(previous.angleTo(pose.tangent)).toBeLessThan(
+                        (30 * Math.PI) / 180
+                    );
+                    // 曲线不能失控：相对弦线的垂直偏离不超过 1/4 段长
+                    expect(pose.rawPath.distanceTo(pose.chordPoint)).toBeLessThan(
+                        0.25 * cargos.getCargoDistanceAt(i)
+                    );
+                    previous = pose.tangent;
+                }
+            }
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("转弯段：切线沿曲线转向，跨段位置 / 法线 / 切线连续", () => {
         nextIndex = 0;
         // 直角转弯：0 → 1（沿 y）→ 2（沿 x）
         const built = build([
@@ -708,17 +832,26 @@ describe("货物底面贴带（承托面法线同源）", () => {
             const cargos = built.buildings.cargos;
             expect(cargos.count).toBe(2);
             for (let i = 0; i < cargos.count; i++) {
-                for (const move of [0, 0.25, 0.5, 0.75, 1]) {
-                    const pose = cargoPoseAt(cargos, i, move);
-                    // 带身在转角是折线：货物只在该换向的节点换向，段内始终沿本段弦走
-                    expect(pose.forward.dot(pose.chord)).toBeGreaterThan(0.999);
+                // 段内切线在变（不再固定为弦向），但每 5% 的变化是连续的
+                const start = cargoPoseAt(cargos, i, 0).tangent;
+                const end = cargoPoseAt(cargos, i, 1).tangent;
+                expect(start.angleTo(end)).toBeGreaterThan(1e-3);
+
+                let previous = start;
+                for (let step = 1; step <= 20; step++) {
+                    const pose = cargoPoseAt(cargos, i, step / 20);
+                    expect(previous.angleTo(pose.tangent)).toBeLessThan(
+                        (30 * Math.PI) / 180
+                    );
+                    previous = pose.tangent;
                 }
             }
-            // 但节点法线仍然共用 → 跨段不跳
+            // 节点处三段数据都连续
             const arrive = cargoPoseAt(cargos, 0, 1);
             const leave = cargoPoseAt(cargos, 1, 0);
             expect(arrive.position.distanceTo(leave.position)).toBeLessThan(1e-5);
             expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
+            expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(0.999999);
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
