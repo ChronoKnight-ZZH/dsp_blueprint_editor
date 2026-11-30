@@ -70,6 +70,17 @@ export const CARGO_LIFT_ABOVE_SURFACE = CARGO_SIZE / 2 + CARGO_GAP;
 export const CARGO_CURVE_LIFT_BUDGET = CARGO_GAP * 2;
 
 /**
+ * 竖直堆叠段两端的「翻面」过渡占比（`cargoMove` 单位，0..0.5）。
+ *
+ * 竖直段（同格仅 z 变化）的货物必须贴着水平的墙面法线走，否则 up 与行进方向
+ * 平行、姿态矩阵退化；而相邻水平段用的是径向节点法线。两条边在共享节点上
+ * 的 up 因此相差约 90°，若直接插值，接缝处货物会瞬移 + 瞬间翻转（闪烁）。
+ * 这里让 up 在每端各用该占比从节点法线过渡到墙面法线（取 0.5 = 各占半段），
+ * 接缝两端仍严格等于共享节点法线，位置 / 法线 / 切线保持连续。
+ */
+export const CARGO_VERTICAL_TIP = 0.5;
+
+/**
  * 一个完整动画周期（毫秒）：一条传送带格 / 一根分拣器横梁走完一次。
  *
  * 相位由 `Cargos.tick()` 自持，条带与横梁的箭头复用同一个返回值，
@@ -82,7 +93,10 @@ class CargoGeometry extends BoxGeometry {
      * 逐实例标量，打包成一个 vec3 以节省顶点属性槽位：
      *   x = 段长（分拣器 = 臂长；条带直线回退分支也用它）
      *   y = 垂直抬升（沿当前承托面法线）
-     *   z = 曲线开关（0 = 直线滑行，1 = 三次 Bézier 轨迹）
+     *   z = 曲线模式（0 = 直线滑行，1 = 三次 Bézier 轨迹，2 = 竖直堆叠段）
+     *
+     * z = 2 只在 `isVertical` 时出现：位置 / 切线仍按同一条 Bézier 采样，
+     * 但承托面法线要在段内做「节点法线 → 墙面法线」翻面过渡（见着色器 `cargoUpAt`）。
      *
      * 为什么要打包：`instanceMatrix` 独占 4 个属性槽，加上 position/normal/uv、
      * `instanceColor` 与其它逐实例属性，很容易撞上 WebGL 的 16 槽上限；超限时
@@ -209,13 +223,32 @@ float cargoPathAlong(float m) {
     return clamp(dot(cargoCurvePosition(m), chord) / chordLen2, 0.0, 1.0);
 }
 
-// 货物在 cargoMove 处的局部姿态（叠在实例矩阵之上的刚性旋转）。
-// up 与带身顶面共用两端节点 frame 的法线，避免沿相邻路线平均方向掰弯姿态。
-mat3 cargoPose(float m) {
+// 货物在 cargoMove 处的承托面法线（实例局部空间）。
+// - 普通段：两端节点法线按「几何进度」插值，与带身顶面同源；
+// - 竖直堆叠段（aCargoPath.z > 1.5）：两端用与水平段共享的节点法线，中段回到
+//   墙面法线（实例局部 +Y）。否则水平↔竖直接缝处 up 会硬跳约 90°，而抬升是沿
+//   up 施加的，货物会瞬移 + 闪一下。两端各占半段做过渡（中段仍贴墙）。
+vec3 cargoUpAt(float m) {
+    if (aCargoPath.z > 1.5) {
+        vec3 wall = vec3(0.0, 1.0, 0.0);
+        float head = 1.0 - smoothstep(0.0, ${CARGO_VERTICAL_TIP.toFixed(2)}, m);
+        float tail = smoothstep(${(1 - CARGO_VERTICAL_TIP).toFixed(2)}, 1.0, m);
+        float mid = max(0.0, 1.0 - head - tail);
+        vec3 up = aCargoUpStart * head + wall * mid + aCargoUpEnd * tail;
+        float len = length(up);
+        // 退化兜底：退回墙面法线
+        return len > 1e-4 ? up / len : wall;
+    }
     vec3 up = mix(aCargoUpStart, aCargoUpEnd, cargoPathAlong(m));
     float upLen = length(up);
     // 退化兜底：退回实例自身的上方向（局部 +y）
-    up = upLen > 1e-4 ? up / upLen : vec3(0.0, 1.0, 0.0);
+    return upLen > 1e-4 ? up / upLen : vec3(0.0, 1.0, 0.0);
+}
+
+// 货物在 cargoMove 处的局部姿态（叠在实例矩阵之上的刚性旋转）。
+// up 与带身顶面共用两端节点 frame 的法线，避免沿相邻路线平均方向掰弯姿态。
+mat3 cargoPose(float m) {
+    vec3 up = cargoUpAt(m);
     vec3 tangent = cargoPathTangent(m);
     vec3 fwd = tangent - up * dot(tangent, up);
     float fwdLen = length(fwd);
@@ -293,6 +326,13 @@ export interface CargoTrack {
     startForward?: Vector3;
     /** 条带：终点的运输切线（世界）；省略 = start→end 弦向 */
     endForward?: Vector3;
+    /**
+     * 条带：该段是否为「竖直堆叠段」（同格仅 z 变化）。
+     *
+     * 竖直段的承托面是水平墙面法线，两端在混合节点上却要与水平段共享径向节点法线，
+     * 因此需要在段内做翻面过渡（见 `CARGO_VERTICAL_TIP`）。省略 = 普通曲线段。
+     */
+    vertical?: boolean;
     /** 分拣器：已算好的姿态矩阵，与 `start`/`end` 二选一 */
     matrix?: Matrix4;
     /** 滑行距离：条带 = 段长，分拣器 = 臂长 */
@@ -435,6 +475,11 @@ export class Cargos extends InstancedMesh {
         return this.pathArray()[i * 3 + Cargos.PATH_CURVE] > 0.5;
     }
 
+    /** 第 i 个货物是否为竖直堆叠段（up 在段内翻面过渡，供测试与调试读取） */
+    isCargoVerticalAt(i: number): boolean {
+        return this.pathArray()[i * 3 + Cargos.PATH_CURVE] > 1.5;
+    }
+
     /** 分拣器（matrix 分支）显式关闭曲线，避免复用实例时残留旧轨迹 */
     private disableCargoCurveAt(i: number) {
         this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 0;
@@ -558,6 +603,10 @@ export class Cargos extends InstancedMesh {
                 c2.sub(endLocal).multiplyScalar(scale).add(endLocal);
             }
             this.setCargoCurveAt(i, c1, c2, endLocal);
+            // 竖直堆叠段：位置 / 切线同一条曲线，但承托面法线要在段内翻面过渡
+            if (track.vertical) {
+                this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 2;
+            }
         } else {
             throw new Error(
                 "addTrack 需要 matrix，或同时给 start + end（可选 up）"

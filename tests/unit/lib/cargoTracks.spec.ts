@@ -18,6 +18,7 @@ import {
     CARGO_GAP,
     CARGO_PERIOD_MS,
     CARGO_SIZE,
+    CARGO_VERTICAL_TIP,
     Cargos,
 } from "@/Animation/cargos";
 import { isBelt, isInserter } from "@/data/items";
@@ -165,6 +166,7 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
     const c2 = attr(geom.cargoCurveControl2.array as Float32Array);
     const end = attr(geom.cargoCurveEnd.array as Float32Array);
     const enabled = cargos.isCargoCurveEnabledAt(i);
+    const vertical = cargos.isCargoVerticalAt(i);
     const distance = cargos.getCargoDistanceAt(i);
 
     const t = 1 - move;
@@ -190,7 +192,25 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
     const along = enabled
         ? Math.min(1, Math.max(0, rawPath.dot(end) / chordLen2))
         : move;
-    up.lerp(attr(geom.cargoUpEnd.array as Float32Array), along).normalize();
+    if (vertical) {
+        // 与 GLSL `cargoUpAt` 同式：两端节点法线，中段墙面法线（实例局部 +Y）。
+        // 水平↔竖直接缝的 up 因此与邻居一致，段内完成 90° 翻面。
+        const wall = new Vector3(0, 1, 0);
+        const smoothstep = (e0: number, e1: number, x: number) => {
+            const k = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+            return k * k * (3 - 2 * k);
+        };
+        const head = 1 - smoothstep(0, CARGO_VERTICAL_TIP, move);
+        const tail = smoothstep(1 - CARGO_VERTICAL_TIP, 1, move);
+        const mid = Math.max(0, 1 - head - tail);
+        up.multiplyScalar(head)
+            .addScaledVector(wall, mid)
+            .addScaledVector(attr(geom.cargoUpEnd.array as Float32Array), tail);
+        if (up.lengthSq() < 1e-8) up.copy(wall);
+        else up.normalize();
+    } else {
+        up.lerp(attr(geom.cargoUpEnd.array as Float32Array), along).normalize();
+    }
 
     // 与 GLSL 同式：曲线相对弦线的**垂直**偏离切到内侧时沿 up 抬回去。
     const chordPoint = enabled
@@ -852,6 +872,70 @@ describe("货物底面贴带（承托面法线同源）", () => {
             expect(arrive.position.distanceTo(leave.position)).toBeLessThan(1e-5);
             expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
             expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(0.999999);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+});
+
+describe("竖直堆叠段：翻面过渡", () => {
+    /** 水平 → 同格原地升层 ×2 → 水平（`slopeProfile` 格数不足时的写法） */
+    function verticalStack() {
+        nextIndex = 0;
+        return build([
+            beltBuilding(10, 10, 1, 35, 0),
+            beltBuilding(11, 10, 2, 35, 0),
+            beltBuilding(11, 10, 3, 35, 1),
+            beltBuilding(11, 10, 4, 35, 2),
+            beltBuilding(12, 10, -1, 35, 2),
+        ]);
+    }
+
+    it("水平↔竖直接缝位置 / 法线 / 切线连续（不再瞬移 + 翻转）", () => {
+        const built = verticalStack();
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(4);
+            expect(
+                [0, 1, 2, 3].map((i) => cargos.isCargoVerticalAt(i))
+            ).toEqual([false, true, true, false]);
+            for (let i = 0; i < cargos.count - 1; i++) {
+                const arrive = cargoPoseAt(cargos, i, 1);
+                const leave = cargoPoseAt(cargos, i + 1, 0);
+                expect(arrive.position.distanceTo(leave.position)).toBeLessThan(
+                    1e-5
+                );
+                expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
+                expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(
+                    0.999999
+                );
+            }
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("竖直段内部姿态不退化：up 与切线不平行", () => {
+        const built = verticalStack();
+        try {
+            const cargos = built.buildings.cargos;
+            for (const i of [1, 2]) {
+                let minProjection = 1;
+                for (let step = 0; step <= 20; step++) {
+                    const pose = cargoPoseAt(cargos, i, step / 20);
+                    // 前向 = 切线在 up 垂直平面上的投影；退化时长度为 0，货箱会被压扁 / 翻转
+                    const projection = pose.tangent
+                        .clone()
+                        .addScaledVector(pose.up, -pose.tangent.dot(pose.up));
+                    minProjection = Math.min(
+                        minProjection,
+                        projection.length()
+                    );
+                }
+                expect(minProjection).toBeGreaterThan(0.3);
+            }
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();

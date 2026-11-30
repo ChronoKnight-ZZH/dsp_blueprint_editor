@@ -462,19 +462,34 @@ export function buildBelts(
                 }
             }
 
+            // 「混合节点」= 至少接了一条非竖直边（水平 / 坡度 / 转弯）。
+            // 竖直段在这种节点上必须与水平段共用节点法线，否则接缝处货物 up
+            // 会从径向硬跳到水平墙面法线，抬升方向翻转 → 位置瞬移 + 闪烁。
+            // 只有全部邻居都是竖直段的节点才保留该段自身的墙面法线（整列贴墙）。
+            const mixedNodes = new Set<number>();
+            for (const edge of links) {
+                if (edge.vertical) continue;
+                mixedNodes.add(edge.source);
+                mixedNodes.add(edge.target);
+            }
+
             // 两端的法线取带身共用的节点 frame，确保接缝两侧位置与法线连续。
             for (const edge of links) {
                 const startFrame = nodeFrames.get(edge.source);
                 const endFrame = nodeFrames.get(edge.target);
                 if (startFrame === undefined || endFrame === undefined)
                     continue;
-                // 竖直段节点的合并法线不可靠，直接使用该段自身的水平法线当承托面。
-                const startUp = edge.vertical
-                    ? edge.startFrame.normal
-                    : startFrame.normal;
-                const endUp = edge.vertical
-                    ? edge.endFrame.normal
-                    : endFrame.normal;
+                // 竖直段在纯竖直节点上用自身水平法线当承托面（合并法线是径向，
+                // 沿它会与行进方向重合而退化）；混合节点上改用共享节点法线，
+                // 由着色器在段内做翻面过渡。
+                const startUp =
+                    edge.vertical && !mixedNodes.has(edge.source)
+                        ? edge.startFrame.normal
+                        : startFrame.normal;
+                const endUp =
+                    edge.vertical && !mixedNodes.has(edge.target)
+                        ? edge.endFrame.normal
+                        : endFrame.normal;
                 cargosMesh.addTrack({
                     start: edge.start,
                     end: edge.end,
@@ -483,6 +498,7 @@ export function buildBelts(
                     endUp,
                     startForward: nodeFlow.get(edge.source) ?? edge.tangent,
                     endForward: nodeFlow.get(edge.target) ?? edge.tangent,
+                    vertical: edge.vertical,
                     distance: edge.start.distanceTo(edge.end),
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
