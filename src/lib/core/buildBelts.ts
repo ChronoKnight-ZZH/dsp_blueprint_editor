@@ -445,6 +445,23 @@ export function buildBelts(
                 );
             }
 
+            // 节点运输切线：穿过该节点的所有带段切线相加。
+            // 直段保持原方向，90° 转弯得到角平分线；相邻两段在同一节点共用它，
+            // 货物的 Bézier 轨迹因此跨段连续。分叉节点不跨路线平均 —— 各走各的边，
+            // 否则 T 字口会把两条不同去向的货物拧向中间。
+            const nodeFlow = new Map<number, Vector3>();
+            for (const nodeId of nodeIds) {
+                const ins = incoming.get(nodeId) ?? [];
+                const outs = outgoing.get(nodeId) ?? [];
+                if (ins.length + outs.length !== 2) continue;
+                const flow = new Vector3();
+                for (const edge of ins) flow.add(edge.tangent);
+                for (const edge of outs) flow.add(edge.tangent);
+                if (flow.lengthSq() > 1e-8) {
+                    nodeFlow.set(nodeId, flow.normalize());
+                }
+            }
+
             // 两端的法线取带身共用的节点 frame，确保接缝两侧位置与法线连续。
             for (const edge of links) {
                 const startFrame = nodeFrames.get(edge.source);
@@ -464,6 +481,8 @@ export function buildBelts(
                     up: edge.startFrame.normal,
                     startUp,
                     endUp,
+                    startForward: nodeFlow.get(edge.source) ?? edge.tangent,
+                    endForward: nodeFlow.get(edge.target) ?? edge.tangent,
                     distance: edge.start.distanceTo(edge.end),
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
@@ -473,6 +492,13 @@ export function buildBelts(
 
             const positions: number[] = [];
             const colors: number[] = [];
+            // 带身顶面 6 个顶点的法线要在 `computeVertexNormals()` 之后覆写：
+            // 三角面硬法线在坡口处与货物底面法线最多差 ~15°，着色会出现一条亮/暗折痕。
+            const topSurfaceNormals: Array<{
+                index: number;
+                start: Vector3;
+                end: Vector3;
+            }> = [];
             const addVertex = (v: Vector3, color: Color) => {
                 positions.push(v.x, v.y, v.z);
                 colors.push(color.r, color.g, color.b);
@@ -1013,11 +1039,11 @@ export function buildBelts(
                         Math.min(1, distance / surfaceEdgeLength)
                     );
                     const center = edge.start.clone().lerp(edge.end, t);
-                    const normal = edge.startFrame.normal
-                        .clone()
-                        .lerp(edge.endFrame.normal, t);
+                    // 与带身顶面同一组节点法线：装饰线 / 箭头不会在坡口处
+                    // 沿三角面硬法线突然偏一个角度。
+                    const normal = startNormal.clone().lerp(endNormal, t);
                     if (normal.lengthSq() < 1e-8) {
-                        normal.copy(edge.startFrame.normal);
+                        normal.copy(startNormal);
                     }
                     normal.normalize();
 
@@ -1343,7 +1369,9 @@ export function buildBelts(
 
                 // 矩形带身
                 if (bodyLength > 1e-6) {
-                    // 顶面
+                    // 顶面：记录起点下标，收尾时把 6 个顶点法线换成两端节点法线
+                    // （a,b,c / a,c,d 顺序 → start,end,end / start,end,start）。
+                    const topVertexStart = positions.length / 3;
                     addQuad(
                         bodyStartTopLeft,
                         bodyEndTopLeft,
@@ -1351,6 +1379,11 @@ export function buildBelts(
                         bodyStartTopRight,
                         beltSurfaceColor
                     );
+                    topSurfaceNormals.push({
+                        index: topVertexStart,
+                        start: startNormal.clone(),
+                        end: endNormal.clone(),
+                    });
 
                     // 底面
                     addQuad(
@@ -1593,6 +1626,28 @@ export function buildBelts(
                 new Float32BufferAttribute(colors, 3)
             );
             geometry.computeVertexNormals();
+            // 顶面法线改用两端节点法线：与货物底面（同一组 startUp/endUp）同源，
+            // 坡口两侧的着色不会因为三角面朝向不同而突然变亮/变暗。
+            const normalAttribute = geometry.getAttribute("normal");
+            for (const top of topSurfaceNormals) {
+                const order = [
+                    top.start,
+                    top.end,
+                    top.end,
+                    top.start,
+                    top.end,
+                    top.start,
+                ];
+                for (let k = 0; k < 6; k++) {
+                    normalAttribute.setXYZ(
+                        top.index + k,
+                        order[k].x,
+                        order[k].y,
+                        order[k].z
+                    );
+                }
+            }
+            normalAttribute.needsUpdate = true;
             const ribbonMaterial = new MeshLambertMaterial({
                 vertexColors: true,
                 side: DoubleSide,
