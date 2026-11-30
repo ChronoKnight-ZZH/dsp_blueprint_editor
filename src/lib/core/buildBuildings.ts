@@ -97,8 +97,14 @@ export function buildBuildings(
     );
 
     const modelRef = new Array<BuildingModelRef>(buildings.length);
+    // 图标图集在货物之前解析：货物顶面图标要在 addTrack / finish 阶段写入槽位。
+    // 未传入时新建一个图集；**释放责任交给调用方**（结果里的 `iconTexture` 字段
+    // 就是实际使用的这一个，调用方在场景销毁时调它的 `dispose()`）。
+    const iconTexture =
+        options.iconTexture ?? new IconTexture(options.textureSink);
     // 容量沿用旧实现：只有带子与分拣器会产生货物
     const cargosMesh = new Cargos(belts.length + inserters.length);
+    cargosMesh.setIconTexture(iconTexture);
 
     // 其他建筑（元数据盒或 GLB）
     const buildBoxes = (boxes: BlueprintBuilding[]) => {
@@ -389,10 +395,6 @@ export function buildBuildings(
 
     if (built.objects.length) meshes.push(...built.objects);
 
-    // 未传入时新建一个图集；**释放责任交给调用方**（结果里的 `iconTexture` 字段
-    // 就是实际使用的这一个，调用方在场景销毁时调它的 `dispose()`）。
-    const iconTexture =
-        options.iconTexture ?? new IconTexture(options.textureSink);
     const iconBuilt = buildIcons(
         iconBuildings,
         iconBelts,

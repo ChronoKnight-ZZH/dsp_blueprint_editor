@@ -122,4 +122,11 @@ export const assetResolver: AssetResolver = {
         );
         return mod.default;
     },
+
+    async cargoArrowUrl(index: number): Promise<string> {
+        const mod = await import(
+            /* webpackMode: "eager" */ `@/assets/icons/inc/inc-${index}.png`
+        );
+        return mod.default;
+    },
 };

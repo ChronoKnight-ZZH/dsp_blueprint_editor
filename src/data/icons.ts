@@ -22,6 +22,11 @@ export async function signalIconUrl(signalId: number): Promise<string> {
     return assetResolver.signalIconUrl(signalId);
 }
 
+/** 货物箭头贴图（inc-N）URL；贴图不存在时 reject */
+export async function cargoArrowUrl(index: number): Promise<string> {
+    return assetResolver.cargoArrowUrl(index);
+}
+
 export function signalIconId(signalId: number) {
     return signalId;
 }

@@ -38,6 +38,7 @@ Dyson Sphere Program (DSP) blueprint editor/parser. Vue 3 + Three.js, TypeScript
 
 - `dist/`, `dist-lib/`, `cli/`, `public/update-log.json` — rebuild instead.
 - `src/data/{itemsData,recipesData,midi,techIconsData,signalIconsData,color}.ts` and the name tables in `src/locales/{zh,en}.json` are generated from game protoset exports (`src/data/gen*.py`, `i18n.py`). The generator inputs are not in the repo, so they cannot be regenerated here.
+- `src/data/cargoMaterialsData.ts` is generated from the tracked `data/item_recipe_colors.xlsx` by `src/data/gen/gen_cargo_materials.py` (`python src/data/gen/gen_cargo_materials.py -o src/data/cargoMaterialsData.ts`). Don't hand-edit it.
 - `src/models/textureManifest.ts` is generated and intentionally empty: GLB textures are embedded KTX2. Don't reintroduce external PNG channel maps (it adds ~200 MB to `dist-lib`).
 
 ## Docs and conventions

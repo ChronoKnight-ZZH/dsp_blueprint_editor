@@ -1,5 +1,7 @@
 import { Color } from "three";
 
+import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
+
 import type {
     CargoAppearanceConfig,
     CargoMaterialType,
@@ -55,31 +57,24 @@ const DEFAULT_CARGO_APPEARANCE: NormalizedAppearance = {
 /**
  * 货物外观配置表：货物 ID → 配置。
  *
- * 新增货物只需在这里加一行；调用方仍可以直接传对象覆盖。
+ * 颜色 / 材质来自 `src/data/cargoMaterialsData.ts`（由
+ * data/item_recipe_colors.xlsx 生成）；图标 ID 默认取货物 ID
+ * （物品图标与物品 ID 同空间）。
+ *
+ * 堆叠层数、箭头数量不写进数据表：这里不填，交给
+ * `resolveCargoAppearance` 回退到默认值；需要定制的调用方在
+ * appearance 里显式覆盖（或通过 setGlobalCargoAppearance 全局覆盖）。
  */
-export const CARGO_APPEARANCE_MAP: Record<number, CargoAppearanceConfig> = {
-    1101: {
-        icon: 1101,
-        color: 0x397eb5,
-        arrows: 3,
-        stack: 4,
-        material: "metal",
-    },
-    1102: {
-        icon: 1102,
-        color: 0x55aadd,
-        arrows: 2,
-        stack: 3,
-        material: "solid",
-    },
-    1103: {
-        icon: 1103,
-        color: 0x65b9d0,
-        arrows: 1,
-        stack: 2,
-        material: "liquid",
-    },
-};
+export const CARGO_APPEARANCE_MAP: Record<number, CargoAppearanceConfig> = {};
+
+for (const [id, material] of Object.entries(CARGO_MATERIAL_MAP)) {
+    const cargoId = Number(id);
+    CARGO_APPEARANCE_MAP[cargoId] = {
+        icon: cargoId,
+        color: material.color,
+        material: material.material,
+    };
+}
 
 function isValidMaterial(value: unknown): value is CargoMaterialType {
     return (

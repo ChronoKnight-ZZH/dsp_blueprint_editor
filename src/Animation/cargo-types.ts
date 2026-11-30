@@ -1,17 +1,14 @@
 import type { Color, Texture } from "three";
 
+import type { CargoMaterialType } from "@/data/types";
+
 /**
  * 货物材质类型。
  *
- * 只描述"渲染风格"，不描述"动画"。运动逻辑统一在 cargos.ts 的
- * CargoMaterial 中，所有类型共享同一条时间轴（cargoMove）。
+ * 唯一定义在 `src/data/types.ts`，这里 re-export 保持渲染侧既有 import 路径；
+ * 数据层（货物材质表）不能反向依赖 Animation，所以类型只能留在数据层。
  */
-export type CargoMaterialType =
-    | "solid"
-    | "gas"
-    | "liquid"
-    | "metal"
-    | "other";
+export type { CargoMaterialType };
 
 /**
  * 调用方提供的货物外观配置。

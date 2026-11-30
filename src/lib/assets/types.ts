@@ -27,6 +27,8 @@ export interface AssetInventory {
     readonly tech: readonly string[];
     /** 信号图标：`icons/signal/signal-<id>.png` */
     readonly signal: readonly string[];
+    /** 货物箭头：`icons/inc/inc-<n>.png` */
+    readonly inc: readonly string[];
 }
 
 export interface AssetResolver {
@@ -50,4 +52,7 @@ export interface AssetResolver {
 
     /** 信号图标 id（如 401）→ URL；图标不存在时 reject */
     signalIconUrl(signalId: number): Promise<string>;
+
+    /** 货物箭头序号（1..3，对应 `inc-1.png` 等）→ URL；不存在时 reject */
+    cargoArrowUrl(index: number): Promise<string>;
 }

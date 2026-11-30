@@ -5,7 +5,7 @@ import type { TextureSink } from "@/icon/iconTexture";
 import { PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
 import { buildBuildings } from "@/lib/core/buildBuildings";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
-import { CARGO_FADE, CARGO_SIZE } from "@/Animation/cargos";
+import { CARGO_FADE, CARGO_LAYER_HEIGHT } from "@/Animation/cargos";
 import { INSERTER_BEAM_THICKNESS } from "@/Animation/inserter";
 
 /**
@@ -160,17 +160,19 @@ describe("buildBuildings · 货物几何与垂直预算", () => {
                 -INSERTER_BEAM_THICKNESS / 2,
                 0
             ).applyMatrix4(beamM);
-            const cargoTop = new Vector3(0, CARGO_SIZE / 2, 0).applyMatrix4(
-                cargoM
-            );
-            // 方案 §6.4 垂直预算：横梁 [0.37, 0.49]（厚度翻倍后抬高 0.03）、
-            // 货物 [0.05, 0.35]
+            const cargoTop = new Vector3(
+                0,
+                CARGO_LAYER_HEIGHT / 2,
+                0
+            ).applyMatrix4(cargoM);
+            // 方案 §6.4 垂直预算：横梁 [0.37, 0.49]（厚度翻倍后抬高 0.03）；
+            // 货物单层高 0.075，顶面 0.2375，仍与横梁保持正间隙。
             expect(beamBottom.length() - PLANET_RADIUS).toBeCloseTo(0.37, 2);
-            expect(cargoTop.length() - PLANET_RADIUS).toBeCloseTo(0.35, 2);
+            expect(cargoTop.length() - PLANET_RADIUS).toBeCloseTo(0.2375, 2);
             expect(beamBottom.length()).toBeGreaterThan(cargoTop.length());
             expect(beamBottom.length() - cargoTop.length()).toBeCloseTo(
-                0.02,
-                1
+                0.1325,
+                2
             );
         } finally {
             result.buildings.dispose();
