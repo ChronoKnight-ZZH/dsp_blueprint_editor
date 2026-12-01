@@ -6,6 +6,7 @@ import {
     MeshLambertMaterial,
 } from "three";
 import type { Cargos } from "@/Animation/cargos";
+import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import type { BuildingModelRef } from "./types";
 import { INSERTER_HEIGHT, inserterTrans } from "./geometryHelpers";
@@ -33,7 +34,8 @@ export function buildInserters(
     transforms: Matrix4[][],
     inserters: BlueprintBuilding[],
     cargosMesh: Cargos,
-    modelRef: BuildingModelRef[]
+    modelRef: BuildingModelRef[],
+    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>
 ): [Inserters, InserterSupports, InstancedMesh] {
     // 横梁抬升 / 臂端外延与内缩取自 `@/Animation/inserter`，
     // 编辑器幽灵预览复用同一组常量（改一处两边同步）
@@ -127,6 +129,10 @@ export function buildInserters(
             // 分拣器是单件抓放：抓取点淡入、投放点淡出
             fadeIn: INSERTER_CARGO_FADE,
             fadeOut: INSERTER_CARGO_FADE,
+            // 外观：映射命中才传，未命中为 undefined → addTrack 回退默认
+            // 当前 buildCargoAppearanceMap 只遍历 belts，inserters 的 index
+            // 不会命中，行为等价于未开启；为分拣器也走外观系统预留了口子
+            appearance: appearanceMap?.get(b.index),
         });
 
         // ② 横梁：抬高 + 沿局部 Z 缩放 + 前推半梁长

@@ -14,6 +14,7 @@ import type { Cargos } from "@/Animation/cargos";
 
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import type { BuildingModelRef } from "./types";
+import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
 import { colorOf } from "./buildingColor";
 
 /**
@@ -36,7 +37,8 @@ export function buildBelts(
     transforms: Matrix4[][],
     belts: BlueprintBuilding[],
     cargosMesh: Cargos,
-    modelRef: BuildingModelRef[]
+    modelRef: BuildingModelRef[],
+    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>
 ): Object3D[] {
     const objects: Object3D[] = [];
 
@@ -522,6 +524,8 @@ export function buildBelts(
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
                     lift: BELT_CARGO_LIFT,
+                    // 外观：映射命中才传，未命中为 undefined → addTrack 回退默认
+                    appearance: appearanceMap?.get(edge.source),
                 });
             }
 

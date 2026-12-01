@@ -183,7 +183,10 @@ function createConfig(kind, inventory) {
                 // 模型本地缓存（持久化）的全局开关：取 config/persistence.config.js 的
                 // `lib` 字段。默认关闭 → 宿主拿到的是「空操作」缓存对象，库不替宿主
                 // 写 Cache Storage；宿主可用 setModelCacheEnabled(true) 显式开启。
-                __DSP_MODEL_CACHE_ENABLED__: JSON.stringify(persistence.lib === true),
+                __DSP_MODEL_CACHE_ENABLED__: JSON.stringify(persistence.localPersistence?.lib === true),
+                // 货物外观（传送带 iconId → 配色/材质/图标）的全局开关：取
+                // config/persistence.config.js 的 `cargoAppearance.lib` 字段。
+                __DSP_CARGO_APPEARANCE_ENABLED__: JSON.stringify(persistence.cargoAppearance?.lib === true),
             }),
             // 单文件产物：把 gltf-loader 动态 import 拆出来的 chunk 合并回主 chunk
             new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),

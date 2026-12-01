@@ -20,6 +20,10 @@ module.exports = {
         __DSP_LIB_ASSET_INVENTORY__: buildInventory(__dirname),
         // 持久化全局开关：单测按编辑器（Web 端）的配置跑，与线上行为一致；
         // 测「关闭」路径时用 setModelCacheEnabled(false) 运行时覆盖（见 modelCacheConfig.ts）
-        __DSP_MODEL_CACHE_ENABLED__: require('./config/persistence.config').web === true,
+        __DSP_MODEL_CACHE_ENABLED__: require('./config/persistence.config').localPersistence?.localPersistence?.web === true,
+        // 货物外观全局开关：单测按编辑器（Web 端）的配置跑；测「关闭」路径时
+        // 直接给 buildBuildings 传 enableCargoAppearance: false 覆盖
+        __DSP_CARGO_APPEARANCE_ENABLED__:
+            require('./config/persistence.config').cargoAppearance?.web === true,
     },
 }

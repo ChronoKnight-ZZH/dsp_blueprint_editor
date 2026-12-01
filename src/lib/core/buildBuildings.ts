@@ -13,6 +13,9 @@ import { IconGeometry, Icons } from "@/icon/icons";
 import { IconSubscript } from "@/icon/iconSubscript";
 import type { TextStyle } from "@/icon/iconSubscript";
 import { Cargos } from "@/Animation/cargos";
+import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
+import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
+import type { CargoMaterialData } from "@/data/types";
 import { buildingMeta, noIconBuildings } from "@/data/building";
 import { isBelt, isInserter } from "@/data/items";
 import { itemIconId } from "@/data/icons";
@@ -43,6 +46,32 @@ import { buildInserters } from "./buildInserters";
 import { UNKNOWN_BUILDING_COLOR } from "./buildingColor";
 import { Inserters } from "@/Animation/inserter";
 
+/**
+ * 货物外观的构建期全局开关，由 `config/persistence.config.js` 的
+ * `cargoAppearance` 字段注入（见 `vue.config.js` / `scripts/lib-build/build.js`
+ * 的 DefinePlugin 与 `jest.config.js` 的 globals）。
+ *
+ * 未注入时（Node CLI / 未配置的宿主）`typeof` 守卫返回 undefined，按默认开启处理。
+ */
+declare const __DSP_CARGO_APPEARANCE_ENABLED__: boolean | undefined;
+
+/** 构建期开关；未注入或注入 null 时返回 null */
+function readCargoAppearanceSwitch(): boolean | null {
+    try {
+        if (
+            typeof __DSP_CARGO_APPEARANCE_ENABLED__ === "undefined" ||
+            __DSP_CARGO_APPEARANCE_ENABLED__ === null
+        )
+            return null;
+        return __DSP_CARGO_APPEARANCE_ENABLED__ === true;
+    } catch {
+        return null;
+    }
+}
+
+/** 模块加载时算一次，避免每次重建都做 typeof 探测 */
+const BUILD_CARGO_APPEARANCE_ENABLED = readCargoAppearanceSwitch();
+
 export interface BuildBuildingsOptions {
     /** 渲染设置：`showRealModels` / `maxInstancesPerModel` 决定 GLB 与白模的划分 */
     settings: ViewerRenderSettings;
@@ -59,6 +88,14 @@ export interface BuildBuildingsOptions {
     textureSettings?: TextureSettings;
     /** 角标文字配色（来自主题）；省略时用旧版硬编码的白色 + 深灰描边 */
     textStyle?: TextStyle;
+    /**
+     * 是否启用货物外观（传送带 parameters.iconId → CARGO_MATERIAL_MAP）。
+     *
+     * 优先级：本选项 > 构建期全局开关（`config/persistence.config.js` 的
+     * `cargoAppearance` 字段）> 默认开启。
+     * 关闭时跳过映射，所有货物一律使用默认外观。
+     */
+    enableCargoAppearance?: boolean;
 }
 
 export interface BuildBuildingsResult {
@@ -66,6 +103,44 @@ export interface BuildBuildingsResult {
     stats: BuildStats;
     /** 本次构建实际使用的图标图集（可能是传入的，也可能是新建的） */
     iconTexture: IconTexture;
+}
+
+/**
+ * 从传送带建筑提取货物外观映射。
+ *
+ * 只有「传送带（belt） + parameters.iconId > 0 + 材质表命中」三条同时满足，
+ * 才为该建筑写入一条外观配置；其余建筑不出现在映射里，
+ * `Cargos.addTrack` 收到 `appearance === undefined` 时回退默认外观。
+ *
+ * 注意：本函数**不写** stack / arrows —— 它们是全局设置（本会话不研究），
+ * 由 `resolveCargoAppearance` 按默认值补齐。后续接入全局设置时，
+ * 在这里把全局值合并进返回值即可，调用方无感知。
+ */
+function buildCargoAppearanceMap(
+    belts: BlueprintBuilding[]
+): Map<number, CargoAppearanceConfig> {
+    const map = new Map<number, CargoAppearanceConfig>();
+
+    for (const b of belts) {
+        if (b.parameters === null) continue;
+
+        const iconId = (b.parameters as BeltParameters).iconId;
+        if (!Number.isInteger(iconId) || iconId <= 0) continue;
+
+        const materialData: CargoMaterialData | undefined =
+            CARGO_MATERIAL_MAP[iconId];
+        if (materialData === undefined) continue;
+
+        map.set(b.index, {
+            icon: iconId,
+            color: materialData.color,
+            material: materialData.material,
+            // stack / arrows 留空：交给 resolveCargoAppearance 回退默认，
+            // 或由全局设置日后在此合并。
+        });
+    }
+
+    return map;
 }
 
 /**
@@ -105,6 +180,16 @@ export function buildBuildings(
     // 容量沿用旧实现：只有带子与分拣器会产生货物
     const cargosMesh = new Cargos(belts.length + inserters.length);
     cargosMesh.setIconTexture(iconTexture);
+
+    // 外观映射：开关关闭时显式 undefined，buildBelts / buildInserters
+    // 收到 undefined 后不会往 addTrack 传 appearance → 全部走默认外观。
+    // 优先级：调用方选项 > 构建期全局开关 > 默认开启；用 ?? 兜底，
+    // 避免显式 false 被 || 吃掉（经验 100005918）。
+    const enableCargoAppearance =
+        options.enableCargoAppearance ?? BUILD_CARGO_APPEARANCE_ENABLED ?? true;
+    const cargoAppearanceMap = enableCargoAppearance
+        ? buildCargoAppearanceMap(belts)
+        : undefined;
 
     // 其他建筑（元数据盒或 GLB）
     const buildBoxes = (boxes: BlueprintBuilding[]) => {
@@ -374,7 +459,15 @@ export function buildBuildings(
     const built = buildBoxes(boxes);
 
     if (belts.length)
-        meshes.push(...buildBelts(transforms, belts, cargosMesh, modelRef));
+        meshes.push(
+            ...buildBelts(
+                transforms,
+                belts,
+                cargosMesh,
+                modelRef,
+                cargoAppearanceMap
+            )
+        );
 
     // 横梁 mesh 还要交给 `AllBuildings`，帧循环才能每帧写 `cargoMove`
     let insertersMesh: Inserters | null = null;
@@ -384,7 +477,8 @@ export function buildBuildings(
             transforms,
             inserters,
             cargosMesh,
-            modelRef
+            modelRef,
+            cargoAppearanceMap
         );
         insertersMesh = beam;
         meshes.push(beam, ...parts);
