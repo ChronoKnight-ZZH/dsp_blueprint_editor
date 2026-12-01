@@ -11,7 +11,6 @@ import {
 } from "three";
 import { CARGO_FADE, CARGO_LIFT_ABOVE_SURFACE } from "@/Animation/cargos";
 import type { Cargos } from "@/Animation/cargos";
-import { CARGO_APPEARANCE_MAP } from "@/Animation/cargo-config";
 
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import type { BuildingModelRef } from "./types";
@@ -26,28 +25,6 @@ const BELT_RIBBON_THICKNESS = 0.05;
 
 /** 条带货物中心相对节点平面的抬升：带厚 + 货半高 + 视觉间隙。 */
 const BELT_CARGO_LIFT = BELT_RIBBON_THICKNESS + CARGO_LIFT_ABOVE_SURFACE;
-
-/**
- * 传送带货物的外观。
- *
- * 蓝图里的传送带建筑只记录带级（2001～2003），不记录带上实际跑什么货物，
- * 所以这里统一使用 1101（铁块）的颜色 / 材质，并临时把堆叠与箭头拉满
- * （4 层、每侧 3 个）用于验证外观系统；等运行时有货物 ID 后，再把这里
- * 换成按货物 ID 取 `CARGO_APPEARANCE_MAP[id]`，让货物自己决定堆叠 / 箭头。
- *
- * 回退：基础外观取决于数据表里是否登记了 1101。未登记时整体回退到默认
- * 外观（单层 / 无箭头 / 无图标 / 米白），不强行套用堆叠与箭头 ——
- * 否则会得到「有堆叠、却没有对应颜色 / 图标」的半成品状态。
- */
-const BELT_CARGO_BASE_APPEARANCE = CARGO_APPEARANCE_MAP[0];
-
-const BELT_CARGO_APPEARANCE = BELT_CARGO_BASE_APPEARANCE
-    ? {
-          ...BELT_CARGO_BASE_APPEARANCE,
-          stack: 4,
-          arrows: 3,
-      }
-    : undefined;
 
 /**
  * 构建所有传送带的条带网格（带身 / 端帽 / 护栏 / 方向箭头）。
@@ -545,7 +522,6 @@ export function buildBelts(
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
                     lift: BELT_CARGO_LIFT,
-                    appearance: BELT_CARGO_APPEARANCE,
                 });
             }
 

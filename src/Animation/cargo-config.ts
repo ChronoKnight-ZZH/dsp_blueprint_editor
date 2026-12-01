@@ -30,6 +30,7 @@ export const MAX_CARGO_ARROWS_PER_SIDE = 3;
  */
 const DEFAULT_CARGO_COLOR = 0xf5e6c8;
 
+// 有效货物材质
 const VALID_MATERIALS: readonly CargoMaterialType[] = [
     "solid",
     "gas",
@@ -38,6 +39,7 @@ const VALID_MATERIALS: readonly CargoMaterialType[] = [
     "other",
 ];
 
+// 规范化货物外观配置
 interface NormalizedAppearance {
     icon: number;
     color: number;
@@ -46,6 +48,7 @@ interface NormalizedAppearance {
     material: CargoMaterialType;
 }
 
+// 默认货物外观配置
 const DEFAULT_CARGO_APPEARANCE: NormalizedAppearance = {
     icon: 0,
     color: DEFAULT_CARGO_COLOR,
@@ -63,7 +66,7 @@ const DEFAULT_CARGO_APPEARANCE: NormalizedAppearance = {
  *
  * 堆叠层数、箭头数量不写进数据表：这里不填，交给
  * `resolveCargoAppearance` 回退到默认值；需要定制的调用方在
- * appearance 里显式覆盖（或通过 setGlobalCargoAppearance 全局覆盖）。
+ * `addTrack` 的 `appearance` 里显式覆盖。
  */
 export const CARGO_APPEARANCE_MAP: Record<number, CargoAppearanceConfig> = {};
 
@@ -76,7 +79,8 @@ for (const [id, material] of Object.entries(CARGO_MATERIAL_MAP)) {
     };
 }
 
-function isValidMaterial(value: unknown): value is CargoMaterialType {
+// 验证货物材质是否有效
+export function isValidMaterial(value: unknown): value is CargoMaterialType {
     return (
         typeof value === "string" &&
         (VALID_MATERIALS as readonly string[]).includes(value)

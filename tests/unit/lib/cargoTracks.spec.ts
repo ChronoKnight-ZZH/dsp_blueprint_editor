@@ -21,11 +21,8 @@ import {
     CARGO_SIZE,
     CARGO_VERTICAL_TIP,
     Cargos,
-    clearGlobalCargoAppearance,
-    setGlobalCargoAppearance,
 } from "@/Animation/cargos";
 import { isBelt, isInserter } from "@/data/items";
-import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
 
 /**
  * 货物动画集中在 `Cargos` 的回归。
@@ -35,8 +32,8 @@ import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
  *      颜色 / 淡出 / 抬升的默认值也在这里；
  *   2. `finish()` 收口 count 与属性上传；容量不足 / 缺姿态直接报错；
  *   3. `tick()` 自持相位并返回，替代帧循环里各自算 `(time % 1000) / 1000`；
- *   4. `buildBuildings` 只提供轨迹数据：条带货物取 1101 的材质表颜色、
- *      0.06 淡出 / 0.1075 抬升，分拣器得到 0.15 淡出且不额外抬升；
+ *   4. `buildBuildings` 只提供轨迹数据：条带与分拣器都回退默认外观（米白 / 单层 /
+ *      无图标 / 无箭头），条带 0.06 淡出 + 带厚抬升，分拣器 0.15 淡出且不额外抬升；
  *   5. **底面贴带**：以带身 ribbon 的实际顶点为基准，验证货物底面法线 = 该处带面
  *      法线、四角等距，且跨段（坡度 / 转弯节点）不跳变。
  *
@@ -617,151 +614,8 @@ describe("Cargos.tick：自持相位", () => {
     });
 });
 
-describe("全局货物外观（快速体验开关）", () => {
-    afterEach(() => {
-        clearGlobalCargoAppearance();
-    });
-
-    it("未传 appearance 的轨迹使用全局堆叠与颜色，先建实例后设置也生效", () => {
-        const cargos = new Cargos(2);
-        try {
-            // 全局在 addTrack 时解析，因此实例先创建、后设置仍然生效
-            setGlobalCargoAppearance({
-                stack: 4,
-                color: 0x397eb5,
-                arrows: 3,
-                icon: 1101,
-            });
-
-            cargos.addTrack({
-                start: new Vector3(0, 0, 0),
-                end: new Vector3(1, 0, 0),
-                distance: 1,
-            });
-            cargos.addTrack({
-                matrix: new Matrix4(),
-                distance: 1,
-            });
-            cargos.finish();
-
-            const color = new Color();
-            for (const i of [0, 1]) {
-                expect(cargos.getCargoStackAt(i)).toBe(4);
-                cargos.getColorAt(i, color);
-                expect(color.getHex()).toBe(0x397eb5);
-            }
-        } finally {
-            cargos.dispose();
-            cargos.geometry.dispose();
-        }
-    });
-
-    it("显式 color 优先于全局颜色，堆叠仍套用全局", () => {
-        const cargos = new Cargos(1);
-        try {
-            setGlobalCargoAppearance({ stack: 3, color: 0x397eb5 });
-            cargos.addTrack({
-                start: new Vector3(0, 0, 0),
-                end: new Vector3(1, 0, 0),
-                distance: 1,
-                color: new Color(0xff0000),
-            });
-
-            const color = new Color();
-            cargos.getColorAt(0, color);
-            expect(color.getHex()).toBe(0xff0000);
-            expect(cargos.getCargoStackAt(0)).toBe(3);
-        } finally {
-            cargos.dispose();
-            cargos.geometry.dispose();
-        }
-    });
-
-    it("轨迹自带 appearance 优先于全局外观", () => {
-        const cargos = new Cargos(1);
-        try {
-            setGlobalCargoAppearance({ stack: 4, color: 0x397eb5 });
-            cargos.addTrack({
-                start: new Vector3(0, 0, 0),
-                end: new Vector3(1, 0, 0),
-                distance: 1,
-                appearance: { stack: 2, color: 0x55aadd },
-            });
-
-            const color = new Color();
-            cargos.getColorAt(0, color);
-            expect(color.getHex()).toBe(0x55aadd);
-            expect(cargos.getCargoStackAt(0)).toBe(2);
-        } finally {
-            cargos.dispose();
-            cargos.geometry.dispose();
-        }
-    });
-
-    it("applyGlobalAppearanceToAll 刷新已 finish 的货物", () => {
-        const cargos = new Cargos(2);
-        try {
-            cargos.addTrack({
-                start: new Vector3(0, 0, 0),
-                end: new Vector3(1, 0, 0),
-                distance: 1,
-            });
-            cargos.addTrack({
-                matrix: new Matrix4(),
-                distance: 1,
-            });
-            cargos.finish();
-            expect(cargos.getCargoStackAt(0)).toBe(1);
-
-            setGlobalCargoAppearance({ stack: 2, color: 0x55aadd });
-            cargos.applyGlobalAppearanceToAll();
-
-            const color = new Color();
-            for (const i of [0, 1]) {
-                expect(cargos.getCargoStackAt(i)).toBe(2);
-                cargos.getColorAt(i, color);
-                expect(color.getHex()).toBe(0x55aadd);
-            }
-            // 逐实例属性需要重新上传
-            expect(cargos.geometry.cargoPath.version).toBeGreaterThan(0);
-            expect(cargos.instanceColor?.version).toBeGreaterThan(0);
-        } finally {
-            cargos.dispose();
-            cargos.geometry.dispose();
-        }
-    });
-
-    it("clearGlobalCargoAppearance 恢复旧行为，且不再刷新已有货物", () => {
-        const cargos = new Cargos(1);
-        try {
-            setGlobalCargoAppearance({ stack: 4, color: 0x397eb5 });
-            clearGlobalCargoAppearance();
-
-            cargos.addTrack({
-                start: new Vector3(0, 0, 0),
-                end: new Vector3(1, 0, 0),
-                distance: 1,
-            });
-
-            const color = new Color();
-            cargos.getColorAt(0, color);
-            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
-            expect(cargos.getCargoStackAt(0)).toBe(1);
-
-            // 清除后 apply 是空操作
-            cargos.applyGlobalAppearanceToAll();
-            cargos.getColorAt(0, color);
-            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
-            expect(cargos.getCargoStackAt(0)).toBe(1);
-        } finally {
-            cargos.dispose();
-            cargos.geometry.dispose();
-        }
-    });
-});
-
 describe("buildBuildings 只给轨迹，不做货物动画", () => {
-    it("条带取 1101 外观 + 0.06 淡出 + 0.1075 抬升；分拣器 0.15 淡出且不抬升", () => {
+    it("条带与分拣器都只给轨迹：默认米白单层 + 0.06 淡出 + 带厚抬升；分拣器 0.15 淡出且不抬升", () => {
         nextIndex = 0;
         const built = build([
             beltBuilding(10, 10, 1),
@@ -776,20 +630,19 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
 
             const color = new Color();
             cargos.getColorAt(0, color);
-            // 传送带侧固定用 1101 的材质表颜色；分拣器仍是默认米白
-            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+            // 建筑侧不传 appearance → 统一回退默认米白
+            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
+            cargos.getColorAt(1, color);
+            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
 
-            // 传送带侧临时拉满 4 层；分拣器仍是默认单层
-            expect(cargos.getCargoStackAt(0)).toBe(4);
+            // 默认外观：单层、无图标、无箭头
+            expect(cargos.getCargoStackAt(0)).toBe(1);
             expect(cargos.getCargoStackAt(1)).toBe(1);
-
-            // 外观装饰：顶面图标来自图标图集，左右各 3 个箭头
-            expect(cargos.getCargoIconSlotAt(0)).toBeGreaterThan(0);
-            expect(cargos.getCargoArrowsAt(0)).toBe(3);
-            // 分拣器没有图标 / 箭头
+            expect(cargos.getCargoIconSlotAt(0)).toBe(0);
+            expect(cargos.getCargoArrowsAt(0)).toBe(0);
             expect(cargos.getCargoIconSlotAt(1)).toBe(0);
             expect(cargos.getCargoArrowsAt(1)).toBe(0);
-            // 货物本体 + 图标 + 箭头
+            // 装饰网格仍在（空批次），几何 / 材质由 Cargos 统一持有
             expect(cargos.children.length).toBe(2);
 
             const fade = cargos.geometry.cargoFade.array as Float32Array;
@@ -800,8 +653,11 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             expect(fade[2]).toBeCloseTo(0.15, 6);
             expect(fade[3]).toBeCloseTo(0.15, 6);
 
-            // ribbon 顶面 0.05 + 单层半高 0.0375 + 间隙 0.02
-            expect(cargos.getCargoLiftAt(0)).toBeCloseTo(0.1075, 6);
+            // ribbon 顶面 0.05 + 单层半高 + 间隙
+            expect(cargos.getCargoLiftAt(0)).toBeCloseTo(
+                0.05 + CARGO_LAYER_HEIGHT / 2 + CARGO_GAP,
+                6
+            );
             // 分拣器高度已在矩阵里
             expect(cargos.getCargoLiftAt(1)).toBeCloseTo(0, 6);
 

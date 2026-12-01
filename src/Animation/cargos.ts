@@ -23,10 +23,7 @@ import {
 } from "./cargo-motion";
 import { CargoArrowMesh, CargoIconMesh } from "./cargo-decor";
 
-import type {
-    CargoAppearanceConfig,
-    ResolvedCargoAppearance,
-} from "./cargo-types";
+import type { CargoAppearanceConfig } from "./cargo-types";
 import { IconTexture } from "@/icon/iconTexture";
 
 /**
@@ -38,7 +35,7 @@ import { IconTexture } from "@/icon/iconTexture";
  * 堆叠时每层高度是 `CARGO_LAYER_HEIGHT`（= 边长的 1/4），宽度 / 进深仍是
  * 这个边长；4 层堆叠后的整体高度正好回到边长。
  */
-export const CARGO_SIZE = 0.45;
+export const CARGO_SIZE = 0.3;
 
 /** 单层堆叠立方体的高度（原货物高度的 1/4） */
 export const CARGO_LAYER_HEIGHT = CARGO_SIZE / MAX_CARGO_STACK;
@@ -86,66 +83,15 @@ export { CARGO_VERTICAL_TIP };
 
 /** 一个完整动画周期（毫秒） */
 export const CARGO_PERIOD_MS = 1000;
-/**
- * 全局默认外观覆盖（快速体验开关）。
- *
- * 未设置时，`addTrack` 对未传 `appearance` 的轨迹使用完整默认外观
- * （米白 / 单层 / solid / 无图标 / 无箭头），与改造前行为一致。
- *
- * 设置后，所有未传 `appearance` 的轨迹都改用这个配置。
- * 用途：不改动任何建筑调用代码，一行开启堆叠 / 颜色 / 箭头体验。
- *
- * 存 `ResolvedCargoAppearance` 而不是原始 config，是为了让 `addTrack`
- * 在热路径上少一次 `resolveCargoAppearance` 调用；颜色对象只读，
- * 被 `setColorAt` 复制进 `instanceColor`，不会泄漏引用。
- */
-let globalResolvedAppearance: ResolvedCargoAppearance | undefined;
 
 /**
- * 设置全局默认外观（快速体验入口）。
- *
- * 示例：
- *   setGlobalCargoAppearance({ stack: 4, color: 0x397eb5, arrows: 3 });
- *   // 此后所有 addTrack({ start, end, distance }) 都自动堆叠 4 层、蓝色、每侧 3 个箭头
- *
- * 传 `undefined` / `null` 恢复改造前行为。
- *
- * 作用范围：
- *   - 对本函数调用**之后** `addTrack` 的轨迹立即生效；
- *   - 对已经 `finish()` 的实例，需要再调一次 `cargos.applyGlobalAppearanceToAll()`。
- *
- * 注意：`material` 字段会被解析并保存，但当前阶段只呈现 `stack` / `color`
- * 与 `icon` / `arrows`；材质批次（气体 / 液体 / 金属）尚未接入，
- * 它接入后不需要再改调用方。
- */
-export function setGlobalCargoAppearance(
-    config?: CargoAppearanceConfig | null
-): void {
-    globalResolvedAppearance = config
-        ? resolveCargoAppearance(config)
-        : undefined;
-}
-
-/**
- * 未设置全局外观时的默认解析结果。
+ * 未传 `appearance` 时的默认解析结果。
  *
  * 缓存成模块级常量，避免每条 `addTrack` 都 `new Color`：
  * 大场景（上万货物）重建时这是几万次不必要的分配。
  * `setColorAt` 会复制颜色分量，共享这个实例是安全的。
  */
 const DEFAULT_APPEARANCE = resolveCargoAppearance();
-
-/** 清除全局默认外观，恢复改造前行为 */
-export function clearGlobalCargoAppearance(): void {
-    globalResolvedAppearance = undefined;
-}
-
-/** 读取当前全局默认外观（已解析）；未设置时返回 undefined */
-export function getGlobalCargoAppearance():
-    | ResolvedCargoAppearance
-    | undefined {
-    return globalResolvedAppearance;
-}
 
 /**
  * 货物几何：MAX_CARGO_STACK 层独立立方体合并为一个 BufferGeometry。
@@ -704,10 +650,10 @@ export class Cargos extends InstancedMesh {
 
         const i = this.trackCount;
 
-        // 外观解析：轨迹自带 > 全局覆盖 > 完整默认
+        // 外观解析：轨迹自带 > 完整默认（默认结果缓存，避免逐条 new Color）
         const appearance = track.appearance
             ? resolveCargoAppearance(track.appearance)
-            : globalResolvedAppearance ?? DEFAULT_APPEARANCE;
+            : DEFAULT_APPEARANCE;
 
         if (track.matrix !== undefined) {
             this.setMatrixAt(i, track.matrix);
@@ -816,38 +762,6 @@ export class Cargos extends InstancedMesh {
         this.arrowMesh.count = this.trackCount;
         this.iconMesh.markDirty();
         this.arrowMesh.markDirty();
-    }
-
-    /**
-     * 把所有货物重新应用全局外观（覆盖现有堆叠 / 颜色）。
-     *
-     * 用于在运行时切换体验效果：已经 `finish()` 的 Cargos 实例也可以通过它
-     * 一次性重写所有货物的堆叠层数和颜色，不需要重建实例、不需要重新
-     * `addTrack`。
-     *
-     * 未设置全局外观时直接返回，不产生任何写操作。
-     *
-     * 作用范围：
-     *   - 只改堆叠层数、颜色；
-     *   - 不改材质（材质在构造时已经挂到 InstancedMesh 上）；
-     *   - 不改图标 / 箭头：它们只在 `finish()` 时从每条轨迹的外观配置写入，
-     *     运行中切换请重新 `addTrack`。
-     */
-    applyGlobalAppearanceToAll(): void {
-        if (!globalResolvedAppearance) return;
-
-        const color = globalResolvedAppearance.color;
-        const stack = globalResolvedAppearance.stack;
-
-        for (let i = 0; i < this.trackCount; i++) {
-            this.setColorAt(i, color);
-            this.setCargoStackAt(i, stack);
-        }
-
-        if (this.instanceColor !== null) {
-            this.instanceColor.needsUpdate = true;
-        }
-        this.geometry.cargoPath.needsUpdate = true;
     }
 
     /** 实际货物数量（`finish()` 之后的 `count` 同值，供 stats 使用） */
