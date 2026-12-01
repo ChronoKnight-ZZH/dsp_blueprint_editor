@@ -21,6 +21,24 @@ export const MAX_CARGO_STACK = 4;
 export const MAX_CARGO_ARROWS_PER_SIDE = 3;
 
 /**
+ * 全局货物层叠层数（构建期全局渲染开关）。
+ *
+ * 所有**没有显式指定 `stack`** 的货物都使用这个值；1 = 单层（关闭层叠）。
+ * 取值范围 1..MAX_CARGO_STACK，超出时由 `resolveCargoAppearance` 回退。
+ * 改完需要重新构建对应产物才生效。
+ */
+export const GLOBAL_CARGO_STACK = 4;
+
+/**
+ * 全局侧边箭头数量（构建期全局渲染开关，左右各自）。
+ *
+ * 所有**没有显式指定 `arrows`** 的货物都使用这个值；0 = 不渲染侧边箭头。
+ * 取值范围 0..MAX_CARGO_ARROWS_PER_SIDE，超出时由 `resolveCargoAppearance` 回退。
+ * 改完需要重新构建对应产物才生效。
+ */
+export const GLOBAL_CARGO_ARROWS = 3;
+
+/**
  * 默认货物颜色。
  *
  * 与 `cargos.ts` 导出的 `CARGO_COLOR` 保持同值（0xf5e6c8）。
@@ -48,12 +66,12 @@ interface NormalizedAppearance {
     material: CargoMaterialType;
 }
 
-// 默认货物外观配置
+// 默认货物外观配置（层叠 / 箭头由全局开关决定）
 const DEFAULT_CARGO_APPEARANCE: NormalizedAppearance = {
     icon: 0,
     color: DEFAULT_CARGO_COLOR,
-    arrows: 0,
-    stack: 1,
+    arrows: GLOBAL_CARGO_ARROWS,
+    stack: GLOBAL_CARGO_STACK,
     material: "solid",
 };
 

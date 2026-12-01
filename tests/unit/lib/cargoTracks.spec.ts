@@ -7,7 +7,11 @@ import {
     Vector3,
 } from "three";
 import { findPosForAreas, calcBuildingTrans } from "@/planet/planet";
-import type { BlueprintArea, BlueprintBuilding } from "@/blueprint/parser";
+import type {
+    BlueprintArea,
+    BlueprintBuilding,
+    StationParameters,
+} from "@/blueprint/parser";
 import type { TextureSink } from "@/icon/iconTexture";
 import { PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
 import { buildBuildings } from "@/lib/core/buildBuildings";
@@ -23,6 +27,8 @@ import {
     Cargos,
 } from "@/Animation/cargos";
 import { isBelt, isInserter } from "@/data/items";
+import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
+import { recipesMap } from "@/data/recipes";
 
 /**
  * 货物动画集中在 `Cargos` 的回归。
@@ -615,7 +621,7 @@ describe("Cargos.tick：自持相位", () => {
 });
 
 describe("buildBuildings 只给轨迹，不做货物动画", () => {
-    it("条带与分拣器都只给轨迹：默认米白单层 + 0.06 淡出 + 带厚抬升；分拣器 0.15 淡出且不抬升", () => {
+    it("条带与分拣器默认米白 + 全局层叠 / 箭头 + 0.06 淡出 + 带厚抬升；分拣器 0.15 淡出且不抬升", () => {
         nextIndex = 0;
         const built = build([
             beltBuilding(10, 10, 1),
@@ -635,13 +641,13 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             cargos.getColorAt(1, color);
             expect(color.getHex()).toBe(CARGO_COLOR.getHex());
 
-            // 默认外观：单层、无图标、无箭头
-            expect(cargos.getCargoStackAt(0)).toBe(1);
-            expect(cargos.getCargoStackAt(1)).toBe(1);
+            // 默认外观：全局 4 层、无图标、每侧 3 个箭头
+            expect(cargos.getCargoStackAt(0)).toBe(4);
+            expect(cargos.getCargoStackAt(1)).toBe(4);
             expect(cargos.getCargoIconSlotAt(0)).toBe(0);
-            expect(cargos.getCargoArrowsAt(0)).toBe(0);
+            expect(cargos.getCargoArrowsAt(0)).toBe(3);
             expect(cargos.getCargoIconSlotAt(1)).toBe(0);
-            expect(cargos.getCargoArrowsAt(1)).toBe(0);
+            expect(cargos.getCargoArrowsAt(1)).toBe(3);
             // 装饰网格仍在（空批次），几何 / 材质由 Cargos 统一持有
             expect(cargos.children.length).toBe(2);
 
@@ -670,6 +676,287 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
                 0
             ).applyMatrix4(cargoM);
             expect(bottom.length() - PLANET_RADIUS).toBeCloseTo(0.07, 1);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("起点传送带的 iconId 传播到整条线，但不会给每段都渲染图标", () => {
+        nextIndex = 0;
+        const first = beltBuilding(10, 10, 1);
+        first.parameters = { iconId: 1101, count: 0 };
+        const built = build([
+            first,
+            beltBuilding(10, 11, 2),
+            beltBuilding(10, 12, -1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            // 两段连接 → 两个货物实例
+            expect(cargos.count).toBe(2);
+
+            const color = new Color();
+            for (let i = 0; i < cargos.count; i++) {
+                cargos.getColorAt(i, color);
+                // 两段都拿到起点 1101 的材质表外观
+                expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+                expect(cargos.getCargoIconSlotAt(i)).toBeGreaterThan(0);
+            }
+
+            // 只有起点带 parameters.iconId：带身图标仍只有 1 个，
+            // 传播没有写回 iconId。
+            expect(built.stats.iconCount).toBe(1);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分拣器优先继承上游带子的货物类型，filterId 不覆盖上游", () => {
+        nextIndex = 0;
+        const belt = beltBuilding(10, 10, 1);
+        belt.parameters = { iconId: 1101, count: 0 };
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.inputObjIdx = belt.index;
+        // 上游铁块（1101）应优先于分拣器自己的过滤物铜矿（1002）
+        inserter.filterId = 1002;
+
+        const built = build([belt, inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(2);
+            const color = new Color();
+            // 0 = 带段货物，1 = 分拣器货物
+            cargos.getColorAt(1, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(cargos.getCargoIconSlotAt(1)).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分拣器没有上游时用 filterId 兜底", () => {
+        nextIndex = 0;
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.filterId = 1002;
+
+        const built = build([inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1002].color);
+            expect(cargos.getCargoIconSlotAt(0)).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("生产者建筑的配方产出物传给下游分拣器", () => {
+        const recipe = [...recipesMap.values()].find(
+            (r) => r.to[0]?.item.id === 1101
+        );
+        expect(recipe).toBeDefined();
+        if (recipe === undefined) return;
+
+        nextIndex = 0;
+        const producer = makeBuilding({
+            itemId: 2303,
+            modelIndex: 999999, // 未知模型：只走元数据回退，不影响连接解析
+            recipeId: recipe.id,
+        });
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.inputObjIdx = producer.index;
+        inserter.filterId = 1002;
+
+        const built = build([producer, inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            // 配方产出铁块，覆盖 filterId 铜矿
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("物流塔 storage.itemId 作为货物类型种子传给下游分拣器", () => {
+        nextIndex = 0;
+        const station = makeBuilding({
+            itemId: 2103,
+            modelIndex: 999999,
+            parameters: {
+                storage: [
+                    {
+                        itemId: 1101,
+                        max: 0,
+                        localLogic: 0,
+                        remoteLogic: 0,
+                        keepMode: 0,
+                    },
+                ],
+                slots: [],
+                workEnergyPerTick: 0,
+                tripRangeOfDrones: 0,
+                tripRangeOfShips: 0,
+                includeOrbitCollector: false,
+                warpEnableDistance: 0,
+                warperNecessary: false,
+                deliveryAmountOfDrones: 0,
+                deliveryAmountOfShips: 0,
+                pilerCount: 0,
+                droneAutoReplenish: false,
+                shipAutoReplenish: false,
+            } as StationParameters,
+        });
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.inputObjIdx = station.index;
+        // 上游物流塔配置了铁块，应优先于分拣器自己的过滤物铜矿
+        inserter.filterId = 1002;
+
+        const built = build([station, inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(cargos.getCargoIconSlotAt(0)).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("四向分流器一进多出：输入口的货物类型传到其它三个口的带子", () => {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, 1);
+        input.outputToSlot = 1;
+        input.parameters = { iconId: 1101, count: 0 };
+
+        // 分流器本体（未连接 GLB 模型也无所谓，连接解析不依赖模型）
+        const splitter = makeBuilding({
+            itemId: 2020,
+            modelIndex: 999999,
+            localOffset: [
+                { x: 10, y: 11, z: 0 },
+                { x: 10, y: 11, z: 0 },
+            ],
+            parameters: {
+                priority: [false, false, false, false],
+                extra: [0, 0],
+            },
+        });
+
+        // 三个输出口：口 0 / 2 / 3 各接一段带子，再各接一段尾带以产生货物轨迹
+        const outA = beltBuilding(10, 12, 5);
+        outA.inputObjIdx = splitter.index;
+        outA.inputFromSlot = 0;
+        const outB = beltBuilding(11, 11, 6);
+        outB.inputObjIdx = splitter.index;
+        outB.inputFromSlot = 2;
+        const outC = beltBuilding(9, 11, 7);
+        outC.inputObjIdx = splitter.index;
+        outC.inputFromSlot = 3;
+
+        const built = build([
+            input,
+            splitter,
+            outA,
+            outB,
+            outC,
+            beltBuilding(10, 13, -1),
+            beltBuilding(12, 11, -1),
+            beltBuilding(8, 11, -1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            // 入口段 + 三个出口段
+            expect(cargos.count).toBe(4);
+            const color = new Color();
+            for (let i = 0; i < cargos.count; i++) {
+                cargos.getColorAt(i, color);
+                expect(color.getHex()).toBe(
+                    CARGO_MATERIAL_MAP[1101].color
+                );
+                expect(cargos.getCargoIconSlotAt(i)).toBeGreaterThan(0);
+            }
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("四向分流器任意一口的种子都会传到其它口（输出口种子也能反向汇聚）", () => {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, 1);
+        input.outputToSlot = 1;
+
+        const splitter = makeBuilding({
+            itemId: 2020,
+            modelIndex: 999999,
+            localOffset: [
+                { x: 10, y: 11, z: 0 },
+                { x: 10, y: 11, z: 0 },
+            ],
+            parameters: {
+                priority: [false, false, false, false],
+                extra: [0, 0],
+            },
+        });
+
+        const outA = beltBuilding(10, 12, 5);
+        outA.inputObjIdx = splitter.index;
+        outA.inputFromSlot = 0;
+        // 种子放在输出口 2 的带子上：有向传播只能到它的下游，
+        // 必须经过分流器无向汇聚才能覆盖入口和另外两个输出口。
+        const outB = beltBuilding(11, 11, 6);
+        outB.inputObjIdx = splitter.index;
+        outB.inputFromSlot = 2;
+        outB.parameters = { iconId: 1101, count: 0 };
+        const outC = beltBuilding(9, 11, 7);
+        outC.inputObjIdx = splitter.index;
+        outC.inputFromSlot = 3;
+
+        const built = build([
+            input,
+            splitter,
+            outA,
+            outB,
+            outC,
+            beltBuilding(10, 13, -1),
+            beltBuilding(12, 11, -1),
+            beltBuilding(8, 11, -1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(4);
+            const color = new Color();
+            for (let i = 0; i < cargos.count; i++) {
+                cargos.getColorAt(i, color);
+                expect(color.getHex()).toBe(
+                    CARGO_MATERIAL_MAP[1101].color
+                );
+            }
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();

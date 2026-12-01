@@ -22,6 +22,7 @@ import {
     CARGO_VERTICAL_TIP,
 } from "./cargo-motion";
 import { CargoArrowMesh, CargoIconMesh } from "./cargo-decor";
+import { INSERTER_BEAM_WIDTH } from "./inserter";
 
 import type { CargoAppearanceConfig } from "./cargo-types";
 import { IconTexture } from "@/icon/iconTexture";
@@ -29,13 +30,16 @@ import { IconTexture } from "@/icon/iconTexture";
 /**
  * 货物立方体的边长（世界单位）。
  *
+ * 公式：分拣器横梁宽度 × 0.9 —— 货物立在横梁上时两侧各留 5% 的边距，
+ * 横梁加宽 / 收窄时货物自动跟随，不会顶到横梁边沿。
+ *
  * 单点定义：`CargoGeometry` 用它构造几何，承托面一侧（条带 ribbon、分拣器横梁）
  * 的抬升预算由各自的常量从这里推导，必须一致，否则货物会压到承托面上。
  *
  * 堆叠时每层高度是 `CARGO_LAYER_HEIGHT`（= 边长的 1/4），宽度 / 进深仍是
  * 这个边长；4 层堆叠后的整体高度正好回到边长。
  */
-export const CARGO_SIZE = 0.3;
+export const CARGO_SIZE = INSERTER_BEAM_WIDTH * 0.9;
 
 /** 单层堆叠立方体的高度（原货物高度的 1/4） */
 export const CARGO_LAYER_HEIGHT = CARGO_SIZE / MAX_CARGO_STACK;
@@ -383,7 +387,7 @@ export interface CargoTrack {
     /** 垂直抬升（沿当前承托面法线）；省略 = 0 */
     lift?: number;
     /**
-     * 货物外观配置。不传时使用默认外观（米白 / 单层 / 无图标 / 无箭头 / solid）。
+     * 货物外观配置。不传时使用默认外观（米白 / 全局层叠与箭头 / 无图标 / solid）。
      *
      * 非法字段逐项回退；整体非法时回退到完整默认配置。
      */

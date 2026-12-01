@@ -32,7 +32,7 @@ const CARGO_ARROW_OFFSET = 0.002;
 const CARGO_ICON_OFFSET = 0.01;
 
 /** 图标占顶面边长的比例 */
-const CARGO_ICON_SCALE = 0.68;
+const CARGO_ICON_SCALE = 0.9;
 
 interface CargoDecorOptions {
     /** 每层立方体的高度（世界单位） */

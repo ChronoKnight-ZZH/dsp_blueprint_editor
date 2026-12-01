@@ -505,7 +505,7 @@ async function main() {
     log(`资产清单：${inventory.models.length} 个 GLB / ${inventory.itemRecipe.length} 物品图标 / `
         + `${inventory.tech.length} 科技图标 / ${inventory.signal.length} 信号图标 / `
         + `${inventory.inc.length} 货物箭头`);
-    log(`模型本地缓存（持久化）：${persistence.lib ? '开启' : '关闭（运行时为空操作对象，'
+    log(`模型本地缓存（持久化）：${persistence.localPersistence?.lib ? '开启' : '关闭（运行时为空操作对象，'
         + '宿主可用 setModelCacheEnabled(true) 打开）'}`);
 
     const statsByKind = {};

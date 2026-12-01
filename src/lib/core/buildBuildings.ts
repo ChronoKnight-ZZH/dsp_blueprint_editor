@@ -17,9 +17,14 @@ import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
 import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
 import type { CargoMaterialData } from "@/data/types";
 import { buildingMeta, noIconBuildings } from "@/data/building";
-import { isBelt, isInserter } from "@/data/items";
+import { isBelt, isInserter, isSplitter, isStation } from "@/data/items";
 import { itemIconId } from "@/data/icons";
-import type { BeltParameters, BlueprintBuilding } from "@/blueprint/parser";
+import { recipesMap } from "@/data/recipes";
+import type {
+    BlueprintBuilding,
+    BeltParameters,
+    StationParameters,
+} from "@/blueprint/parser";
 import {
     resolveBuildingModel,
     requestBuildingModel,
@@ -106,33 +111,253 @@ export interface BuildBuildingsResult {
 }
 
 /**
- * 从传送带建筑提取货物外观映射。
+ * 建筑自身的「显式货物类型」——不考虑上游传递。
  *
- * 只有「传送带（belt） + parameters.iconId > 0 + 材质表命中」三条同时满足，
- * 才为该建筑写入一条外观配置；其余建筑不出现在映射里，
- * `Cargos.addTrack` 收到 `appearance === undefined` 时回退默认外观。
+ * 优先级：
+ *   1. 传送带 `parameters.iconId`（监控/换货点，允许中途覆盖上游）
+ *   2. 物流塔 / 大矿机 `parameters.storage[*].itemId`（第一个有效物品）
+ *   3. 配方建筑 `recipeId` 的第一个产出物
  *
- * 注意：本函数**不写** stack / arrows —— 它们是全局设置（本会话不研究），
- * 由 `resolveCargoAppearance` 按默认值补齐。后续接入全局设置时，
- * 在这里把全局值合并进返回值即可，调用方无感知。
+ * 分拣器的 `filterId` **不在这里**：它只是过滤设置，按方案要求仅在
+ * 上游链解析不出类型时兜底（见 `resolveCargoTypes`）。
+ */
+function explicitCargoType(b: BlueprintBuilding): number | null {
+    if (isBelt(b.itemId) && b.parameters !== null) {
+        const iconId = (b.parameters as BeltParameters).iconId;
+        if (Number.isInteger(iconId) && iconId > 0) return iconId;
+    }
+
+    // 物流塔 / 星际物流塔 / 大矿机：storage 里配置的物品就是货物类型。
+    // 多物品槽时取第一个有效 itemId；空槽 itemId = 0 自动跳过。
+    if (isStation(b.itemId) && b.parameters !== null) {
+        const storage = (b.parameters as StationParameters).storage;
+        for (const entry of storage) {
+            if (Number.isInteger(entry.itemId) && entry.itemId > 0)
+                return entry.itemId;
+        }
+    }
+
+    if (b.recipeId > 0) {
+        const productId = recipesMap.get(b.recipeId)?.to[0]?.item.id;
+        if (
+            productId !== undefined &&
+            Number.isInteger(productId) &&
+            productId > 0
+        )
+            return productId;
+    }
+
+    return null;
+}
+
+/**
+ * 沿连接链解析每个建筑的货物类型（上游 → 下游）。
+ *
+ * 规则：
+ *   1. 显式来源（传送带 iconId / 物流塔 storage / 配方产出）直接成为种子，
+ *      且不会被上游覆盖 —— 建筑产出物和输入物料本来就不是同一种货物；
+ *   2. 类型沿 `outputObjIdx`（以及反向的 `inputObjIdx` 连接）向下游传播；
+ *   3. 传送带连通段内做一次无向补全，保留「整条带链统一外观」的旧行为；
+ *   4. 四向分流器作为无向汇聚点：任一口拿到类型，其它口连接的带子 / 分拣器
+ *      也会拿到（支持一进多出；多进时先到者优先）；
+ *   5. 分拣器 `filterId` 仅在上游链仍无类型时兜底；
+ *   6. 兜底之后再做一次完整传播，让分拣器 / 分流器后面的带子也能拿到类型。
+ *
+ * 环天然安全：传播只写入尚未有类型的节点，不会无限展开。
+ */
+function resolveCargoTypes(
+    buildings: BlueprintBuilding[]
+): Map<number, number> {
+    const byIndex = new Map<number, BlueprintBuilding>();
+    for (const b of buildings) byIndex.set(b.index, b);
+
+    /** 下游邻接：source → 它会把货物送到的目标 */
+    const targets = new Map<number, number[]>();
+    const addEdge = (from: number, to: number) => {
+        if (from < 0 || to < 0 || from === to) return;
+        if (!byIndex.has(from) || !byIndex.has(to)) return;
+        const list = targets.get(from);
+        if (list === undefined) targets.set(from, [to]);
+        else if (!list.includes(to)) list.push(to);
+    };
+    for (const b of buildings) {
+        // 正向连接：outputObjIdx 指向下游
+        if (b.outputObjIdx >= 0) addEdge(b.index, b.outputObjIdx);
+        // 反向兼容：目标记录的 inputObjIdx 也当作一条上游 → 当前 的边。
+        // 分拣器 / 物流塔的多出口只登记在目标一侧，单靠 outputObjIdx 会漏。
+        if (b.inputObjIdx >= 0) addEdge(b.inputObjIdx, b.index);
+    }
+
+    const types = new Map<number, number>();
+
+    /** 从给定种子出发，沿连接链向下游补全类型（只写未定节点） */
+    const propagate = (seeds: Iterable<number>) => {
+        const queue = [...seeds];
+        for (let head = 0; head < queue.length; head++) {
+            const source = queue[head];
+            const type = types.get(source);
+            if (type === undefined) continue;
+            for (const next of targets.get(source) ?? []) {
+                if (types.has(next)) continue;
+                types.set(next, type);
+                queue.push(next);
+            }
+        }
+    };
+
+    // 1) 显式来源
+    for (const b of buildings) {
+        const type = explicitCargoType(b);
+        if (type !== null) types.set(b.index, type);
+    }
+
+    /**
+     * 把类型沿三类关系扩散到收敛：
+     *   - 有向连接（outputObjIdx / inputObjIdx）：上游 → 下游；
+     *   - 传送带连通段（无向）：整条带链统一；
+     *   - 分流器（无向）：同一分流器各口共享货物类型。
+     */
+    const propagateAll = () => {
+        propagate(types.keys());
+        propagateBeltTypes(buildings, types);
+        propagate(types.keys());
+        propagateSplitterTypes(buildings, types);
+        propagate(types.keys());
+    };
+
+    propagateAll();
+
+    // 3) 分拣器 filterId 兜底：上游链没解析出类型时才使用
+    let filterAdded = false;
+    for (const b of buildings) {
+        if (!isInserter(b.itemId)) continue;
+        if (types.has(b.index)) continue;
+        if (!Number.isInteger(b.filterId) || b.filterId <= 0) continue;
+        types.set(b.index, b.filterId);
+        filterAdded = true;
+    }
+
+    // 4) 兜底值继续顺流传递（分拣器 → 带子 / 分流器 / 后续带链）
+    if (filterAdded) propagateAll();
+
+    return types;
+}
+
+/**
+ * 传送带连通段内补全类型。
+ *
+ * 传送带链内部只有 `outputObjIdx` 串联（游戏里后续带子的 `inputObjIdx` 常为 -1），
+ * 因此这里用无向邻接：种子在任意一段都能覆盖整条带链，不要求种子在起点。
+ */
+function propagateBeltTypes(
+    buildings: BlueprintBuilding[],
+    types: Map<number, number>
+): void {
+    const belts = buildings.filter((b) => isBelt(b.itemId));
+    const beltByIndex = new Set<number>();
+    for (const b of belts) beltByIndex.add(b.index);
+
+    const neighbors = new Map<number, number[]>();
+    const link = (a: number, b: number) => {
+        if (a < 0 || b < 0 || a === b) return;
+        const list = neighbors.get(a);
+        if (list === undefined) neighbors.set(a, [b]);
+        else if (!list.includes(b)) list.push(b);
+    };
+    for (const b of belts) {
+        if (beltByIndex.has(b.outputObjIdx))
+            link(b.index, b.outputObjIdx);
+        if (beltByIndex.has(b.inputObjIdx))
+            link(b.index, b.inputObjIdx);
+    }
+
+    const queue: number[] = [];
+    for (const b of belts) {
+        if (types.has(b.index)) queue.push(b.index);
+    }
+    for (let head = 0; head < queue.length; head++) {
+        const index = queue[head];
+        const type = types.get(index);
+        if (type === undefined) continue;
+        for (const next of neighbors.get(index) ?? []) {
+            if (types.has(next)) continue;
+            types.set(next, type);
+            queue.push(next);
+        }
+    }
+}
+
+/**
+ * 四向分流器：任意一个口拿到货物类型后，同分流器其它口连接的建筑共享它。
+ *
+ * 游戏里分流器各口的连接方向并不对称登记：
+ *   - 输入侧：传送带 `outputObjIdx = splitter`，口号在 `outputToSlot`；
+ *   - 输出侧：传送带 `inputObjIdx = splitter`，口号在 `inputFromSlot`。
+ * 只沿有向边传播时，从输出侧种子（或分拣器 filter 兜底值）回不到分流器。
+ * 这里额外建一张**只经过分流器**的无向邻接表：任一口有类型，
+ * 就会传播到同一分流器的其它三个口；不会跨普通传送带反向传播。
+ */
+function propagateSplitterTypes(
+    buildings: BlueprintBuilding[],
+    types: Map<number, number>
+): void {
+    const splitterIndexes = new Set<number>();
+    for (const b of buildings) {
+        if (isSplitter(b.itemId)) splitterIndexes.add(b.index);
+    }
+    if (splitterIndexes.size === 0) return;
+
+    const links = new Map<number, number[]>();
+    const connect = (a: number, b: number) => {
+        if (a < 0 || b < 0 || a === b) return;
+        const forward = links.get(a);
+        if (forward === undefined) links.set(a, [b]);
+        else if (!forward.includes(b)) forward.push(b);
+        const backward = links.get(b);
+        if (backward === undefined) links.set(b, [a]);
+        else if (!backward.includes(a)) backward.push(a);
+    };
+    for (const b of buildings) {
+        if (splitterIndexes.has(b.outputObjIdx))
+            connect(b.index, b.outputObjIdx);
+        if (splitterIndexes.has(b.inputObjIdx))
+            connect(b.index, b.inputObjIdx);
+    }
+
+    const queue: number[] = [];
+    for (const index of types.keys()) {
+        if (links.has(index)) queue.push(index);
+    }
+    for (let head = 0; head < queue.length; head++) {
+        const index = queue[head];
+        const type = types.get(index);
+        if (type === undefined) continue;
+        for (const next of links.get(index) ?? []) {
+            if (types.has(next)) continue;
+            types.set(next, type);
+            queue.push(next);
+        }
+    }
+}
+
+/**
+ * 货物类型 ID → 渲染外观配置。
+ *
+ * 只保留材质表收录的类型；未收录时回退默认外观。映射按建筑 index 索引，
+ * `buildBelts` / `buildInserters` 各自查自己那批建筑，其它条目是惰性数据。
  */
 function buildCargoAppearanceMap(
-    belts: BlueprintBuilding[]
+    cargoTypes: ReadonlyMap<number, number>
 ): Map<number, CargoAppearanceConfig> {
     const map = new Map<number, CargoAppearanceConfig>();
 
-    for (const b of belts) {
-        if (b.parameters === null) continue;
-
-        const iconId = (b.parameters as BeltParameters).iconId;
-        if (!Number.isInteger(iconId) || iconId <= 0) continue;
-
+    for (const [buildingIndex, cargoTypeId] of cargoTypes) {
         const materialData: CargoMaterialData | undefined =
-            CARGO_MATERIAL_MAP[iconId];
+            CARGO_MATERIAL_MAP[cargoTypeId];
         if (materialData === undefined) continue;
 
-        map.set(b.index, {
-            icon: iconId,
+        map.set(buildingIndex, {
+            icon: cargoTypeId,
             color: materialData.color,
             material: materialData.material,
             // stack / arrows 留空：交给 resolveCargoAppearance 回退默认，
@@ -188,7 +413,7 @@ export function buildBuildings(
     const enableCargoAppearance =
         options.enableCargoAppearance ?? BUILD_CARGO_APPEARANCE_ENABLED ?? true;
     const cargoAppearanceMap = enableCargoAppearance
-        ? buildCargoAppearanceMap(belts)
+        ? buildCargoAppearanceMap(resolveCargoTypes(buildings))
         : undefined;
 
     // 其他建筑（元数据盒或 GLB）
