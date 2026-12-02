@@ -17,17 +17,29 @@ import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
 import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
 import type { CargoMaterialData } from "@/data/types";
 import { buildingMeta, noIconBuildings } from "@/data/building";
-import { isBelt, isInserter, isSplitter, isStation } from "@/data/items";
+import {
+    isBelt,
+    isEnergyExchanger,
+    isFractionator,
+    isInserter,
+    isRayReciver,
+    isSplitter,
+    isStation,
+} from "@/data/items";
 import { itemIconId } from "@/data/icons";
 import { recipesMap } from "@/data/recipes";
+import { EnergyExchangerMode } from "@/blueprint/parser";
 import type {
     BlueprintBuilding,
     BeltParameters,
+    EnergyExchangerParameters,
+    PowerGeneratorParameters,
     StationParameters,
 } from "@/blueprint/parser";
 import {
     resolveBuildingModel,
     requestBuildingModel,
+    buildingModelVariant,
 } from "@/models/buildingModel";
 import type { ResolvedBuildingModel } from "@/models/buildingModel";
 import { GlbModelInstances } from "@/models/glbInstances";
@@ -150,18 +162,132 @@ function explicitCargoType(b: BlueprintBuilding): number | null {
     return null;
 }
 
+/** 蓄电器（空）：能量枢纽输出端 / 充电输入端 */
+const EMPTY_ACCUMULATOR_ID = 2206;
+/** 蓄电器（满）：能量枢纽输出端 / 放电输入端 */
+const FULL_ACCUMULATOR_ID = 2207;
+
+/** 氢：分馏塔的两个贯穿口 */
+const HYDROGEN_ID = 1120;
+/** 重氢：分馏塔的正面中间口的产出 */
+const DEUTERIUM_ID = 1121;
+
+/**
+ * 特定建筑的「固定输出物」——与输入物料不同，不能靠上游传播得到。
+ *
+ *   1. 能量枢纽（2209）：放电输出空蓄电器、充电输出满蓄电器；
+ *      待机不输出，返回 null（不写入类型，避免给待机产出赋外观）。
+ *   2. 射线接收站（2208）：`parameters.productId` 就是输出物，
+ *      0 表示不接收 / 不输出。
+ *
+ * 返回的 ID 写在该建筑自身，再由 `resolveCargoTypes` 沿连接传给下游带子。
+ */
+function outputCargoType(b: BlueprintBuilding): number | null {
+    if (b.parameters === null) return null;
+
+    if (isEnergyExchanger(b.itemId)) {
+        const mode = (b.parameters as EnergyExchangerParameters).mode;
+        if (mode === EnergyExchangerMode.Discharge) return EMPTY_ACCUMULATOR_ID;
+        if (mode === EnergyExchangerMode.Charge) return FULL_ACCUMULATOR_ID;
+        return null;
+    }
+
+    if (isRayReciver(b.itemId)) {
+        const productId = (b.parameters as PowerGeneratorParameters).productId;
+        if (Number.isInteger(productId) && productId > 0) return productId;
+    }
+
+    return null;
+}
+
+/**
+ * 能量枢纽输入端一定是蓄电器：放电进满电池、充电进空电池。
+ *
+ * 只在输入带**尚未解析出类型**时补写，不覆盖上游链已经得到的类型
+ * （例如上游物流塔 storage 已配置蓄电器，或传送带显式挂了监控图标）。
+ */
+function applyEnergyExchangerInputTypes(
+    byIndex: ReadonlyMap<number, BlueprintBuilding>,
+    feeders: ReadonlyMap<number, number[]>,
+    types: Map<number, number>
+): void {
+    for (const b of byIndex.values()) {
+        if (!isEnergyExchanger(b.itemId) || b.parameters === null) continue;
+
+        const mode = (b.parameters as EnergyExchangerParameters).mode;
+        let inputType: number;
+        if (mode === EnergyExchangerMode.Discharge)
+            inputType = FULL_ACCUMULATOR_ID;
+        else if (mode === EnergyExchangerMode.Charge)
+            inputType = EMPTY_ACCUMULATOR_ID;
+        else continue;
+
+        for (const from of feeders.get(b.index) ?? []) {
+            const belt = byIndex.get(from);
+            if (belt === undefined || !isBelt(belt.itemId)) continue;
+            if (!types.has(belt.index)) types.set(belt.index, inputType);
+        }
+    }
+}
+
+/**
+ * 分馏塔（2314）的货物外观。
+ *
+ * 真实蓝图里分馏塔有 3 个传送带口（0.9.24 / 0.10.33 样本一致）：
+ *   - 口 0（正面中间口）：重氢出口 → 重氢；
+ *   - 口 1 / 口 2（一对贯穿口）：氢，一进一出，方向随环线走向变化 → 氢；
+ *   - 送入分馏塔的货物一定是氢。
+ *
+ * 只写尚未定型的节点：传送带显式 iconId / 上游链已解析出的类型优先。
+ */
+function applyFractionatorCargoTypes(
+    byIndex: ReadonlyMap<number, BlueprintBuilding>,
+    targets: ReadonlyMap<number, number[]>,
+    feeders: ReadonlyMap<number, number[]>,
+    types: Map<number, number>
+): void {
+    const setIfAbsent = (index: number, type: number) => {
+        if (types.has(index)) return;
+        const b = byIndex.get(index);
+        if (b === undefined) return;
+        if (!isBelt(b.itemId) && !isInserter(b.itemId)) return;
+        types.set(index, type);
+    };
+
+    for (const b of byIndex.values()) {
+        if (!isFractionator(b.itemId)) continue;
+
+        // 从分馏塔取货：口 0 = 重氢，口 1 / 2 = 氢（贯穿口）
+        for (const to of targets.get(b.index) ?? []) {
+            const carrier = byIndex.get(to);
+            if (carrier === undefined) continue;
+            setIfAbsent(
+                to,
+                carrier.inputFromSlot === 0 ? DEUTERIUM_ID : HYDROGEN_ID
+            );
+        }
+
+        // 送入分馏塔：氢
+        for (const from of feeders.get(b.index) ?? []) {
+            setIfAbsent(from, HYDROGEN_ID);
+        }
+    }
+}
+
 /**
  * 沿连接链解析每个建筑的货物类型（上游 → 下游）。
  *
  * 规则：
- *   1. 显式来源（传送带 iconId / 物流塔 storage / 配方产出）直接成为种子，
- *      且不会被上游覆盖 —— 建筑产出物和输入物料本来就不是同一种货物；
+ *   1. 显式来源（传送带 iconId / 物流塔 storage / 配方产出 / 能量枢纽、
+ *      射线接收站与分馏塔的固有产出）直接成为种子，且不会被上游覆盖 ——
+ *      建筑产出物和输入物料本来就不是同一种货物；
  *   2. 类型沿 `outputObjIdx`（以及反向的 `inputObjIdx` 连接）向下游传播；
  *   3. 传送带连通段内做一次无向补全，保留「整条带链统一外观」的旧行为；
  *   4. 四向分流器作为无向汇聚点：任一口拿到类型，其它口连接的带子 / 分拣器
  *      也会拿到（支持一进多出；多进时先到者优先）；
  *   5. 分拣器 `filterId` 仅在上游链仍无类型时兜底；
- *   6. 兜底之后再做一次完整传播，让分拣器 / 分流器后面的带子也能拿到类型。
+ *   6. 兜底之后再做一次完整传播，让分拣器 / 分流器后面的带子也能拿到类型；
+ *   7. 最后补能量枢纽输入端（蓄电器），只写仍无类型的输入带。
  *
  * 环天然安全：传播只写入尚未有类型的节点，不会无限展开。
  */
@@ -173,12 +299,17 @@ function resolveCargoTypes(
 
     /** 下游邻接：source → 它会把货物送到的目标 */
     const targets = new Map<number, number[]>();
+    /** 上游邻接：target → 把货物送过来的源（能量枢纽反查输入带） */
+    const feeders = new Map<number, number[]>();
     const addEdge = (from: number, to: number) => {
         if (from < 0 || to < 0 || from === to) return;
         if (!byIndex.has(from) || !byIndex.has(to)) return;
         const list = targets.get(from);
         if (list === undefined) targets.set(from, [to]);
         else if (!list.includes(to)) list.push(to);
+        const back = feeders.get(to);
+        if (back === undefined) feeders.set(to, [from]);
+        else if (!back.includes(from)) back.push(from);
     };
     for (const b of buildings) {
         // 正向连接：outputObjIdx 指向下游
@@ -190,11 +321,23 @@ function resolveCargoTypes(
 
     const types = new Map<number, number>();
 
+    /**
+     * 待机的能量枢纽不产出电池，阻断它向下游的类型传播：
+     * 上游输入类型可以写进枢纽自身，但不应该漏到下游空带上。
+     */
+    const blockedOutputs = new Set<number>();
+    for (const b of buildings) {
+        if (!isEnergyExchanger(b.itemId) || b.parameters === null) continue;
+        const mode = (b.parameters as EnergyExchangerParameters).mode;
+        if (mode === EnergyExchangerMode.StandBy) blockedOutputs.add(b.index);
+    }
+
     /** 从给定种子出发，沿连接链向下游补全类型（只写未定节点） */
     const propagate = (seeds: Iterable<number>) => {
         const queue = [...seeds];
         for (let head = 0; head < queue.length; head++) {
             const source = queue[head];
+            if (blockedOutputs.has(source)) continue;
             const type = types.get(source);
             if (type === undefined) continue;
             for (const next of targets.get(source) ?? []) {
@@ -205,11 +348,16 @@ function resolveCargoTypes(
         }
     };
 
-    // 1) 显式来源
+    // 1) 显式来源；没有显式来源时再看建筑自身的固有输出物。
+    //    储液罐（2106）不在这里：它只存液体，输入端类型沿普通有向连接
+    //    传到罐体后自然继续流向输出带，不需要额外规则。
     for (const b of buildings) {
-        const type = explicitCargoType(b);
+        const type = explicitCargoType(b) ?? outputCargoType(b);
         if (type !== null) types.set(b.index, type);
     }
+
+    // 2) 分馏塔：输出口决定氢 / 重氢，输入端固定为氢
+    applyFractionatorCargoTypes(byIndex, targets, feeders, types);
 
     /**
      * 把类型沿三类关系扩散到收敛：
@@ -239,6 +387,10 @@ function resolveCargoTypes(
 
     // 4) 兜底值继续顺流传递（分拣器 → 带子 / 分流器 / 后续带链）
     if (filterAdded) propagateAll();
+
+    // 5) 能量枢纽输入端：只在输入带仍无类型时补蓄电器，
+    //    不覆盖上游链已经解析出的更具体类型。
+    applyEnergyExchangerInputTypes(byIndex, feeders, types);
 
     return types;
 }
@@ -421,10 +573,15 @@ export function buildBuildings(
         const objects: Object3D[] = [];
         const unknownModelIndexes = new Set<number>();
 
-        // 1) 解析每个建筑的模型来源：已加载的外部 GLB 优先，其余回退元数据表
+        // 1) 解析每个建筑的模型来源：已加载的外部 GLB 优先，其余回退元数据表。
+        //    能量枢纽按 `parameters.mode` 换形态模型（充电/待机/放电 → mcl-0/1/2），
+        //    形态名只影响 GLB 文件，modelIndex 仍是 45。
         const resolved: (ResolvedBuildingModel | null)[] = boxes.map((b) => {
             try {
-                return resolveBuildingModel(b.modelIndex);
+                return resolveBuildingModel(
+                    b.modelIndex,
+                    buildingModelVariant(b)
+                );
             } catch {
                 return null; // resolver 内部已兜底，这里只是双保险
             }
@@ -434,21 +591,23 @@ export function buildBuildings(
         //    **计数口径（方案 D7）**：按「存在 glbName 的建筑数」而不是「已加载 GLB 的建筑数」，
         //    这样 GLB 未到达时不会先把整组判成白模，加载完成后再整组跳回 GLB，
         //    同一蓝图同一设置的渲染结果因此与加载时序无关。
-        const glbInstanceCounts = new Map<number, number>();
+        //    键用 glbName 而不是 modelIndex：能量枢纽的三个形态是三个不同的 GLB 文件。
+        const glbInstanceCounts = new Map<string, number>();
         if (settings.showRealModels) {
             for (const r of resolved) {
                 if (r !== null && r.glbName !== null && r.meta !== undefined)
                     glbInstanceCounts.set(
-                        r.modelIndex,
-                        (glbInstanceCounts.get(r.modelIndex) ?? 0) + 1
+                        r.glbName,
+                        (glbInstanceCounts.get(r.glbName) ?? 0) + 1
                     );
             }
         }
 
         // 3) 分组：外部 GLB 组 / 元数据盒回退组
         const glbGroups = new Map<
-            number,
+            string,
             {
+                modelIndex: number;
                 model: NonNullable<ResolvedBuildingModel["glb"]>;
                 placement: Matrix4;
                 tint: number | null;
@@ -467,23 +626,26 @@ export function buildBuildings(
             }
             const withinLimit =
                 r !== null &&
-                (glbInstanceCounts.get(r.modelIndex) ?? 0) <=
-                settings.maxInstancesPerModel;
+                r.glbName !== null &&
+                (glbInstanceCounts.get(r.glbName) ?? 0) <=
+                    settings.maxInstancesPerModel;
             if (
                 settings.showRealModels &&
                 withinLimit &&
                 r.glb !== null &&
                 r.meta !== undefined
             ) {
-                let group = glbGroups.get(r.modelIndex);
+                const groupKey = r.glbName ?? String(r.modelIndex);
+                let group = glbGroups.get(groupKey);
                 if (group === undefined) {
                     group = {
+                        modelIndex: r.modelIndex,
                         model: r.glb,
                         placement: r.placement,
                         tint: r.tint,
                         buildings: [],
                     };
-                    glbGroups.set(r.modelIndex, group);
+                    glbGroups.set(groupKey, group);
                 }
                 group.buildings.push(b);
                 continue;
@@ -497,7 +659,7 @@ export function buildBuildings(
                 r.glb === null &&
                 r.meta !== undefined
             )
-                requestBuildingModel(b.modelIndex);
+                requestBuildingModel(b.modelIndex, buildingModelVariant(b));
         }
 
         // 4) GLB 实例化渲染；任一环节出错都整组退回元数据盒，不影响其余建筑
@@ -505,7 +667,7 @@ export function buildBuildings(
         const anchorPos = new Vector3();
         const anchorTrans = new Matrix4();
         const perModelGlbCounts: Record<number, number> = {};
-        for (const [modelIndex, group] of glbGroups) {
+        for (const group of glbGroups.values()) {
             let instances: GlbModelInstances | null = null;
             try {
                 instances = new GlbModelInstances(
@@ -523,7 +685,10 @@ export function buildBuildings(
                 continue;
             }
             objects.push(instances);
-            perModelGlbCounts[modelIndex] = group.buildings.length;
+            // 同一 modelIndex 的多个形态（能量枢纽）在统计里合并计数
+            perModelGlbCounts[group.modelIndex] =
+                (perModelGlbCounts[group.modelIndex] ?? 0) +
+                group.buildings.length;
             for (const b of group.buildings) {
                 // modelRef 沿用旧语义：建筑中心的世界矩阵（供 SpitterInfo 等做投影）
                 anchor.copy(transforms[b.index][0]);
