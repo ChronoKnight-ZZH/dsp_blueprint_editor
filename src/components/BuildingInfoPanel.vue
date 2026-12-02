@@ -68,16 +68,22 @@
                 }}</span>
             </div>
         </template>
-        <div v-if="isEnergyExchanger(building.itemId)">
+        <div
+            v-if="isEnergyExchanger(building.itemId)"
+            class="editable-row"
+            @click="onEnergyExchangerModeClick"
+        >
             <label>{{ t("模式") }}</label>
             <span class="v">{{ energyExchangerMode }}</span>
         </div>
-        <div v-if="isRayReciver(building.itemId)">
+        <div
+            v-if="isRayReciver(building.itemId)"
+            class="editable-row"
+            @click="onRayReceiverModeClick"
+        >
             <label>{{ t("模式") }}</label>
             <span class="v">{{
-                (bParams as PowerGeneratorParameters).productId > 0
-                    ? t("光子生成")
-                    : t("直接发电")
+                rayReceiverPhoton ? t("光子生成") : t("直接发电")
             }}</span>
         </div>
         <div v-if="isArtificialStar(building.itemId)">
@@ -115,12 +121,16 @@
         </div>
     </div>
     <div class="tank-io" v-if="isTank(building.itemId)">
-        <SwitchDSP :opened="(bParams as TankParameters).output">{{
-            t("储液罐输出")
-        }}</SwitchDSP>
-        <SwitchDSP :opened="(bParams as TankParameters).input">{{
-            t("储液罐输入")
-        }}</SwitchDSP>
+        <SwitchDSP
+            :opened="tankOutput"
+            @click="onTankIoClick('output')"
+            >{{ t("储液罐输出") }}</SwitchDSP
+        >
+        <SwitchDSP
+            :opened="tankInput"
+            @click="onTankIoClick('input')"
+            >{{ t("储液罐输入") }}</SwitchDSP
+        >
     </div>
     <DispenserInfo v-if="isDispenser(building.itemId)" :building="building" />
     <HoloBeaconInfo v-if="isHoloBeacon(building.itemId)" :building="building" />
@@ -136,6 +146,28 @@
                     @change="onLabModeSelected(m)"
                 />
                 {{ t(labModeTexts.get(m)!) }}
+            </label>
+        </div>
+    </Modal>
+    <Modal
+        v-model:open="energyExchangerModalOpen"
+        v-if="isEnergyExchanger(building.itemId)"
+    >
+        <h3>{{ t("模式") }}</h3>
+        <div class="mode-list">
+            <label
+                v-for="m in energyExchangerModes"
+                :key="m"
+                class="mode-option"
+            >
+                <input
+                    type="radio"
+                    name="energyExchangerMode"
+                    :value="m"
+                    :checked="currentEnergyExchangerMode === m"
+                    @change="onEnergyExchangerModeSelected(m)"
+                />
+                {{ t(energyExchangerModeTexts.get(m)!) }}
             </label>
         </div>
     </Modal>
@@ -192,6 +224,13 @@ import {
 } from "@/blueprint/setBuildingRecipe";
 import { SetBeltParamsCommand } from "@/blueprint/setBeltParams";
 import { SetSorterFilterCommand } from "@/blueprint/setSorterFilter";
+import {
+    SetTankIoCommand,
+    SetRayReceiverProductCommand,
+    SetEnergyExchangerModeCommand,
+    RAY_RECEIVER_PHOTON_ID,
+    TankIoField,
+} from "@/blueprint/setBuildingMode";
 
 import BuildingRecipe from "./BuildingRecipe.vue";
 import RecipeSelect from "./RecipeSelect.vue";
@@ -392,10 +431,66 @@ function clearFilter() {
 }
 
 const bParams = computed(() => props.building.parameters);
-const energyExchangerMode = computed(() => {
-    const mode = (props.building.parameters as EnergyExchangerParameters).mode;
-    return t(energyExchangerModeTexts.get(mode)!);
+// 可编辑的模式/开关字段必须用「返回原始值」的 computed：
+// `bParams` 每次返回同一个 parameters 对象引用，而 Vue 3.4 对值未变的 computed
+// 不会触发下游重渲染，所以只读 bParams 的字段在命令改数据后不会刷新。
+// 这里返回 boolean，值真正变化时才能驱动面板重渲染。
+const rayReceiverPhoton = computed(() => {
+    buildingVersion.value;
+    return (
+        (props.building.parameters as PowerGeneratorParameters).productId > 0
+    );
 });
+const tankOutput = computed(() => {
+    buildingVersion.value;
+    return (props.building.parameters as TankParameters).output;
+});
+const tankInput = computed(() => {
+    buildingVersion.value;
+    return (props.building.parameters as TankParameters).input;
+});
+const currentEnergyExchangerMode = computed(() => {
+    buildingVersion.value;
+    return (props.building.parameters as EnergyExchangerParameters).mode;
+});
+const energyExchangerMode = computed(() => {
+    return t(energyExchangerModeTexts.get(currentEnergyExchangerMode.value)!);
+});
+
+// 能量枢纽：点击行弹出模式列表切换
+const energyExchangerModes = [
+    EnergyExchangerMode.Discharge,
+    EnergyExchangerMode.StandBy,
+    EnergyExchangerMode.Charge,
+];
+const energyExchangerModalOpen = ref(false);
+function onEnergyExchangerModeClick() {
+    energyExchangerModalOpen.value = true;
+}
+function onEnergyExchangerModeSelected(mode: EnergyExchangerMode) {
+    commandQueue.push(
+        new SetEnergyExchangerModeCommand(props.building, mode)
+    );
+    energyExchangerModalOpen.value = false;
+}
+
+// 射线接收站：点击在 直接发电 / 光子生成 间切换
+function onRayReceiverModeClick() {
+    const cur = (props.building.parameters as PowerGeneratorParameters)
+        .productId;
+    commandQueue.push(
+        new SetRayReceiverProductCommand(
+            props.building,
+            cur > 0 ? 0 : RAY_RECEIVER_PHOTON_ID
+        )
+    );
+}
+
+// 储液罐：点击切换输入/输出开关
+function onTankIoClick(field: TankIoField) {
+    const p = props.building.parameters as TankParameters;
+    commandQueue.push(new SetTankIoCommand(props.building, field, !p[field]));
+}
 </script>
 
 <style lang="scss">
@@ -486,6 +581,12 @@ const energyExchangerMode = computed(() => {
 
     .switch {
         flex: 1 50px;
+        cursor: pointer;
+        transition: filter 0.12s;
+
+        &:hover {
+            filter: brightness(1.15);
+        }
     }
 }
 
