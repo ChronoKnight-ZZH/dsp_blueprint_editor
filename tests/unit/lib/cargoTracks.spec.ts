@@ -1016,6 +1016,195 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
     });
 });
 
+describe("特定建筑的货物外观", () => {
+    /** 非传送带建筑：未知模型只走元数据回退，不影响连接解析 */
+    function placeMachine(
+        x: number,
+        itemId: number,
+        parameters: BlueprintBuilding["parameters"]
+    ): BlueprintBuilding {
+        return makeBuilding({
+            itemId,
+            modelIndex: 999999,
+            localOffset: [
+                { x, y: 10, z: 0 },
+                { x, y: 10, z: 0 },
+            ],
+            parameters,
+        });
+    }
+
+    /**
+     * 输入带 → 机器 → 输出带 → 尾带。
+     * 两条货物轨迹分别对应「入机器」和「出机器」的带段，颜色即两端外观。
+     */
+    function machineLine(
+        itemId: number,
+        parameters: BlueprintBuilding["parameters"],
+        inputIconId = 0
+    ) {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, 1); // 0 → 机器
+        if (inputIconId > 0) input.parameters = { iconId: inputIconId, count: 0 };
+        const machine = placeMachine(11, itemId, parameters); // 1
+        const output = beltBuilding(12, 10, 3); // 2
+        output.inputObjIdx = machine.index;
+        const tail = beltBuilding(13, 10, -1); // 3
+        return build([input, machine, output, tail]);
+    }
+
+    function trackColors(built: ReturnType<typeof build>): number[] {
+        const cargos = built.buildings.cargos;
+        const color = new Color();
+        const colors: number[] = [];
+        for (let i = 0; i < cargos.count; i++) {
+            cargos.getColorAt(i, color);
+            colors.push(color.getHex());
+        }
+        return colors;
+    }
+
+    it("能量枢纽放电：输入满蓄电器、输出空蓄电器", () => {
+        const built = machineLine(2209, { mode: -1 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[2207].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[2206].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("能量枢纽充电：输入空蓄电器、输出满蓄电器", () => {
+        const built = machineLine(2209, { mode: 1 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[2206].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[2207].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("能量枢纽待机：不指定输出，两端保持默认外观", () => {
+        const built = machineLine(2209, { mode: 0 }, 1101);
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            // 输入端显式 iconId 只影响入机器的那一段；待机不给输出赋外观。
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(colors[1]).toBe(CARGO_COLOR.getHex());
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("射线接收站：productId 作为输出货物种子", () => {
+        const built = machineLine(2208, { productId: 1208 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1208].color);
+            expect(built.buildings.cargos.getCargoIconSlotAt(1)).toBeGreaterThan(
+                0
+            );
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("射线接收站：productId = 0 不输出货物", () => {
+        const built = machineLine(2208, { productId: 0 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[1]).toBe(CARGO_COLOR.getHex());
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("储液罐：输入端带的货物类型沿罐体传到输出端", () => {
+        const built = machineLine(
+            2106,
+            { input: true, output: true },
+            1101
+        );
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1101].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    /** 分馏塔三带：输入带 + 氢出口 + 重氢出口，返回 [输入, 氢, 重氢] 三条轨迹 */
+    function fractionatorLine(inputSlot: number, hydrogenSlot: number) {
+        nextIndex = 0;
+        const input = beltBuilding(11, 11, 1);
+        input.outputToSlot = inputSlot;
+        const fractionator = placeMachine(11, 2314, null); // 1
+        const hydrogenOut = beltBuilding(12, 10, 3); // 2
+        hydrogenOut.inputObjIdx = fractionator.index;
+        hydrogenOut.inputFromSlot = hydrogenSlot;
+        const hydrogenTail = beltBuilding(13, 10, -1); // 3
+        const deuteriumOut = beltBuilding(11, 9, 5); // 4
+        deuteriumOut.inputObjIdx = fractionator.index;
+        deuteriumOut.inputFromSlot = 0;
+        const deuteriumTail = beltBuilding(11, 8, -1); // 5
+        return build([
+            input,
+            fractionator,
+            hydrogenOut,
+            hydrogenTail,
+            deuteriumOut,
+            deuteriumTail,
+        ]);
+    }
+
+    it("分馏塔：重氢从口 0 输出，口 1/2 是氢的贯穿口", () => {
+        // 氢在口 1 进、口 2 出
+        const built = fractionatorLine(1, 2);
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(3);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1120].color); // 输入带
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1120].color); // 氢出口
+            expect(colors[2]).toBe(CARGO_MATERIAL_MAP[1121].color); // 重氢出口
+            expect(
+                built.buildings.cargos.getCargoIconSlotAt(2)
+            ).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分馏塔：氢的进出方向反过来（口 2 进、口 1 出）仍然都是氢", () => {
+        const built = fractionatorLine(2, 1);
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(3);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1120].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1120].color);
+            expect(colors[2]).toBe(CARGO_MATERIAL_MAP[1121].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+});
+
 describe("货物底面贴带（承托面法线同源）", () => {
     /** 陡坡换向链：两个坡度切换都用一格高度差 */
     function slopeChain() {

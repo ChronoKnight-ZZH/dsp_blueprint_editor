@@ -135,6 +135,24 @@ export const modelMaterialTunings: Readonly<
         envMapIntensity: 0.8,
         metalness: 1.0,
     },
+    /** 能量枢纽 · 充电形态（机翼上扬）〔底色+自发光〕 */
+    "energy-exchanger-0": {
+        emissiveIntensity: 1.0,
+        envMapIntensity: 0.8,
+        metalness: 1.0,
+    },
+    /** 能量枢纽 · 待机形态（机翼收拢）〔底色+自发光〕 */
+    "energy-exchanger-1": {
+        emissiveIntensity: 1.0,
+        envMapIntensity: 0.8,
+        metalness: 1.0,
+    },
+    /** 能量枢纽 · 放电形态（机翼展开）〔底色+自发光〕 */
+    "energy-exchanger-2": {
+        emissiveIntensity: 1.0,
+        envMapIntensity: 0.8,
+        metalness: 1.0,
+    },
     /** 能量枢纽挂件 0〔无通道图〕 */
     "energy-exchanger-mcl-0": {
         emissiveIntensity: 1.0,
