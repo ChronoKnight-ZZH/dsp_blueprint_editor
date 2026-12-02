@@ -698,11 +698,16 @@ export class Cargos extends InstancedMesh {
                 .multiplyScalar(-handle)
                 .add(endLocal);
 
-            // 法向补偿预算：曲线相对弦线的向内偏离与手柄长度成正比，
-            // 超出预算就等比缩短两个手柄。端点切线方向不变，连续性不受影响。
+            // 曲线偏离预算随段长与货物尺寸动态放宽：旧版固定使用极小的
+            // CARGO_CURVE_LIFT_BUDGET，会在大坡度 / 大转角处把控制柄压短，
+            // 使 Bézier 退化成接近直线。短段仍严格限制，长段允许更自然的弧度。
+            const sagBudget = Math.max(
+                CARGO_CURVE_LIFT_BUDGET,
+                Math.min(CARGO_SIZE * 0.35, chordLength * 0.18)
+            );
             const sag = this.measureCurveSag(c1, c2, endLocal);
-            if (sag > CARGO_CURVE_LIFT_BUDGET) {
-                const scale = CARGO_CURVE_LIFT_BUDGET / sag;
+            if (sag > sagBudget) {
+                const scale = sagBudget / sag;
                 c1.multiplyScalar(scale);
                 c2.sub(endLocal).multiplyScalar(scale).add(endLocal);
             }
