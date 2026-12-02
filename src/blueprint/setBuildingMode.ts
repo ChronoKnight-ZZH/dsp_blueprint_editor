@@ -87,10 +87,13 @@ export class SetRayReceiverProductCommand implements Command {
 
 /**
  * 切换能量枢纽模式（EnergyExchangerParameters.mode：放电 -1 / 待机 0 / 充电 1）。
- * 只改参数字段 → silent=true。
+ *
+ * **非 silent**：模式决定渲染哪个形态模型（`energy-exchanger-0/1/2`，见
+ * `buildingModel.ts` 的 `ENERGY_EXCHANGER_MODE_MODELS`），参数变了模型也得跟着换，
+ * 否则 3D 与数据不一致；因此这里走 execVersion，让渲染层重建。
  */
 export class SetEnergyExchangerModeCommand implements Command {
-    readonly silent = true;
+    readonly silent = false;
 
     private readonly oldMode: EnergyExchangerMode;
 

@@ -119,19 +119,29 @@ const ENERGY_EXCHANGER_MODE_MODELS: Readonly<Record<number, string>> = {
 };
 
 /**
+ * itemId + parameters → 形态模型名（目前只有能量枢纽用）。
+ * 参数缺失、模式无法识别或文件缺失时返回 null，调用方回退默认模型。
+ */
+export function energyExchangerVariant(
+    itemId: number,
+    parameters: unknown
+): string | null {
+    if (itemId !== ENERGY_EXCHANGER_ITEM_ID) return null;
+    const mode = (parameters as EnergyExchangerParameters | null)?.mode;
+    if (mode === undefined || mode === null) return null;
+    const name = ENERGY_EXCHANGER_MODE_MODELS[mode];
+    if (name === undefined || !availableModelNames.has(name)) return null;
+    return name;
+}
+
+/**
  * 建筑是否要按运行模式换模型（目前只有能量枢纽）。
  * 返回模型名（`resolveBuildingModel` 的第 2 个参数），不需要换时返回 null。
  */
 export function buildingModelVariant(
     building: BlueprintBuilding
 ): string | null {
-    if (building.itemId !== ENERGY_EXCHANGER_ITEM_ID) return null;
-    const mode = (building.parameters as EnergyExchangerParameters | null)
-        ?.mode;
-    if (mode === undefined || mode === null) return null;
-    const name = ENERGY_EXCHANGER_MODE_MODELS[mode];
-    if (name === undefined || !availableModelNames.has(name)) return null;
-    return name;
+    return energyExchangerVariant(building.itemId, building.parameters);
 }
 
 // ---------------------------------------------------------------- 放置参数

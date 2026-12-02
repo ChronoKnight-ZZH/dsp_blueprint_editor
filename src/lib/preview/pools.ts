@@ -349,9 +349,10 @@ export function buildPoolSpec(
     kind: PoolKind,
     modelIndex: number,
     capacity: number,
-    tintHint: number | null
+    tintHint: number | null,
+    variant: string | null = null
 ): PoolSpec {
-    const resolved = resolveBuildingModel(modelIndex);
+    const resolved = resolveBuildingModel(modelIndex, variant);
     if (kind === "glb") {
         if (resolved.glb !== null && resolved.meta !== undefined) {
             const parts = collectGlbParts(resolved.glb.scene);
@@ -367,7 +368,7 @@ export function buildPoolSpec(
             }
         }
         if (resolved.glbName !== null && resolved.meta !== undefined)
-            requestBuildingModel(modelIndex);
+            requestBuildingModel(modelIndex, variant);
         return {
             kind: "box",
             modelIndex,
@@ -393,8 +394,11 @@ export function buildPoolSpec(
     };
 }
 
-/** 该 modelIndex 是否已有可实例化的 GLB */
-export function glbAvailable(modelIndex: number): boolean {
-    const resolved = resolveBuildingModel(modelIndex);
+/** 该 modelIndex（可选形态模型）是否已有可实例化的 GLB */
+export function glbAvailable(
+    modelIndex: number,
+    variant: string | null = null
+): boolean {
+    const resolved = resolveBuildingModel(modelIndex, variant);
     return resolved.glbName !== null && resolved.meta !== undefined;
 }

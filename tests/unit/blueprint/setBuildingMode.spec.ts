@@ -137,7 +137,7 @@ describe("SetRayReceiverProductCommand", () => {
 });
 
 describe("SetEnergyExchangerModeCommand", () => {
-    test("do/undo 切换 mode（待机 ↔ 放电），silent", () => {
+    test("do/undo 切换 mode（待机 ↔ 放电），非 silent（3D 换形态模型）", () => {
         const { bp, building } = makeBlueprint(2209);
         const p = building.parameters as EnergyExchangerParameters;
         expect(p.mode).toBe(EnergyExchangerMode.StandBy);
@@ -151,7 +151,8 @@ describe("SetEnergyExchangerModeCommand", () => {
         );
         expect(p.mode).toBe(EnergyExchangerMode.Discharge);
         expect(q.stateVersion.value).toBeGreaterThan(sv0);
-        expect(q.execVersion.value).toBe(ev0);
+        // 模式决定渲染哪个 energy-exchanger-0/1/2，必须触发场景重建
+        expect(q.execVersion.value).toBeGreaterThan(ev0);
 
         q.undo();
         expect(p.mode).toBe(EnergyExchangerMode.StandBy);
