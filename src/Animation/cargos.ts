@@ -1,6 +1,9 @@
 import {
     BoxGeometry,
+    BufferAttribute,
+    BufferGeometry,
     Color,
+    Float32BufferAttribute,
     InstancedBufferAttribute,
     InstancedMesh,
     Matrix4,
@@ -10,83 +13,122 @@ import {
     WebGLRenderer,
 } from "three";
 
+import {
+    MAX_CARGO_STACK,
+    resolveCargoAppearance,
+} from "./cargo-config";
+import {
+    CARGO_MOTION_GLSL,
+    CARGO_VERTICAL_TIP,
+} from "./cargo-motion";
+import { CargoArrowMesh, CargoIconMesh } from "./cargo-decor";
+import { INSERTER_BEAM_WIDTH } from "./inserter";
+
+import type { CargoAppearanceConfig } from "./cargo-types";
+import { IconTexture } from "@/icon/iconTexture";
+
 /**
  * 货物立方体的边长（世界单位）。
  *
+ * 公式：分拣器横梁宽度 × 0.9 —— 货物立在横梁上时两侧各留 5% 的边距，
+ * 横梁加宽 / 收窄时货物自动跟随，不会顶到横梁边沿。
+ *
  * 单点定义：`CargoGeometry` 用它构造几何，承托面一侧（条带 ribbon、分拣器横梁）
  * 的抬升预算由各自的常量从这里推导，必须一致，否则货物会压到承托面上。
+ *
+ * 堆叠时每层高度是 `CARGO_LAYER_HEIGHT`（= 边长的 1/4），宽度 / 进深仍是
+ * 这个边长；4 层堆叠后的整体高度正好回到边长。
  */
-export const CARGO_SIZE = 0.3;
+export const CARGO_SIZE = INSERTER_BEAM_WIDTH * 0.9;
+
+/** 单层堆叠立方体的高度（原货物高度的 1/4） */
+export const CARGO_LAYER_HEIGHT = CARGO_SIZE / MAX_CARGO_STACK;
 
 /**
  * 货物颜色：高亮度暖色（浅米白）。
  *
- * 与三种带子元数据色（`0xe3a263` 橙 / `0x51a896` 青 / `0x61a5d7` 蓝）的明度差
- * 均 ≥ 0.2（方案 §10.2-Q5 / §9.1-E-1），因此货物与条带、横梁可以一眼区分。
- * 使用 Color 实例常量，避免在逐实例循环里反复 new（方案 §6.6-S8）。
+ * 与 cargo-config.ts 的 DEFAULT_CARGO_COLOR 同值（0xf5e6c8）。
+ * 直接用数值常量解耦 ESM 循环依赖；注释负责对齐，任何一处改动都要同步另一处。
  */
 export const CARGO_COLOR = new Color(0xf5e6c8);
 
-/**
- * 条带货物的端点淡出宽度（`cargoMove` 单位，0..0.5）。
- *
- * 立方体在 `cargoMove ∈ [0, FADE]`（刚在端点"生成"）和 `[1−FADE, 1]`（到达端点"消失"）
- * 两段里缩到 0，因此货物**不会被画到条带端点之外**。0.06 ≈ 一格的 6%，肉眼看是
- * "在端点出现/消失"。
- *
- * 只给**真正断链**的端点：线路起点淡入、线路终点淡出。中段相邻格共用节点带面法线
- * （见 `CargoTrack` 的 `startUp` / `endUp`），货物在接缝处是同一位置、同一底面法线
- * 的交接，不需要缩放，也不该缩放 —— 否则整条线会每秒同时闪一次。
- */
+/** 条带货物的端点淡出宽度（`cargoMove` 单位，0..0.5） */
 export const CARGO_FADE = 0.06;
 
-/**
- * 货物底面与承托面（条带顶面 / 分拣器横梁底面）之间的视觉间隙（世界单位）。
- *
- * 单点定义：`buildBuildings` 的条带抬升与分拣器预算、`cargos.ts` 的
- * `CARGO_LIFT_ABOVE_SURFACE` 都从这里推导，两种条带实现与分拣器的垂直预算
- * 因此不会各写一份。
- */
+/** 货物底面与承托面之间的视觉间隙（世界单位） */
 export const CARGO_GAP = 0.02;
 
 /**
- * 货物中心相对「承托面顶面」的抬升（世界单位）= 立方体半高 + 视觉间隙。
+ * 货物中心相对「承托面顶面」的抬升（世界单位）= 单层半高 + 视觉间隙。
  *
- * 承托面高度由调用方决定（ribbon 条带 = 挤出厚度，分拣器 = 横梁高度），
- * 这里只提供与货物自身尺寸相关的那一半，避免 `cargos.ts` 反向依赖条带几何。
+ * 第 0 层几何中心在实例原点，所以这里只按一层的高度计算；堆叠层数增加时
+ * 货物向上生长，底层仍然贴住承托面。
  */
-export const CARGO_LIFT_ABOVE_SURFACE = CARGO_SIZE / 2 + CARGO_GAP;
+export const CARGO_LIFT_ABOVE_SURFACE =
+    CARGO_LAYER_HEIGHT / 2 + CARGO_GAP;
 
-/**
- * 曲线在坡口处允许的最大法向补偿（世界单位）。
- *
- * 带面几何仍是折线，刚性货箱跨过坡口时不可能既贴面又完全不抬升：
- *   - 预算太大 → 货物在坡口附近明显“浮起来”；
- *   - 预算太小 → 曲线被压得几乎没有长度，转向集中在节点附近，看起来又像瞬间翻转。
- * 取两个视觉间隙的量级（4cm）：再小会把转向压缩到两三帧，看起来又像瞬间翻转；
- * 再大则货箱在坡口附近明显“浮起来”。手柄缩短只改变长度，不改变端点切线方向，
- * 因此跨段切线连续性仍然精确成立。
- */
+/** 曲线在坡口处允许的最大法向补偿（世界单位） */
 export const CARGO_CURVE_LIFT_BUDGET = CARGO_GAP * 2;
 
 /**
- * 一个完整动画周期（毫秒）：一条传送带格 / 一根分拣器横梁走完一次。
+ * 层间分割线：占单层高度的比例。
  *
- * 相位由 `Cargos.tick()` 自持，条带与横梁的箭头复用同一个返回值，
- * 因此「箭头与货物同向同速」不依赖调用方各自乘一遍时间。
+ * 层底到 `CARGO_SEAM_DARK_EDGE` 保持最暗，再淡出到 `CARGO_SEAM_FADE_EDGE`，
+ * 形成一条贴着层缝的水平暗线；数值按层高归一化，与货物尺寸 / 缩放无关。
  */
+const CARGO_SEAM_DARK_EDGE = 0.08;
+const CARGO_SEAM_FADE_EDGE = 0.2;
+
+/** 分割线的最大压暗比例（0.5 = 最暗处亮度减半，只压暗不换色） */
+const CARGO_SEAM_DARKEN = 0.5;
+
+/** 竖直堆叠段两端的「翻面」过渡占比（`cargoMove` 单位，0..0.5） */
+export { CARGO_VERTICAL_TIP };
+
+/** 一个完整动画周期（毫秒） */
 export const CARGO_PERIOD_MS = 1000;
 
-class CargoGeometry extends BoxGeometry {
+/**
+ * 未传 `appearance` 时的默认解析结果。
+ *
+ * 缓存成模块级常量，避免每条 `addTrack` 都 `new Color`：
+ * 大场景（上万货物）重建时这是几万次不必要的分配。
+ * `setColorAt` 会复制颜色分量，共享这个实例是安全的。
+ */
+const DEFAULT_APPEARANCE = resolveCargoAppearance();
+
+/**
+ * 货物几何：MAX_CARGO_STACK 层独立立方体合并为一个 BufferGeometry。
+ *
+ * 与旧实现的区别：
+ *   1. 旧版 extends BoxGeometry（单层），新版 extends BufferGeometry；
+ *   2. 每层是「宽度 = CARGO_SIZE、高度 = CARGO_LAYER_HEIGHT」的长方体，
+ *      层间保留独立 position / normal / uv，边界清晰；
+ *   3. 新增逐顶点属性 `aCargoLayer`（层号 0..MAX_CARGO_STACK-1），
+ *      片元着色器据此丢弃超过 `aCargoStack` 的层；
+ *   4. `aCargoStack`（逐实例堆叠层数）合并进 `aCargoPath` 的 w 分量，
+ *      避免超过 WebGL 16 个顶点属性槽的上限。
+ *
+ * 属性槽位账（MAX_VERTEX_ATTRIBS = 16）：
+ *   顶点属性：position / normal / uv / aCargoLayer          = 4
+ *   实例属性：instanceMatrix(占 4 槽) / instanceColor(1)
+ *             / aCargoPath(1) / aCargoUpStart(1) / aCargoUpEnd(1)
+ *             / aCargoCurveControl1(1) / aCargoCurveControl2(1)
+ *             / aCargoCurveEnd(1) / aCargoFade(1)            = 12
+ *   合计 16，正好卡线。任何新增逐实例 vec 属性都需要先合并或压缩。
+ */
+class CargoGeometry extends BufferGeometry {
     /**
-     * 逐实例标量，打包成一个 vec3 以节省顶点属性槽位：
-     *   x = 段长（分拣器 = 臂长；条带直线回退分支也用它）
-     *   y = 垂直抬升（沿当前承托面法线）
-     *   z = 曲线开关（0 = 直线滑行，1 = 三次 Bézier 轨迹）
+     * 逐实例 vec4：(段长, 抬升, 曲线模式, 堆叠层数)
      *
-     * 为什么要打包：`instanceMatrix` 独占 4 个属性槽，加上 position/normal/uv、
-     * `instanceColor` 与其它逐实例属性，很容易撞上 WebGL 的 16 槽上限；超限时
-     * 着色器链接失败，整批货物会**一个都画不出来**。
+     * - x = 段长（分拣器 = 臂长；条带直线回退分支也用它）
+     * - y = 垂直抬升（沿当前承托面法线）
+     * - z = 曲线模式（0 = 直线，1 = 三次 Bézier，2 = 竖直堆叠段）
+     * - w = 堆叠层数（1..MAX_CARGO_STACK）
+     *
+     * 把 stack 放进 vec4 的 w 分量是为了控制属性槽数量：
+     * 单独加一个 aCargoStack 会超出 16 槽上限，着色器链接失败时
+     * 整批货物会一个都画不出来。
      */
     cargoPath: InstancedBufferAttribute;
 
@@ -94,32 +136,73 @@ class CargoGeometry extends BoxGeometry {
     cargoUpStart: InstancedBufferAttribute;
     cargoUpEnd: InstancedBufferAttribute;
 
-    /**
-     * 三次 Bézier 轨迹（实例局部空间）：控制点 1 / 控制点 2 / 终点。
-     *
-     * 起点恒为实例原点（货物在本段的起点），所以只存后三个点。
-     * `cargoPath.z` 为 0 时退回直线滑行（分拣器走这条分支，姿态全交给实例矩阵），
-     * 为 1 时位置与切线都按同一条曲线采样 —— 折线传送带上货物因此能沿曲面过渡。
-     */
+    /** 三次 Bézier 轨迹（实例局部空间）：控制点 1 / 控制点 2 / 终点 */
     cargoCurveControl1: InstancedBufferAttribute;
     cargoCurveControl2: InstancedBufferAttribute;
     cargoCurveEnd: InstancedBufferAttribute;
 
-    /**
-     * 逐实例两端淡入 / 淡出宽度 `(fadeIn, fadeOut)`（`cargoMove` 单位，0..0.5；0 = 该端不淡出）。
-     *
-     * **必须按端点给，不能两端同时给**：所有货物共用一个 `cargoMove`，若每段两端都缩到 0，
-     * 整条线上的货物会每秒同时消失再长回来（闪烁）。条带只在「链条断掉」的端点淡出：
-     * 线路起点（无入边）淡入、线路终点（无出边）淡出，中段两端都是 0 —— 相邻段的货物在
-     * 节点处交接，本来就无缝。分拣器是单件抓放，两端都给 0.15。
-     */
+    /** 逐实例两端淡入 / 淡出宽度 `(fadeIn, fadeOut)`（`cargoMove` 单位，0..0.5） */
     cargoFade: InstancedBufferAttribute;
 
     constructor(count: number) {
-        super(CARGO_SIZE, CARGO_SIZE, CARGO_SIZE);
+        super();
+
+        const positions: number[] = [];
+        const normals: number[] = [];
+        const uvs: number[] = [];
+        const layers: number[] = [];
+
+        // 每层是一个独立的长方体：高度是原货物高度的 1/4，宽度 / 进深不变。
+        // 4 层叠加后的总高度回到 CARGO_SIZE，层与层之间保留六个面。
+        for (let layer = 0; layer < MAX_CARGO_STACK; layer++) {
+            const box = new BoxGeometry(
+                CARGO_SIZE,
+                CARGO_LAYER_HEIGHT,
+                CARGO_SIZE
+            ).toNonIndexed();
+
+            const position = box.getAttribute("position") as BufferAttribute;
+            const normal = box.getAttribute("normal") as BufferAttribute;
+            const uv = box.getAttribute("uv") as BufferAttribute;
+
+            for (let i = 0; i < position.count; i++) {
+                positions.push(
+                    position.getX(i),
+                    position.getY(i) + layer * CARGO_LAYER_HEIGHT,
+                    position.getZ(i)
+                );
+                normals.push(
+                    normal.getX(i),
+                    normal.getY(i),
+                    normal.getZ(i)
+                );
+                uvs.push(uv.getX(i), uv.getY(i));
+                layers.push(layer);
+            }
+
+            box.dispose();
+        }
+
+        this.setAttribute(
+            "position",
+            new Float32BufferAttribute(positions, 3)
+        );
+        this.setAttribute(
+            "normal",
+            new Float32BufferAttribute(normals, 3)
+        );
+        this.setAttribute(
+            "uv",
+            new Float32BufferAttribute(uvs, 2)
+        );
+        this.setAttribute(
+            "aCargoLayer",
+            new Float32BufferAttribute(layers, 1)
+        );
+
         this.cargoPath = new InstancedBufferAttribute(
-            new Float32Array(count * 3),
-            3
+            new Float32Array(count * 4),
+            4
         );
         this.setAttribute("aCargoPath", this.cargoPath);
 
@@ -142,6 +225,21 @@ class CargoGeometry extends BoxGeometry {
             2
         );
         this.setAttribute("aCargoFade", this.cargoFade);
+
+        // 四层合并后 boundingBox / boundingSphere 必须重算，
+        // 否则相机视锥剔除仍按单层高度判断，高层货物会被错误剔除。
+        this.computeBoundingBox();
+        this.computeBoundingSphere();
+    }
+
+    /** 写第 i 个实例的堆叠层数（合并进 aCargoPath.w） */
+    setStackAt(index: number, stack: number) {
+        this.cargoPath.array[index * 4 + 3] = stack;
+    }
+
+    /** 读第 i 个实例的堆叠层数（供测试与调试读取） */
+    getStackAt(index: number): number {
+        return this.cargoPath.array[index * 4 + 3];
     }
 }
 
@@ -158,72 +256,12 @@ class CargoMaterial extends MeshLambertMaterial {
         parameters.vertexShader = parameters.vertexShader
             .replace(
                 "#include <common>",
-                `attribute vec3 aCargoPath;   // (段长, 抬升, 曲线开关)
-attribute vec3 aCargoUpStart; // 带身顶面起点法线（实例局部空间）
-attribute vec3 aCargoUpEnd;   // 带身顶面终点法线（实例局部空间）
-attribute vec3 aCargoCurveControl1; // 三次 Bézier 控制点 1（实例局部空间）
-attribute vec3 aCargoCurveControl2; // 三次 Bézier 控制点 2
-attribute vec3 aCargoCurveEnd;      // 三次 Bézier 终点
-attribute vec2 aCargoFade;  // (fadeIn, fadeOut)：两端各自的淡出宽度，0 = 该端不淡出
-uniform float cargoMove;
-
-#include <common>
-
-// 三次 Bézier 位置：P(m) = Bezier(0, c1, c2, end; m)。曲线起点是实例原点。
-vec3 cargoCurvePosition(float m) {
-    float t = 1.0 - m;
-    return 3.0 * t * t * m * aCargoCurveControl1
-        + 3.0 * t * m * m * aCargoCurveControl2
-        + m * m * m * aCargoCurveEnd;
-}
-
-// 三次 Bézier 切线：B'(m) = 3(1-m)^2 c1 + 6(1-m)m (c2-c1) + 3m^2 (end-c2)
-vec3 cargoPathTangent(float m) {
-    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -1.0);
-    float t = 1.0 - m;
-    return 3.0 * t * t * aCargoCurveControl1
-        + 6.0 * t * m * (aCargoCurveControl2 - aCargoCurveControl1)
-        + 3.0 * m * m * (aCargoCurveEnd - aCargoCurveControl2);
-}
-
-// 货物中心路径：曲线 + 「不许压进折线带面」的法向补偿。
-// 带面几何仍是折线，曲线在坡口处会切到弦线内侧；把这段法向偏离沿 up 抬回去，
-// 货箱就不会扎进带面。补偿在两端恒为 0，因此跨段位置仍严格连续。
-vec3 cargoPathPosition(float m, vec3 up) {
-    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -m * aCargoPath.x);
-    vec3 p = cargoCurvePosition(m);
-    // 相对弦线（实例原点 → 段终点）的**垂直**偏离。不能写成 p - end*m：
-    // 曲线与直线的参数化速度不同，那样会把「走得快 / 慢」误判成「压进带面」。
-    vec3 chord = aCargoCurveEnd;
-    float chordLen2 = max(dot(chord, chord), 1e-8);
-    vec3 offset = p - chord * (dot(p, chord) / chordLen2);
-    return p + up * max(0.0, -dot(offset, up));
-}
-
-// 货物在 cargoMove 处的几何进度：曲线与直线的参数化速度不同，
-// 法线必须按「走到弦线哪个位置」插值，才能和带身顶面在同一处对齐。
-float cargoPathAlong(float m) {
-    if (aCargoPath.z < 0.5) return m;
-    vec3 chord = aCargoCurveEnd;
-    float chordLen2 = max(dot(chord, chord), 1e-8);
-    return clamp(dot(cargoCurvePosition(m), chord) / chordLen2, 0.0, 1.0);
-}
-
-// 货物在 cargoMove 处的局部姿态（叠在实例矩阵之上的刚性旋转）。
-// up 与带身顶面共用两端节点 frame 的法线，避免沿相邻路线平均方向掰弯姿态。
-mat3 cargoPose(float m) {
-    vec3 up = mix(aCargoUpStart, aCargoUpEnd, cargoPathAlong(m));
-    float upLen = length(up);
-    // 退化兜底：退回实例自身的上方向（局部 +y）
-    up = upLen > 1e-4 ? up / upLen : vec3(0.0, 1.0, 0.0);
-    vec3 tangent = cargoPathTangent(m);
-    vec3 fwd = tangent - up * dot(tangent, up);
-    float fwdLen = length(fwd);
-    // 法线几乎与切线平行（异常数据）：退回局部 -z，避免 NaN
-    fwd = fwdLen > 1e-4 ? fwd / fwdLen : vec3(0.0, 0.0, -1.0);
-    vec3 side = cross(fwd, up);
-    return mat3(side, up, -fwd);
-}`
+                `#include <common>
+${CARGO_MOTION_GLSL}
+attribute float aCargoLayer; // 逐顶点：层号 0..MAX_CARGO_STACK-1
+varying float vCargoLayerVisible; // 传给片元：当前顶点所在层是否可见
+varying float vCargoLayerSeam; // 1 = 该顶点在侧面上、且属于需要画分割线的层
+varying float vCargoLayerV; // 层内归一化高度：0 = 层底，1 = 层顶`
             )
             .replace(
                 "#include <beginnormal_vertex>",
@@ -234,16 +272,22 @@ objectNormal = cargoPose(cargoMove) * objectNormal;`
             .replace(
                 "#include <skinning_vertex>",
                 `#include <skinning_vertex>
-// 端点「生成 / 消失」：只在**该端确实断链**时缩放（条带线路的起点淡入、终点淡出），
-// 中段两端都是 0 → sizeScale 恒为 1，相邻段的货物在节点处交接，不会出现整场闪烁。
-// 分拣器是单件抓放，两端都给 0.15。
-float scaleIn = aCargoFade.x > 0.0
-    ? smoothstep(0.0, aCargoFade.x, cargoMove)
-    : 1.0;
-float scaleOut = aCargoFade.y > 0.0
-    ? 1.0 - smoothstep(1.0 - aCargoFade.y, 1.0, cargoMove)
-    : 1.0;
-float sizeScale = scaleIn * scaleOut;
+// 层可见性：aCargoPath.w 是堆叠层数，aCargoLayer 是当前顶点所属层。
+// 这里只算一个 0/1 标志，实际丢弃在片元着色器里做 —— 顶点着色器不能 discard。
+// 注意：step(aCargoLayer, stack - 1.0) 在 stack = 1 时只让第 0 层可见。
+vCargoLayerVisible = step(aCargoLayer, aCargoPath.w - 1.0);
+
+// 层间分割线：只在立方体侧面（normal.y ≈ 0）且不是最底层时生效，
+// 让相邻两层之间出现一条水平暗线。
+// position.y 是未缩放的几何坐标，按层高归一化后不受端点缩放影响。
+vCargoLayerSeam =
+    step(0.5, aCargoLayer) * (1.0 - step(0.5, abs(normal.y)));
+vCargoLayerV =
+    (position.y - aCargoLayer * ${CARGO_LAYER_HEIGHT.toFixed(6)})
+        / ${CARGO_LAYER_HEIGHT.toFixed(6)} + 0.5;
+
+// 端点淡入淡出缩放与图标 / 箭头共用同一个函数。
+float sizeScale = cargoSizeScale();
 
 // 底面、抬升与带身法线使用同一姿态数据。
 mat3 pose = cargoPose(cargoMove);
@@ -251,10 +295,38 @@ vec3 localPos = position * sizeScale;
 localPos.y += aCargoPath.y;
 
 // 位置：曲线（+ 法向补偿）；姿态：同一条曲线在 cargoMove 处的切线。
-// 位移不再跟着盒子旋转，否则坡口处货箱会绕自身中心甩出一个弧。
 transformed = pose * localPos + cargoPathPosition(cargoMove, pose[1]);
 `
             );
+
+        parameters.fragmentShader = parameters.fragmentShader
+            .replace(
+                "#include <common>",
+                `#include <common>
+varying float vCargoLayerVisible;
+varying float vCargoLayerSeam;
+varying float vCargoLayerV;`
+            )
+            .replace(
+                "#include <color_fragment>",
+                `#include <color_fragment>
+// 层间分割线：层底附近的一段变暗，向上淡出，形成一条水平分割线。
+// 与货物同色相乘，只压暗不换色，任何货物颜色都成立。
+float cargoSeam = vCargoLayerSeam
+    * (1.0 - smoothstep(${CARGO_SEAM_DARK_EDGE.toFixed(3)}, ${CARGO_SEAM_FADE_EDGE.toFixed(3)}, vCargoLayerV));
+diffuseColor.rgb *= 1.0 - ${CARGO_SEAM_DARKEN.toFixed(3)} * cargoSeam;`
+            )
+            .replace(
+                "#include <clipping_planes_fragment>",
+                `#include <clipping_planes_fragment>
+// 层可见性裁切：放在 main 最前面，被裁掉的层不会进入后续光照计算。
+// 用 discard 而不是 discard + 透明混合，是为了保留 early-Z，避免
+// 多层堆叠在远处重叠时的 overdraw。
+if (vCargoLayerVisible < 0.5) {
+    discard;
+}`
+            );
+
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
     }
 }
@@ -269,9 +341,8 @@ const WORLD_UP = new Vector3(0, 1, 0);
  *   - 条带：`start` + `end`（+ `up` = 段起点带面法线，含 roll）；
  *   - 分拣器：`matrix`（横梁朝向与货物下移已在矩阵里）。
  *
- * 条带还可以给**两端承托面法线与运输切线**（`startUp` / `endUp` / `startForward` / `endForward`）。
- * 相邻两段在同一节点上必须给同一组值，货物跨段时位置、切线、法线才连续；
- * `addTrack` 据此生成段内三次 Bézier 轨迹，折线带面上货物也能沿曲面过渡。
+ * 外观（图标 / 颜色 / 箭头 / 堆叠 / 材质）通过 `appearance` 传入；
+ * 不传时使用默认外观，与旧版行为完全一致。
  */
 export interface CargoTrack {
     /** 条带：段起点（世界坐标） */
@@ -286,33 +357,41 @@ export interface CargoTrack {
     endUp?: Vector3;
     /**
      * 条带：起点的运输切线（世界，朝终点方向）；省略 = start→end 弦向。
-     *
-     * 与 `endForward` 一起决定 Bézier 轨迹两端的朝向。相邻两段在同一节点上
-     * 必须给**同一个**切线，货物跨段时位置与姿态才连续。
      */
     startForward?: Vector3;
     /** 条带：终点的运输切线（世界）；省略 = start→end 弦向 */
     endForward?: Vector3;
+    /**
+     * 条带：该段是否为「竖直堆叠段」（同格仅 z 变化）。
+     */
+    vertical?: boolean;
     /** 分拣器：已算好的姿态矩阵，与 `start`/`end` 二选一 */
     matrix?: Matrix4;
     /** 滑行距离：条带 = 段长，分拣器 = 臂长 */
     distance: number;
-    /** 逐实例颜色；省略 = `CARGO_COLOR`（统一米白） */
+    /**
+     * 逐实例颜色；省略 = 外观配置中的颜色（默认 CARGO_COLOR）。
+     *
+     * 保留这个字段是为了兼容旧调用方：旧代码里 `color: new Color(...)`
+     * 的写法仍然有效，且优先级高于 appearance.color。
+     */
     color?: Color;
     /**
      * 起点淡入宽度（`cargoMove` 单位）；省略 = 0。
-     *
-     * 只有「线路起点」（该节点没有入边、没有前一段货物接班）才该给非 0。
      */
     fadeIn?: number;
     /**
      * 终点淡出宽度（`cargoMove` 单位）；省略 = 0。
-     *
-     * 只有「线路终点」（该节点没有出边、没有后一段货物接班）才该给非 0。
      */
     fadeOut?: number;
     /** 垂直抬升（沿当前承托面法线）；省略 = 0 */
     lift?: number;
+    /**
+     * 货物外观配置。不传时使用默认外观（米白 / 全局层叠与箭头 / 无图标 / solid）。
+     *
+     * 非法字段逐项回退；整体非法时回退到完整默认配置。
+     */
+    appearance?: CargoAppearanceConfig;
 }
 
 /** 分拣器（`matrix` 分支）的承托面法线：不额外旋转，姿态全由实例矩阵决定 */
@@ -327,6 +406,16 @@ export class Cargos extends InstancedMesh {
 
     /** 已写入的轨迹数（`finish()` 用它裁 `count`） */
     private trackCount = 0;
+
+    /** 图标图集（由调用方注入；未注入时图标不显示） */
+    private iconTexture: IconTexture | undefined;
+
+    /** 逐实例图标 ID（`finish()` 时统一换成图集槽位） */
+    private readonly iconIds: Int32Array;
+
+    /** 顶面图标 / 左右箭头；与货物本体共享运动属性 */
+    private readonly iconMesh: CargoIconMesh;
+    private readonly arrowMesh: CargoArrowMesh;
 
     /** `addTrack` 复用，避免逐轨迹 new */
     private readonly trackMatrix = new Matrix4();
@@ -346,24 +435,66 @@ export class Cargos extends InstancedMesh {
     constructor(count: number) {
         super(new CargoGeometry(count), new CargoMaterial(), count);
         this.capacity = count;
+        this.iconIds = new Int32Array(count);
+
+        const decorOptions = {
+            layerHeight: CARGO_LAYER_HEIGHT,
+            size: CARGO_SIZE,
+            cargoMoveUniform: this.material.cargoMoveUniform,
+        };
+        this.iconMesh = new CargoIconMesh(
+            count,
+            this.geometry,
+            decorOptions
+        );
+        this.arrowMesh = new CargoArrowMesh(
+            count,
+            this.geometry,
+            decorOptions
+        );
+        // 三个 InstancedMesh 共用同一份实例矩阵与运动属性，装饰物不会慢一帧。
+        this.iconMesh.instanceMatrix = this.instanceMatrix;
+        this.arrowMesh.instanceMatrix = this.instanceMatrix;
+        this.add(this.iconMesh, this.arrowMesh);
+
+        // 顶点位置由顶点着色器根据 aCargoPath 决定，Three.js 的默认视锥剔除
+        // 只认几何 boundingSphere，会误判。整批货物要么全画要么全不画，
+        // 场景规模由调用方控制（容量按建筑数预留），这里统一关掉剔除。
+        this.frustumCulled = false;
     }
 
-    /** 逐实例标量在 `aCargoPath` 里的分量下标 */
+    /**
+     * 注入图标图集：`addTrack` 只记录图标 ID，`finish()` 时统一请求槽位。
+     *
+     * 图集由 RenderCore / 编辑器复用，不归 Cargos 释放。
+     */
+    setIconTexture(iconTexture: IconTexture) {
+        this.iconTexture = iconTexture;
+        this.iconMesh.setIconMap(
+            iconTexture.texture,
+            IconTexture.WIDTH,
+            IconTexture.HEIGHT
+        );
+    }
+
+    /** 逐实例标量在 `aCargoPath`（vec4）里的分量下标 */
     private static readonly PATH_DISTANCE = 0;
     private static readonly PATH_LIFT = 1;
     private static readonly PATH_CURVE = 2;
+    private static readonly PATH_STACK = 3;
 
+    /** aCargoPath 现在是 vec4：stride = 4 */
     private pathArray(): Float32Array {
         return this.geometry.cargoPath.array as Float32Array;
     }
 
     setCargoDistanceAt(i: number, d: number) {
-        this.pathArray()[i * 3 + Cargos.PATH_DISTANCE] = d;
+        this.pathArray()[i * 4 + Cargos.PATH_DISTANCE] = d;
     }
 
     /** 第 i 个货物的段长 / 臂长（供测试与调试读取） */
     getCargoDistanceAt(i: number): number {
-        return this.pathArray()[i * 3 + Cargos.PATH_DISTANCE];
+        return this.pathArray()[i * 4 + Cargos.PATH_DISTANCE];
     }
 
     /** 写第 i 个货物两端的承托面法线（实例局部空间）。 */
@@ -380,8 +511,6 @@ export class Cargos extends InstancedMesh {
 
     /**
      * 写第 i 个货物两端的淡入 / 淡出宽度（`cargoMove` 单位；0 = 该端不淡出）。
-     *
-     * 条带只在断链端点给值（线路起点 / 终点），中段两端都是 0；分拣器两端都给 0.15。
      */
     setCargoFadeAt(i: number, fadeIn: number, fadeOut: number) {
         const a = this.geometry.cargoFade.array as Float32Array;
@@ -391,23 +520,43 @@ export class Cargos extends InstancedMesh {
 
     /**
      * 写第 i 个货物的垂直抬升（沿当前姿态的法线，世界单位；0 = 不抬升）。
-     *
-     * 条带给「承托面顶面 + `CARGO_LIFT_ABOVE_SURFACE`」，分拣器给 0。
      */
     setCargoLiftAt(i: number, lift: number) {
-        this.pathArray()[i * 3 + Cargos.PATH_LIFT] = lift;
+        this.pathArray()[i * 4 + Cargos.PATH_LIFT] = lift;
     }
 
     /** 第 i 个货物的抬升（供测试与调试读取） */
     getCargoLiftAt(i: number): number {
-        return this.pathArray()[i * 3 + Cargos.PATH_LIFT];
+        return this.pathArray()[i * 4 + Cargos.PATH_LIFT];
+    }
+
+    /**
+     * 写第 i 个货物的堆叠层数（1..MAX_CARGO_STACK）。
+     *
+     * 只改逐实例数据，不改几何：几何始终是 MAX_CARGO_STACK 层，
+     * 片元着色器按 `aCargoLayer < stack` 丢弃多余层。
+     */
+    setCargoStackAt(i: number, stack: number) {
+        this.geometry.setStackAt(i, stack);
+    }
+
+    /** 第 i 个货物的堆叠层数（供测试与调试读取） */
+    getCargoStackAt(i: number): number {
+        return this.geometry.getStackAt(i);
+    }
+
+    /** 第 i 个货物在图集中的图标槽位（0 = 不显示；`finish()` 后有效） */
+    getCargoIconSlotAt(i: number): number {
+        return this.iconMesh.getIconSlotAt(i);
+    }
+
+    /** 第 i 个货物每侧的箭头数量（0..MAX_CARGO_ARROWS_PER_SIDE） */
+    getCargoArrowsAt(i: number): number {
+        return this.arrowMesh.getArrowsAt(i);
     }
 
     /**
      * 写第 i 个货物的三次 Bézier 轨迹（实例局部空间）并打开曲线分支。
-     *
-     * 起点恒为实例原点；终点必须落在 `(0, 0, -distance)` 附近（同一段的弦向终点），
-     * 这样相邻段在节点处的位置才一致。控制点由 `addTrack` 按两端切线生成。
      */
     setCargoCurveAt(
         i: number,
@@ -427,25 +576,26 @@ export class Cargos extends InstancedMesh {
             [end.x, end.y, end.z],
             i * 3
         );
-        this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 1;
+        this.pathArray()[i * 4 + Cargos.PATH_CURVE] = 1;
     }
 
     /** 第 i 个货物是否走 Bézier 分支 */
     isCargoCurveEnabledAt(i: number): boolean {
-        return this.pathArray()[i * 3 + Cargos.PATH_CURVE] > 0.5;
+        return this.pathArray()[i * 4 + Cargos.PATH_CURVE] > 0.5;
+    }
+
+    /** 第 i 个货物是否为竖直堆叠段（up 在段内翻面过渡，供测试与调试读取） */
+    isCargoVerticalAt(i: number): boolean {
+        return this.pathArray()[i * 4 + Cargos.PATH_CURVE] > 1.5;
     }
 
     /** 分拣器（matrix 分支）显式关闭曲线，避免复用实例时残留旧轨迹 */
     private disableCargoCurveAt(i: number) {
-        this.pathArray()[i * 3 + Cargos.PATH_CURVE] = 0;
+        this.pathArray()[i * 4 + Cargos.PATH_CURVE] = 0;
     }
 
     /**
      * 采样曲线相对弦线的最大垂直偏离（沿承托面法线，世界单位）。
-     *
-     * 用「点到弦线」的垂直距离，而不是同一参数下的坐标差：曲线与直线的参数化
-     * 速度不同，坐标差会把「走得快 / 慢」误判成「压进带面」。垂直偏离与手柄
-     * 长度严格成正比，因此按预算等比缩短手柄即可精确落到预算内。
      */
     private measureCurveSag(
         control1: Vector3,
@@ -491,13 +641,8 @@ export class Cargos extends InstancedMesh {
     /**
      * 追加一条货物轨迹：**货物动画自己的入口**，调用方只给几何事实。
      *
-     * - 条带：给 `start` / `end` / `up`，内部用 `lookAt` 求弦向姿态（局部 -z 指向终点），
-     *   再把两端节点切线与法线换算到局部空间，生成段内三次 Bézier；
-     * - 分拣器：给 `matrix`，姿态（横梁朝向、货物下移）由调用方算好，
-     *   本方法只写逐实例参数。
-     *
-     * 其余参数都有默认值：颜色 = `CARGO_COLOR`、淡出 / 抬升 = 0、两端法线 = `up`，
-     * 因此「条带货物是米白色」这类视觉约定不再散落在建筑装配代码里。
+     * 外观通过 `track.appearance` 传入；不传时使用默认外观，
+     * 旧的 `addTrack({ start, end, distance })` 调用完全兼容。
      */
     addTrack(track: CargoTrack): void {
         if (this.trackCount >= this.capacity) {
@@ -508,6 +653,11 @@ export class Cargos extends InstancedMesh {
         }
 
         const i = this.trackCount;
+
+        // 外观解析：轨迹自带 > 完整默认（默认结果缓存，避免逐条 new Color）
+        const appearance = track.appearance
+            ? resolveCargoAppearance(track.appearance)
+            : DEFAULT_APPEARANCE;
 
         if (track.matrix !== undefined) {
             this.setMatrixAt(i, track.matrix);
@@ -529,7 +679,6 @@ export class Cargos extends InstancedMesh {
             this.setCargoSurfaceNormalsAt(i, this.localUpStart, this.localUpEnd);
 
             // 三次 Bézier：P0 = 实例原点，P3 = 段终点；两端手柄沿共享节点切线。
-            // 相邻段在同一节点给同一条切线，曲线在接缝处的位置 / 切线因此连续。
             const delta = this.curveChordPoint.subVectors(
                 track.end,
                 track.start
@@ -549,22 +698,40 @@ export class Cargos extends InstancedMesh {
                 .multiplyScalar(-handle)
                 .add(endLocal);
 
-            // 法向补偿预算：曲线相对弦线的向内偏离与手柄长度成正比，
-            // 超出预算就等比缩短两个手柄。端点切线方向不变，连续性不受影响。
+            // 曲线偏离预算随段长与货物尺寸动态放宽：旧版固定使用极小的
+            // CARGO_CURVE_LIFT_BUDGET，会在大坡度 / 大转角处把控制柄压短，
+            // 使 Bézier 退化成接近直线。短段仍严格限制，长段允许更自然的弧度。
+            const sagBudget = Math.max(
+                CARGO_CURVE_LIFT_BUDGET,
+                Math.min(CARGO_SIZE * 0.35, chordLength * 0.18)
+            );
             const sag = this.measureCurveSag(c1, c2, endLocal);
-            if (sag > CARGO_CURVE_LIFT_BUDGET) {
-                const scale = CARGO_CURVE_LIFT_BUDGET / sag;
+            if (sag > sagBudget) {
+                const scale = sagBudget / sag;
                 c1.multiplyScalar(scale);
                 c2.sub(endLocal).multiplyScalar(scale).add(endLocal);
             }
             this.setCargoCurveAt(i, c1, c2, endLocal);
+            // 竖直堆叠段：位置 / 切线同一条曲线，但承托面法线要在段内翻面过渡
+            if (track.vertical) {
+                this.pathArray()[i * 4 + Cargos.PATH_CURVE] = 2;
+            }
         } else {
             throw new Error(
                 "addTrack 需要 matrix，或同时给 start + end（可选 up）"
             );
         }
 
-        this.setColorAt(i, track.color ?? CARGO_COLOR);
+        // 颜色：track.color（旧接口）优先，否则用 appearance.color（已解析）
+        this.setColorAt(i, track.color ?? appearance.color);
+
+        // 堆叠：写入 aCargoPath.w，由片元着色器逐层丢弃
+        this.setCargoStackAt(i, appearance.stack);
+
+        // 图标只在 finish() 时统一换成图集槽位（此时图集已确定）
+        this.iconIds[i] = appearance.icon;
+        this.arrowMesh.setArrowsAt(i, appearance.arrows);
+
         this.setCargoDistanceAt(i, track.distance);
         this.setCargoFadeAt(i, track.fadeIn ?? 0, track.fadeOut ?? 0);
         this.setCargoLiftAt(i, track.lift ?? 0);
@@ -588,11 +755,42 @@ export class Cargos extends InstancedMesh {
         this.geometry.cargoCurveControl1.needsUpdate = true;
         this.geometry.cargoCurveControl2.needsUpdate = true;
         this.geometry.cargoCurveEnd.needsUpdate = true;
+
+        // 装饰网格与货物本体共用实例矩阵 / 运动属性，这里只裁 count 并上传
+        // 各自新增的逐实例属性（图标槽位、箭头数量）。
+        for (let i = 0; i < this.trackCount; i++) {
+            const iconId = this.iconIds[i];
+            this.iconMesh.setIconSlotAt(
+                i,
+                this.iconTexture !== undefined && iconId > 0
+                    ? this.iconTexture.requestIcon(iconId)
+                    : 0
+            );
+        }
+        this.iconMesh.count = this.trackCount;
+        this.arrowMesh.count = this.trackCount;
+        this.iconMesh.markDirty();
+        this.arrowMesh.markDirty();
     }
 
     /** 实际货物数量（`finish()` 之后的 `count` 同值，供 stats 使用） */
     public get cargoCount(): number {
         return this.trackCount;
+    }
+
+    /**
+     * 释放装饰网格的几何 / 材质。
+     *
+     * `AllBuildings.dispose()` 遇到 InstancedMesh 会直接返回，不会继续遍历它的
+     * 子节点，所以图标 / 箭头的资源必须在这里显式释放。共享的箭头贴图是
+     * 模块级单例，不在这里释放。
+     */
+    dispose(): void {
+        this.iconMesh.geometry.dispose();
+        this.iconMesh.material.dispose();
+        this.arrowMesh.geometry.dispose();
+        this.arrowMesh.material.dispose();
+        super.dispose();
     }
 
     /**

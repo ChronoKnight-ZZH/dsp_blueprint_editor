@@ -4,6 +4,7 @@ import { buildingMeta } from "@/data/building";
 import { isInserter } from "@/data/items";
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import { inserterTrans } from "./geometryHelpers";
+import { INSERTER_BEAM_EXTRA_LIFT } from "@/Animation/inserter";
 
 export interface BuildBVHResult {
     bvh: BVH;
@@ -45,12 +46,11 @@ export function buildBVH(
         if (isInserter(b.itemId)) {
             // 与 buildBuildings.ts 分拣器横梁使用完全相同的几何参数：
             //   ARM_OVER = 0.3, s = len + 2·ARM_OVER, scale(1,1,s)
-            //   z 偏移 -len/2，y 抬升 BEAM_EXTRA_LIFT = 0.1
+            //   z 偏移 -len/2，y 抬升复用 INSERTER_BEAM_EXTRA_LIFT（横梁实际位置）
             const len = inserterTrans(transforms[i], box);
             const ARM_OVER = 0.3;
-            const BEAM_EXTRA_LIFT = 0.1;
             const s = len + 2 * ARM_OVER;
-            box.multiply(temp.makeTranslation(0, BEAM_EXTRA_LIFT, 0));
+            box.multiply(temp.makeTranslation(0, INSERTER_BEAM_EXTRA_LIFT, 0));
             box.multiply(temp.makeTranslation(0, 0, -0.5 * len));
             box.multiply(temp.makeScale(0.6, 0.6, s));
             return box;

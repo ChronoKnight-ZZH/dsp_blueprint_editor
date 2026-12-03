@@ -26,6 +26,10 @@ import {
     modelNameCandidates,
     resolveModelName,
 } from "./glbAssets";
+import type {
+    BlueprintBuilding,
+    EnergyExchangerParameters,
+} from "@/blueprint/parser";
 import {
     getLoadedGlbModel,
     loadGlbModel,
@@ -93,6 +97,51 @@ export function buildingModelName(modelIndex: number): string | null {
         if (name !== null) return name;
     }
     return null;
+}
+
+// ---------------------------------------------------------------- 运行模式变体
+
+/** 能量枢纽的 itemId（itemsData 2209 / modelIndex 45） */
+export const ENERGY_EXCHANGER_ITEM_ID = 2209;
+
+/**
+ * 能量枢纽模式 → 形态模型（`energy-exchanger-0/1/2`）。
+ *
+ * 数值对应 `EnergyExchangerMode`：Charge = 1 / StandBy = 0 / Discharge = -1。
+ * 三个文件是同一建筑的三套机翼姿态：0 上扬、1 收拢、2 展开。
+ * 它们共用 modelIndex 45，只是文件名不同，所以放置矩阵与元数据仍按 45 取。
+ * 想换映射只改这张表；文件缺失时 `buildingModelVariant` 返回 null，回退默认模型。
+ */
+const ENERGY_EXCHANGER_MODE_MODELS: Readonly<Record<number, string>> = {
+    1: "energy-exchanger-0",
+    0: "energy-exchanger-1",
+    [-1]: "energy-exchanger-2",
+};
+
+/**
+ * itemId + parameters → 形态模型名（目前只有能量枢纽用）。
+ * 参数缺失、模式无法识别或文件缺失时返回 null，调用方回退默认模型。
+ */
+export function energyExchangerVariant(
+    itemId: number,
+    parameters: unknown
+): string | null {
+    if (itemId !== ENERGY_EXCHANGER_ITEM_ID) return null;
+    const mode = (parameters as EnergyExchangerParameters | null)?.mode;
+    if (mode === undefined || mode === null) return null;
+    const name = ENERGY_EXCHANGER_MODE_MODELS[mode];
+    if (name === undefined || !availableModelNames.has(name)) return null;
+    return name;
+}
+
+/**
+ * 建筑是否要按运行模式换模型（目前只有能量枢纽）。
+ * 返回模型名（`resolveBuildingModel` 的第 2 个参数），不需要换时返回 null。
+ */
+export function buildingModelVariant(
+    building: BlueprintBuilding
+): string | null {
+    return energyExchangerVariant(building.itemId, building.parameters);
 }
 
 // ---------------------------------------------------------------- 放置参数
@@ -200,15 +249,33 @@ export function buildModelPlacement(
 
 // ---------------------------------------------------------------- 解析缓存
 
-const resolvedCache = new Map<number, ResolvedBuildingModel>();
-const requested = new Set<number>();
+const resolvedCache = new Map<string, ResolvedBuildingModel>();
+const requested = new Set<string>();
 const changeListeners = new Set<() => void>();
 
-/** 解析某个模型号对应的最终渲染模型（GLB 优先 + 元数据回退），结果按 modelIndex 缓存 */
+/** 解析缓存键：同一个 modelIndex 可能有多个形态（能量枢纽），按模型名区分 */
+function resolveCacheKey(
+    modelIndex: number,
+    variantName: string | null
+): string {
+    return variantName === null
+        ? String(modelIndex)
+        : `${modelIndex}::${variantName}`;
+}
+
+/**
+ * 解析某个模型号对应的最终渲染模型（GLB 优先 + 元数据回退），结果按
+ * `modelIndex + 形态名` 缓存。
+ *
+ * `variantName` 用于「同一个 modelIndex 按状态换模型」的建筑（目前只有能量枢纽，
+ * 见 `buildingModelVariant`）：放置矩阵与元数据仍按 modelIndex 取，只有 GLB 文件不同。
+ */
 export function resolveBuildingModel(
-    modelIndex: number
+    modelIndex: number,
+    variantName: string | null = null
 ): ResolvedBuildingModel {
-    const cached = resolvedCache.get(modelIndex);
+    const cacheKey = resolveCacheKey(modelIndex, variantName);
+    const cached = resolvedCache.get(cacheKey);
     if (cached !== undefined) return cached;
 
     const meta = buildingMeta.get(modelIndex);
@@ -217,7 +284,7 @@ export function resolveBuildingModel(
     let placement = new Matrix4();
 
     try {
-        glbName = buildingModelName(modelIndex);
+        glbName = variantName ?? buildingModelName(modelIndex);
         if (glbName !== null) {
             glb = getLoadedGlbModel(glbName);
             if (glb !== null)
@@ -248,26 +315,26 @@ export function resolveBuildingModel(
         placement,
         source,
     };
-    resolvedCache.set(modelIndex, result);
+    resolvedCache.set(cacheKey, result);
     return result;
 }
 
 /**
  * 按需请求某个建筑的 GLB（fire-and-forget）。
  *
- * - 只在“有外部模型但还没加载”时才真正发请求；同一个 modelIndex 只请求一次
+ * - 只在“有外部模型但还没加载”时才真正发请求；同一个「modelIndex + 形态」只请求一次
  * - 加载器内部再做并发去重、超时和失败负缓存
  * - 成功后触发 `onBuildingModelsChanged`，渲染层据此重建场景
  */
-export function requestBuildingModel(modelIndex: number): void {
-    const resolved = resolveBuildingModel(modelIndex);
-    if (
-        resolved.glbName === null ||
-        resolved.glb !== null ||
-        requested.has(modelIndex)
-    )
-        return;
-    requested.add(modelIndex);
+export function requestBuildingModel(
+    modelIndex: number,
+    variantName: string | null = null
+): void {
+    const resolved = resolveBuildingModel(modelIndex, variantName);
+    if (resolved.glbName === null || resolved.glb !== null) return;
+    const cacheKey = resolveCacheKey(modelIndex, variantName);
+    if (requested.has(cacheKey)) return;
+    requested.add(cacheKey);
     // 失败也只会 resolve(null)，渲染继续保持元数据表回退
     void loadGlbModel(resolved.glbName);
 }

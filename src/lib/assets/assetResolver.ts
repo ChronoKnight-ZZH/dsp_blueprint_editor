@@ -28,6 +28,7 @@ const EMPTY_INVENTORY: AssetInventory = {
     itemRecipe: [],
     tech: [],
     signal: [],
+    inc: [],
 };
 
 function injectedInventory(): AssetInventory {
@@ -68,6 +69,7 @@ const modelNames: readonly string[] = inventory.models.map((path) =>
 const itemRecipePaths = new Set(inventory.itemRecipe);
 const techPaths = new Set(inventory.tech);
 const signalPaths = new Set(inventory.signal);
+const incPaths = new Set(inventory.inc);
 
 /** `assets/icons/models/<建筑目录>/<文件>.png` → `<建筑目录>/<文件>.png` */
 const MODEL_TEXTURE_KEY = /^.*assets\/icons\/models\//i;
@@ -116,6 +118,13 @@ export const assetResolver: AssetResolver = {
         const path = `icons/signal/signal-${signalId}.png`;
         if (!signalPaths.has(path))
             throw new Error(`找不到信号图标：${signalId}`);
+        return resolveAssetUrl(iconOutputPath(path));
+    },
+
+    async cargoArrowUrl(index: number): Promise<string> {
+        const path = `icons/inc/inc-${index}.png`;
+        if (!incPaths.has(path))
+            throw new Error(`找不到货物箭头贴图：inc-${index}`);
         return resolveAssetUrl(iconOutputPath(path));
     },
 };

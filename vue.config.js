@@ -93,7 +93,11 @@ module.exports = defineConfig({
                 // 模型本地缓存（持久化）的全局开关：唯一来源是 config/persistence.config.js
                 // 的 `web` 字段。关闭后运行时换成「空操作」缓存对象——读写都直接返回
                 // 未命中/失败，不碰 Cache Storage（见 src/models/modelCache.ts）。
-                __DSP_MODEL_CACHE_ENABLED__: JSON.stringify(persistence.web === true),
+                __DSP_MODEL_CACHE_ENABLED__: JSON.stringify(persistence.localPersistence?.web === true),
+                // 货物外观（传送带 iconId → 配色/材质/图标）的全局开关：唯一来源是
+                // config/persistence.config.js 的 `cargoAppearance.web` 字段。
+                // 关闭后 buildBuildings 不再查材质表，全部货物走默认外观。
+                __DSP_CARGO_APPEARANCE_ENABLED__: JSON.stringify(persistence.cargoAppearance?.web === true),
             }),
         ],
     },

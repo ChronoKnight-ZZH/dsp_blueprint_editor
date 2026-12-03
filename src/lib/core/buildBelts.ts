@@ -14,6 +14,7 @@ import type { Cargos } from "@/Animation/cargos";
 
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import type { BuildingModelRef } from "./types";
+import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
 import { colorOf } from "./buildingColor";
 
 /**
@@ -36,7 +37,8 @@ export function buildBelts(
     transforms: Matrix4[][],
     belts: BlueprintBuilding[],
     cargosMesh: Cargos,
-    modelRef: BuildingModelRef[]
+    modelRef: BuildingModelRef[],
+    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>
 ): Object3D[] {
     const objects: Object3D[] = [];
 
@@ -281,33 +283,45 @@ export function buildBelts(
                 ];
                 if (!incidentFrames.length) continue;
 
-                // 以该节点自身矩阵的 +Z 轴作为实际带面法线基准，
-                // 再结合相邻段姿态做符号一致的平均，兼容节点处的 roll 变化。
+                // 竖直堆叠段与水平段不在同一平面，不能共用同一次 Miter：
+                // 有水平段时只用水平段的截面；纯竖直节点才退回自身边帧。
+                const horizontalFrames: EndpointFrame[] = [
+                    ...ins
+                        .filter((edge) => !edge.vertical)
+                        .map((edge) => edge.endFrame),
+                    ...outs
+                        .filter((edge) => !edge.vertical)
+                        .map((edge) => edge.startFrame),
+                ];
+                const sideFrames =
+                    horizontalFrames.length > 0
+                        ? horizontalFrames
+                        : incidentFrames;
+
+                const referenceSide = sideFrames[0].side.clone();
+
+                // 法线以节点自身矩阵的 +Z 为基准（保留 blueprint roll），
+                // 只叠加同平面的水平边帧；纯竖直节点没有可用的径向带面，
+                // 退回该段自己的水平墙面法线。竖直边帧永远不参与平均。
                 transforms[nodeId][0].extractBasis(axisX, axisY, axisZ);
                 const normal = axisZ.clone();
-                // 竖直段的带面法线是水平的，若混入径向基准会把节点法线拉成 ~45°；
-                // 这些节点只保留水平段的法线做平均，竖直段改用 edge frame 自己的法线。
-                for (const edge of ins) {
-                    if (edge.vertical) continue;
-                    const n = edge.endFrame.normal.clone();
-                    if (normal.dot(n) < 0) n.negate();
-                    normal.add(n);
-                }
-                for (const edge of outs) {
-                    if (edge.vertical) continue;
-                    const n = edge.startFrame.normal.clone();
-                    if (normal.dot(n) < 0) n.negate();
-                    normal.add(n);
-                }
-                if (normal.lengthSq() < 1e-8) {
-                    normal.copy(axisZ);
+                if (horizontalFrames.length > 0) {
+                    for (const frame of horizontalFrames) {
+                        const n = frame.normal.clone();
+                        if (normal.dot(n) < 0) n.negate();
+                        normal.add(n);
+                    }
+                    if (normal.lengthSq() < 1e-8) {
+                        normal.copy(horizontalFrames[0].normal);
+                    }
+                } else {
+                    normal.copy(incidentFrames[0].normal);
                 }
                 normal.normalize();
 
-                // 转弯节点对入/出边侧向量做 miter 平均，形成共享的截面边界。
-                const referenceSide = incidentFrames[0].side.clone();
+                // 转弯节点只用同平面边帧的侧向量做 miter 平均，形成共享截面边界。
                 const sideSum = new Vector3();
-                for (const frame of incidentFrames) {
+                for (const frame of sideFrames) {
                     // side 已经由运输方向 × 带面法线确定方向。
                     // 不再根据 side 点积决定是否翻转。
                     sideSum.add(frame.side);
@@ -325,7 +339,7 @@ export function buildBelts(
                 }
                 sideSum.normalize();
 
-                const sideProjections = incidentFrames.map((frame) =>
+                const sideProjections = sideFrames.map((frame) =>
                     Math.abs(sideSum.dot(frame.side))
                 );
                 const denom = Math.max(0.25, Math.min(...sideProjections));
@@ -356,13 +370,20 @@ export function buildBelts(
             const nodeCenter = new Vector3();
 
             for (const [nodeId, nodeFrame] of nodeFrames) {
+                const ins = incoming.get(nodeId) ?? [];
+                const outs = outgoing.get(nodeId) ?? [];
+                // 纯竖直列没有铺在球面上的水平截面，抬升会把整列墙段
+                // 沿径向顶起；保持节点原高度，避免竖直堆叠整体漂移。
+                const hasHorizontalIncident =
+                    ins.some((edge) => !edge.vertical) ||
+                    outs.some((edge) => !edge.vertical);
+                if (!hasHorizontalIncident) continue;
+
                 nodeCenter.setFromMatrixPosition(transforms[nodeId][0]);
                 const halfSpan = Math.max(
                     halfWidth,
                     nodeFrame.sideOffset.length()
                 );
-                const ins = incoming.get(nodeId) ?? [];
-                const outs = outgoing.get(nodeId) ?? [];
 
                 let lift = getSupportLift(
                     nodeCenter,
@@ -462,19 +483,34 @@ export function buildBelts(
                 }
             }
 
+            // 「混合节点」= 至少接了一条非竖直边（水平 / 坡度 / 转弯）。
+            // 竖直段在这种节点上必须与水平段共用节点法线，否则接缝处货物 up
+            // 会从径向硬跳到水平墙面法线，抬升方向翻转 → 位置瞬移 + 闪烁。
+            // 只有全部邻居都是竖直段的节点才保留该段自身的墙面法线（整列贴墙）。
+            const mixedNodes = new Set<number>();
+            for (const edge of links) {
+                if (edge.vertical) continue;
+                mixedNodes.add(edge.source);
+                mixedNodes.add(edge.target);
+            }
+
             // 两端的法线取带身共用的节点 frame，确保接缝两侧位置与法线连续。
             for (const edge of links) {
                 const startFrame = nodeFrames.get(edge.source);
                 const endFrame = nodeFrames.get(edge.target);
                 if (startFrame === undefined || endFrame === undefined)
                     continue;
-                // 竖直段节点的合并法线不可靠，直接使用该段自身的水平法线当承托面。
-                const startUp = edge.vertical
-                    ? edge.startFrame.normal
-                    : startFrame.normal;
-                const endUp = edge.vertical
-                    ? edge.endFrame.normal
-                    : endFrame.normal;
+                // 竖直段在纯竖直节点上用自身水平法线当承托面（合并法线是径向，
+                // 沿它会与行进方向重合而退化）；混合节点上改用共享节点法线，
+                // 由着色器在段内做翻面过渡。
+                const startUp =
+                    edge.vertical && !mixedNodes.has(edge.source)
+                        ? edge.startFrame.normal
+                        : startFrame.normal;
+                const endUp =
+                    edge.vertical && !mixedNodes.has(edge.target)
+                        ? edge.endFrame.normal
+                        : endFrame.normal;
                 cargosMesh.addTrack({
                     start: edge.start,
                     end: edge.end,
@@ -483,10 +519,13 @@ export function buildBelts(
                     endUp,
                     startForward: nodeFlow.get(edge.source) ?? edge.tangent,
                     endForward: nodeFlow.get(edge.target) ?? edge.tangent,
+                    vertical: edge.vertical,
                     distance: edge.start.distanceTo(edge.end),
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
                     lift: BELT_CARGO_LIFT,
+                    // 外观：映射命中才传，未命中为 undefined → addTrack 回退默认
+                    appearance: appearanceMap?.get(edge.source),
                 });
             }
 
@@ -528,6 +567,21 @@ export function buildBelts(
                     addTriangle(a, b, c, color);
                     addTriangle(a, c, d, color);
                 }
+            };
+            /**
+             * 退化三角面过滤：只给交会补面这类可选的扇形剖分使用，
+             * 不替换普通带身 / 端帽的 addTriangle，避免改变既有三角面布局。
+             */
+            const addSafeTriangle = (
+                a: Vector3,
+                b: Vector3,
+                c: Vector3,
+                color: Color
+            ) => {
+                const ab = new Vector3().subVectors(b, a);
+                const ac = new Vector3().subVectors(c, a);
+                if (ab.cross(ac).lengthSq() < 1e-16) return;
+                addTriangle(a, b, c, color);
             };
 
             // ============================================================
@@ -928,8 +982,18 @@ export function buildBelts(
             const getEdgeSideOffset = (
                 nodeId: number,
                 frame: EndpointFrame,
-                nodeFrame: BeltNodeFrame
+                nodeFrame: BeltNodeFrame,
+                vertical = false
             ): Vector3 => {
+                // 竖直堆叠段完全独立，不参与节点 Miter：
+                // 它的截面方向是水平墙面，与水平段的带面截面不同平面。
+                if (vertical) {
+                    return frame.side
+                        .clone()
+                        .normalize()
+                        .multiplyScalar(halfWidth);
+                }
+
                 const degree =
                     (incoming.get(nodeId)?.length ?? 0) +
                     (outgoing.get(nodeId)?.length ?? 0);
@@ -1017,13 +1081,15 @@ export function buildBelts(
                 const startSideOffset = getEdgeSideOffset(
                     edge.source,
                     edge.startFrame,
-                    startFrame
+                    startFrame,
+                    edge.vertical
                 );
 
                 const endSideOffset = getEdgeSideOffset(
                     edge.target,
                     edge.endFrame,
-                    endFrame
+                    endFrame,
+                    edge.vertical
                 );
 
                 const surfaceEdgeLength = edge.start.distanceTo(edge.end);
@@ -1473,6 +1539,21 @@ export function buildBelts(
 
                 const degree = ins.length + outs.length;
 
+                // ============================================================
+                // 垂直堆叠安全回退
+                //
+                // 只要节点存在垂直连接，就不生成通用扇形交会面：
+                // 不同平面的边界点共用一个中心做三角剖分会产生拉伸尖角。
+                // 带身仍各自使用独立端点截面，这里只保留可接受的接缝。
+                // ============================================================
+                const hasVerticalIncident =
+                    ins.some((edge) => edge.vertical) ||
+                    outs.some((edge) => edge.vertical);
+
+                if (hasVerticalIncident) {
+                    continue;
+                }
+
                 // T 字、多分支节点始终补面。
                 // degree=2 时，仅对真正的弯折连接补面。
                 if (
@@ -1515,21 +1596,23 @@ export function buildBelts(
                     const sideOffset = getEdgeSideOffset(
                         nodeId,
                         frame,
-                        nodeFrame
+                        nodeFrame,
+                        edge.vertical
                     );
 
                     const left = endpoint.clone().add(sideOffset);
                     const right = endpoint.clone().sub(sideOffset);
 
-                    // 这里使用带段自身的端点法线。
-                    // 必须与普通带段生成顶面的计算方式一致。
+                    // 带身顶面在端点处用的是节点 frame 法线（竖直段除外，
+                    // 而竖直段不会进入交会补面），所以补面边界也必须用同一法线，
+                    // 否则同一条边界会出现两种挤出高度。
                     const leftTop = left
                         .clone()
-                        .addScaledVector(frame.normal, linkThickness);
+                        .addScaledVector(nodeFrame.normal, linkThickness);
 
                     const rightTop = right
                         .clone()
-                        .addScaledVector(frame.normal, linkThickness);
+                        .addScaledVector(nodeFrame.normal, linkThickness);
 
                     const leftDir = left.clone().sub(center);
                     const rightDir = right.clone().sub(center);
@@ -1595,7 +1678,7 @@ export function buildBelts(
                 for (let i = 0; i < uniqueBoundary.length; i++) {
                     const next = (i + 1) % uniqueBoundary.length;
 
-                    addTriangle(
+                    addSafeTriangle(
                         topCenter,
                         uniqueBoundary[i].top,
                         uniqueBoundary[next].top,
@@ -1607,7 +1690,7 @@ export function buildBelts(
                 for (let i = 0; i < uniqueBoundary.length; i++) {
                     const next = (i + 1) % uniqueBoundary.length;
 
-                    addTriangle(
+                    addSafeTriangle(
                         bottomCenter,
                         uniqueBoundary[next].bottom,
                         uniqueBoundary[i].bottom,

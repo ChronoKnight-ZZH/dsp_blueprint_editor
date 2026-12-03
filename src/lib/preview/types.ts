@@ -69,6 +69,11 @@ export interface PreviewBuildingLike {
     readonly inputFromSlot?: number;
     readonly outputToSlot?: number;
     readonly productionIndex?: number;
+    /**
+     * 可选：建筑参数。宿主把蓝图参数原样带过来时，预览层可以据此选形态模型
+     * （目前只读能量枢纽的 `mode`）；缺失时按默认模型渲染。
+     */
+    readonly parameters?: { readonly mode?: number } | null;
 }
 
 /** 三类操作；`remove` 不携带 building */

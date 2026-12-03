@@ -43,6 +43,7 @@ jest.mock('@/models/buildingModel', () => {
         requestBuildingModel: () => undefined,
         onBuildingModelsChanged: () => () => undefined,
         buildingModelName: () => null,
+        energyExchangerVariant: () => null,
     };
 });
 

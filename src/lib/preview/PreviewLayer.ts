@@ -22,6 +22,7 @@
 import { Group, Matrix4, Vector3 } from "three";
 import type { Object3D } from "three";
 import { isBelt, isInserter } from "@/data/items";
+import { energyExchangerVariant } from "@/models/buildingModel";
 import { INSERTER_HEIGHT } from "@/lib/core/geometryHelpers";
 import {
     SLOT_ALIVE,
@@ -63,6 +64,8 @@ interface PoolEntry {
     readonly key: string;
     readonly kind: PoolKind;
     readonly modelIndex: number;
+    /** 形态模型名（能量枢纽按模式换模型）；null = 用默认模型 */
+    readonly variant: string | null;
     readonly tint: number | null;
     pool: SlotPool;
 }
@@ -391,8 +394,12 @@ export class PreviewLayer {
 
         if (type === "replace") this.unknownReplaces++;
 
-        const kind = this.kindOf(b.itemId, b.modelIndex);
-        const entry = this.ensureEntry(kind, b.modelIndex);
+        // 能量枢纽等建筑按参数换形态模型；delta 未带 parameters 时按默认模型渲染。
+        // 已知限制：同一 objectId 在后续 replace 里改 mode 不会换池（预览流里模式变化
+        // 不常见），commit 后由正式场景按最新参数重建。
+        const variant = energyExchangerVariant(b.itemId, b.parameters);
+        const kind = this.kindOf(b.itemId, b.modelIndex, variant);
+        const entry = this.ensureEntry(kind, b.modelIndex, variant);
         let slot = entry.pool.alloc();
         if (slot < 0) {
             this.growEntry(entry);
@@ -432,25 +439,40 @@ export class PreviewLayer {
         return this.logicalAlive;
     }
 
-    private kindOf(itemId: number, modelIndex: number): PoolKind {
+    private kindOf(
+        itemId: number,
+        modelIndex: number,
+        variant: string | null = null
+    ): PoolKind {
         if (isBelt(itemId)) return "belt";
         if (isInserter(itemId)) return "inserter";
-        if (glbAvailable(modelIndex)) return "glb";
+        if (glbAvailable(modelIndex, variant)) return "glb";
         return "box";
     }
 
-    private ensureEntry(kind: PoolKind, modelIndex: number): PoolEntry {
-        const key = `${kind}:${modelIndex}`;
+    private ensureEntry(
+        kind: PoolKind,
+        modelIndex: number,
+        variant: string | null = null
+    ): PoolEntry {
+        const key = `${kind}:${modelIndex}:${variant ?? ""}`;
         const found = this.entries.get(key);
         if (found !== undefined) return found;
 
-        const spec = buildPoolSpec(kind, modelIndex, INITIAL_CAPACITY[kind], null);
+        const spec = buildPoolSpec(
+            kind,
+            modelIndex,
+            INITIAL_CAPACITY[kind],
+            null,
+            variant
+        );
         const pool = new SlotPool(spec);
         for (const mesh of pool.meshes) this.group.add(mesh);
         const entry: PoolEntry = {
             key,
             kind,
             modelIndex,
+            variant,
             tint: spec.tint ?? null,
             pool,
         };
@@ -463,7 +485,13 @@ export class PreviewLayer {
         const old = entry.pool;
         const capacity = Math.min(MAX_CAPACITY, old.capacity * 2);
         if (capacity <= old.capacity) return;
-        const spec = buildPoolSpec(entry.kind, entry.modelIndex, capacity, entry.tint);
+        const spec = buildPoolSpec(
+            entry.kind,
+            entry.modelIndex,
+            capacity,
+            entry.tint,
+            entry.variant
+        );
         const next = new SlotPool(spec);
         const kept = Math.min(old.capacity, capacity);
         for (let i = 0; i < kept; i++) {
@@ -504,9 +532,15 @@ export class PreviewLayer {
         if (this.disposed) return;
         for (const entry of this.entries.values()) {
             if (entry.kind !== "glb" || entry.pool.kind === "glb") continue;
-            if (!glbAvailable(entry.modelIndex)) continue;
+            if (!glbAvailable(entry.modelIndex, entry.variant)) continue;
             const capacity = entry.pool.capacity;
-            const spec = buildPoolSpec(entry.kind, entry.modelIndex, capacity, entry.tint);
+            const spec = buildPoolSpec(
+            entry.kind,
+            entry.modelIndex,
+            capacity,
+            entry.tint,
+            entry.variant
+        );
             if (spec.kind !== "glb" || spec.parts === undefined) continue;
             const old = entry.pool;
             const next = new SlotPool(spec);

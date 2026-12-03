@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>GLB 动画预览</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16191d; overflow: hidden; }
+  #hud {
+    position: fixed; left: 12px; top: 10px; z-index: 10;
+    font: 12px/1.5 ui-monospace, Consolas, monospace; color: #cfd6dd;
+    background: rgba(0,0,0,.45); padding: 8px 10px; border-radius: 6px;
+    pointer-events: none; white-space: pre;
+  }
+  #err { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<div id="hud">加载中…</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const params = new URLSearchParams(location.search);
+const modelUrl = params.get('model') || '../../data/energy-exchanger/energy-exchanger-原版-animated.glb';
+const still = params.get('still') === '1';
+const stillTime = parseFloat(params.get('t') || '0');
+const hud = document.getElementById('hud');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x16191d);
+scene.fog = new THREE.Fog(0x16191d, 40, 90);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 500);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x2a2118, 1.4));
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(8, 16, 10);
+key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+key.shadow.camera.left = key.shadow.camera.bottom = -14;
+key.shadow.camera.right = key.shadow.camera.top = 14;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x88aaff, 0.8);
+rim.position.set(-10, 6, -12);
+scene.add(rim);
+
+const grid = new THREE.GridHelper(40, 40, 0x3a4048, 0x262b31);
+grid.position.y = -0.01;
+scene.add(grid);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 60),
+  new THREE.MeshStandardMaterial({ color: 0x1b1f24, roughness: 1 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.02;
+ground.receiveShadow = true;
+scene.add(ground);
+
+let mixer = null;
+let clips = [];
+let model = null;
+let currentTime = stillTime;
+
+new GLTFLoader()
+  .setKTX2Loader(
+    new KTX2Loader()
+      .setTranscoderPath(params.get('basis') || '/public/basis/')
+      .detectSupport(renderer)
+  )
+  .load(modelUrl, (gltf) => {
+  model = gltf.scene;
+  window.__model = model;
+  model.traverse((o) => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  scene.add(model);
+
+  // 相机自动取景
+  const box = new THREE.Box3().setFromObject(model);
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const dist = sphere.radius * 2.5;
+  const dir = new THREE.Vector3(1, 0.55, 1).normalize();
+  camera.position.copy(sphere.center).addScaledVector(dir, dist);
+  controls.target.copy(sphere.center);
+  controls.update();
+
+  clips = gltf.animations || [];
+  if (clips.length) {
+    mixer = new THREE.AnimationMixer(model);
+    clips.forEach((clip) => mixer.clipAction(clip).play());
+    mixer.setTime(still ? stillTime : 0);
+  }
+  window.__api = { THREE, scene, camera, controls, renderer, model, mixer, clips };
+
+  hud.textContent =
+    `模型: ${modelUrl.split('/').pop()}\n` +
+    `节点: ${countNodes(model)}  动画: ${clips.length}` +
+    (clips.length ? ` (${clips.map((c) => c.name + ' ' + c.duration.toFixed(2) + 's').join(', ')})` : '') +
+    `\n时间: ${currentTime.toFixed(2)}s` + (still ? '  [定格]' : '  [播放]');
+  window.__ready = true;
+}, undefined, (e) => {
+  hud.innerHTML = `<span id="err">加载失败: ${e.message || e}</span>`;
+  window.__ready = 'error';
+});
+
+function countNodes(root) {
+  let n = 0;
+  root.traverse(() => n++);
+  return n;
+}
+
+function setHudTime(t) {
+  hud.textContent = hud.textContent.replace(/时间: [\d.]+s/, `时间: ${t.toFixed(2)}s`);
+}
+
+window.__setTime = (t) => {
+  currentTime = t;
+  if (mixer) mixer.setTime(t);
+  setHudTime(t);
+  controls.update();
+  renderer.render(scene, camera);
+};
+
+// 调试用：按世界坐标的“切向铰链轴”摆动机翼面板(h)和支撑臂(f)，角度单位是度。
+// 正角度 = 向上抬，负角度 = 向下收。用来对着游戏里的三种形态找角度。
+window.__pose = (hDeg, fDeg, eDeg = 0) => {
+  const { THREE, model, renderer, scene, camera } = window.__api;
+  const find = (name, parentName) => {
+    let hit = null;
+    model.traverse((o) => {
+      if (o.name === name && (!parentName || (o.parent && o.parent.name === parentName))) hit = o;
+    });
+    return hit;
+  };
+  const up = new THREE.Vector3(0, 1, 0);
+
+  const targets = [];
+  for (let i = 1; i <= 4; i++) {
+    // h 的外层节点只是占位，真正的铰链在它唯一的子节点上（three 会给重名节点加 _1 后缀）
+    const hOuter = find('energy-exchanger-h' + i);
+    const hPivot = hOuter && hOuter.children.length ? hOuter.children[0] : hOuter;
+    targets.push({ node: hPivot, deg: hDeg, useBBox: true });
+    targets.push({ node: find('energy-exchanger-f' + i), deg: fDeg, useBBox: false });
+    const e = find('energy-exchanger-e' + i + '-1');
+    if (e) targets.push({ node: e, deg: eDeg, useBBox: false });
+  }
+
+  // 先恢复到原始姿态，保证反复调用不会累积
+  for (const t of targets) {
+    if (!t.node) continue;
+    if (!t.node.userData.baseQ) t.node.userData.baseQ = t.node.quaternion.clone();
+    t.node.quaternion.copy(t.node.userData.baseQ);
+  }
+  model.updateMatrixWorld(true);
+
+  for (const t of targets) {
+    const node = t.node;
+    if (!node) continue;
+    const box = new THREE.Box3().setFromObject(node);
+    const center = box.getCenter(new THREE.Vector3());
+    const pivot = node.getWorldPosition(new THREE.Vector3());
+    const ref = t.useBBox ? center : pivot;
+    const radial = new THREE.Vector3(ref.x, 0, ref.z);
+    if (radial.lengthSq() < 1e-6) radial.set(1, 0, 0);
+    radial.normalize();
+    const axisWorld = new THREE.Vector3().crossVectors(up, radial).normalize();
+
+    const worldQ = node.getWorldQuaternion(new THREE.Quaternion());
+    const axisLocal = axisWorld.clone().applyQuaternion(worldQ.clone().invert()).normalize();
+    const delta = new THREE.Quaternion().setFromAxisAngle(axisLocal, THREE.MathUtils.degToRad(t.deg));
+    node.quaternion.copy(node.userData.baseQ).multiply(delta);
+  }
+  model.updateMatrixWorld(true);
+  renderer.render(scene, camera);
+};
+window.__highlight = (pattern) => {
+  const re = pattern ? new RegExp(pattern) : null;
+  if (!window.__mats) window.__mats = new Map();
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!window.__mats.has(o)) {
+      window.__mats.set(o, o.material);
+      o.material = o.material.clone();
+      if (o.material.emissive) o.material.emissive.set(0x000000);
+    }
+    const m = window.__mats.get(o);
+    const hit = re && (() => {
+      let p = o;
+      while (p && p !== model) {
+        if (re.test(p.name || '')) return true;
+        p = p.parent;
+      }
+      return false;
+    })();
+    if (hit) {
+      o.material.emissive.set(0xff2200);
+      o.material.emissiveIntensity = 1;
+    } else {
+      o.material.emissive.set(0x000000);
+    }
+  });
+  renderer.render(scene, camera);
+};
+
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  if (!still && mixer) {
+    mixer.update(clock.getDelta());
+    setHudTime(mixer.time);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+tick();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

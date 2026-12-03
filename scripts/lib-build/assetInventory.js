@@ -42,6 +42,7 @@ function buildInventory(rootDir) {
         itemRecipe: iconList('item_recipe'),
         tech: iconList('tech'),
         signal: iconList('signal'),
+        inc: iconList('inc'),
     };
 }
 

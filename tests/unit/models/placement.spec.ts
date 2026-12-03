@@ -123,6 +123,7 @@ describe('GLB 放置矩阵', () => {
                     itemRecipeIconUrl: async () => '',
                     techIconUrl: async () => '',
                     signalIconUrl: async () => '',
+                    cargoArrowUrl: async () => '',
                 },
             }));
 

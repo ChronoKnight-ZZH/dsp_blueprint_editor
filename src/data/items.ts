@@ -48,6 +48,10 @@ export function isTank(id: number) {
     return id === 2106;
 }
 
+export function isFractionator(id: number) {
+    return id === 2314;
+}
+
 export function isEjector(id: number) {
     return id === 2311;
 }

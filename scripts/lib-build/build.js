@@ -17,6 +17,7 @@
  *   img/item_recipe/*.png           物品与配方图标
  *   img/tech/*.png                  科技图标
  *   img/signal/*.png                信号图标
+ *   img/inc/*.png                   货物箭头贴图（inc-1..3）
  *
  * 关键实现点：
  * 1. 直接用 Node 调 webpack API（仓库没装 webpack-cli）；两个 target 各跑一次编译。
@@ -182,7 +183,10 @@ function createConfig(kind, inventory) {
                 // 模型本地缓存（持久化）的全局开关：取 config/persistence.config.js 的
                 // `lib` 字段。默认关闭 → 宿主拿到的是「空操作」缓存对象，库不替宿主
                 // 写 Cache Storage；宿主可用 setModelCacheEnabled(true) 显式开启。
-                __DSP_MODEL_CACHE_ENABLED__: JSON.stringify(persistence.lib === true),
+                __DSP_MODEL_CACHE_ENABLED__: JSON.stringify(persistence.localPersistence?.lib === true),
+                // 货物外观（传送带 iconId → 配色/材质/图标）的全局开关：取
+                // config/persistence.config.js 的 `cargoAppearance.lib` 字段。
+                __DSP_CARGO_APPEARANCE_ENABLED__: JSON.stringify(persistence.cargoAppearance?.lib === true),
             }),
             // 单文件产物：把 gltf-loader 动态 import 拆出来的 chunk 合并回主 chunk
             new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
@@ -257,11 +261,12 @@ function copyAssets(inventory) {
         copied++;
     }
 
-    // 2) 三类图标：src/assets/icons/{item_recipe,tech,signal}/... → dist-lib/img/{item_recipe,tech,signal}/...
+    // 2) 图标类：src/assets/icons/{item_recipe,tech,signal,inc}/... → dist-lib/img/{...}/...
     const iconGroups = [
         ['item_recipe', inventory.itemRecipe],
         ['tech', inventory.tech],
         ['signal', inventory.signal],
+        ['inc', inventory.inc],
     ];
     for (const [category, list] of iconGroups) {
         for (const rel of list) {
@@ -286,7 +291,7 @@ function copyAssets(inventory) {
         // 排除已单独处理的 models（GLB + 贴图）和三类图标
         if (rel.startsWith('models/'))
             return false;
-        if (/^(item_recipe|tech|signal)\//.test(rel))
+        if (/^(item_recipe|tech|signal|inc)\//.test(rel))
             return false;
         return true;
     });
@@ -424,7 +429,7 @@ function verify(statsByKind, inventory, copied) {
         problems.push('index.d.ts 里仍有 `export as namespace`，会污染宿主全局');
 
     // 资产抽查：每个类别各挑一个真实存在的文件
-    for (const rel of [inventory.models[0], inventory.itemRecipe[0], inventory.tech[0], inventory.signal[0]].filter(Boolean)) {
+    for (const rel of [inventory.models[0], inventory.itemRecipe[0], inventory.tech[0], inventory.signal[0], inventory.inc[0]].filter(Boolean)) {
         if (!fs.existsSync(fromAssetRelative(OUT, toOutputRelative(rel))))
             problems.push(`资产缺失：${rel}`);
     }
@@ -498,8 +503,9 @@ async function main() {
 
     const inventory = buildInventory(ROOT);
     log(`资产清单：${inventory.models.length} 个 GLB / ${inventory.itemRecipe.length} 物品图标 / `
-        + `${inventory.tech.length} 科技图标 / ${inventory.signal.length} 信号图标`);
-    log(`模型本地缓存（持久化）：${persistence.lib ? '开启' : '关闭（运行时为空操作对象，'
+        + `${inventory.tech.length} 科技图标 / ${inventory.signal.length} 信号图标 / `
+        + `${inventory.inc.length} 货物箭头`);
+    log(`模型本地缓存（持久化）：${persistence.localPersistence?.lib ? '开启' : '关闭（运行时为空操作对象，'
         + '宿主可用 setModelCacheEnabled(true) 打开）'}`);
 
     const statsByKind = {};

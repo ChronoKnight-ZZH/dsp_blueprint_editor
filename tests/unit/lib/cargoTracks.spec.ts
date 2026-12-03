@@ -7,7 +7,11 @@ import {
     Vector3,
 } from "three";
 import { findPosForAreas, calcBuildingTrans } from "@/planet/planet";
-import type { BlueprintArea, BlueprintBuilding } from "@/blueprint/parser";
+import type {
+    BlueprintArea,
+    BlueprintBuilding,
+    StationParameters,
+} from "@/blueprint/parser";
 import type { TextureSink } from "@/icon/iconTexture";
 import { PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
 import { buildBuildings } from "@/lib/core/buildBuildings";
@@ -16,11 +20,15 @@ import {
     CARGO_CURVE_LIFT_BUDGET,
     CARGO_FADE,
     CARGO_GAP,
+    CARGO_LAYER_HEIGHT,
     CARGO_PERIOD_MS,
     CARGO_SIZE,
+    CARGO_VERTICAL_TIP,
     Cargos,
 } from "@/Animation/cargos";
 import { isBelt, isInserter } from "@/data/items";
+import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
+import { recipesMap } from "@/data/recipes";
 
 /**
  * 货物动画集中在 `Cargos` 的回归。
@@ -30,8 +38,8 @@ import { isBelt, isInserter } from "@/data/items";
  *      颜色 / 淡出 / 抬升的默认值也在这里；
  *   2. `finish()` 收口 count 与属性上传；容量不足 / 缺姿态直接报错；
  *   3. `tick()` 自持相位并返回，替代帧循环里各自算 `(time % 1000) / 1000`；
- *   4. `buildBuildings` 只提供轨迹数据：条带货物得到米白 / 0.06 淡出 / 0.22 抬升，
- *      分拣器得到 0.15 淡出且不额外抬升；
+ *   4. `buildBuildings` 只提供轨迹数据：条带与分拣器都回退默认外观（米白 / 单层 /
+ *      无图标 / 无箭头），条带 0.06 淡出 + 带厚抬升，分拣器 0.15 淡出且不额外抬升；
  *   5. **底面贴带**：以带身 ribbon 的实际顶点为基准，验证货物底面法线 = 该处带面
  *      法线、四角等距，且跨段（坡度 / 转弯节点）不跳变。
  *
@@ -165,6 +173,7 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
     const c2 = attr(geom.cargoCurveControl2.array as Float32Array);
     const end = attr(geom.cargoCurveEnd.array as Float32Array);
     const enabled = cargos.isCargoCurveEnabledAt(i);
+    const vertical = cargos.isCargoVerticalAt(i);
     const distance = cargos.getCargoDistanceAt(i);
 
     const t = 1 - move;
@@ -190,7 +199,25 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
     const along = enabled
         ? Math.min(1, Math.max(0, rawPath.dot(end) / chordLen2))
         : move;
-    up.lerp(attr(geom.cargoUpEnd.array as Float32Array), along).normalize();
+    if (vertical) {
+        // 与 GLSL `cargoUpAt` 同式：两端节点法线，中段墙面法线（实例局部 +Y）。
+        // 水平↔竖直接缝的 up 因此与邻居一致，段内完成 90° 翻面。
+        const wall = new Vector3(0, 1, 0);
+        const smoothstep = (e0: number, e1: number, x: number) => {
+            const k = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+            return k * k * (3 - 2 * k);
+        };
+        const head = 1 - smoothstep(0, CARGO_VERTICAL_TIP, move);
+        const tail = smoothstep(1 - CARGO_VERTICAL_TIP, 1, move);
+        const mid = Math.max(0, 1 - head - tail);
+        up.multiplyScalar(head)
+            .addScaledVector(wall, mid)
+            .addScaledVector(attr(geom.cargoUpEnd.array as Float32Array), tail);
+        if (up.lengthSq() < 1e-8) up.copy(wall);
+        else up.normalize();
+    } else {
+        up.lerp(attr(geom.cargoUpEnd.array as Float32Array), along).normalize();
+    }
 
     // 与 GLSL 同式：曲线相对弦线的**垂直**偏离切到内侧时沿 up 抬回去。
     const chordPoint = enabled
@@ -239,14 +266,15 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
  */
 function cargoBottomCorners(cargos: Cargos, i: number, move: number) {
     const pose = cargoPoseAt(cargos, i, move);
-    const half = CARGO_SIZE / 2;
+    const halfWidth = CARGO_SIZE / 2;
+    const halfHeight = CARGO_LAYER_HEIGHT / 2;
     return [1, -1].flatMap((s) =>
         [1, -1].map((f) =>
             pose.position
                 .clone()
-                .addScaledVector(pose.side, s * half)
-                .addScaledVector(pose.forward, f * half)
-                .addScaledVector(pose.up, -half)
+                .addScaledVector(pose.side, s * halfWidth)
+                .addScaledVector(pose.forward, f * halfWidth)
+                .addScaledVector(pose.up, -halfHeight)
         )
     );
 }
@@ -323,6 +351,25 @@ function beltNodeSurface(vertices: Float32Array, node: Vector3) {
 }
 
 describe("Cargos.addTrack：轨迹 → 实例", () => {
+    it("堆叠几何：单层高 = 原货物高度的 1/4，4 层总高 = CARGO_SIZE", () => {
+        const cargos = new Cargos(1);
+        try {
+            const box = cargos.geometry.boundingBox;
+            expect(box).not.toBeNull();
+            if (box === null) return;
+            expect(CARGO_LAYER_HEIGHT).toBeCloseTo(CARGO_SIZE / 4, 6);
+            expect(box.max.y - box.min.y).toBeCloseTo(CARGO_SIZE, 6);
+            expect(box.min.y).toBeCloseTo(-CARGO_LAYER_HEIGHT / 2, 6);
+            expect(box.max.y).toBeCloseTo(
+                CARGO_SIZE - CARGO_LAYER_HEIGHT / 2,
+                6
+            );
+        } finally {
+            cargos.dispose();
+            cargos.geometry.dispose();
+        }
+    });
+
     it("start/end/up 合成姿态，局部 -z 指向终点", () => {
         const cargos = new Cargos(1);
         try {
@@ -574,7 +621,7 @@ describe("Cargos.tick：自持相位", () => {
 });
 
 describe("buildBuildings 只给轨迹，不做货物动画", () => {
-    it("条带米白 + 0.06 淡出 + 0.22 抬升；分拣器 0.15 淡出且不抬升", () => {
+    it("条带与分拣器默认米白 + 全局层叠 / 箭头 + 0.06 淡出 + 带厚抬升；分拣器 0.15 淡出且不抬升", () => {
         nextIndex = 0;
         const built = build([
             beltBuilding(10, 10, 1),
@@ -589,7 +636,20 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
 
             const color = new Color();
             cargos.getColorAt(0, color);
+            // 建筑侧不传 appearance → 统一回退默认米白
             expect(color.getHex()).toBe(CARGO_COLOR.getHex());
+            cargos.getColorAt(1, color);
+            expect(color.getHex()).toBe(CARGO_COLOR.getHex());
+
+            // 默认外观：全局 4 层、无图标、每侧 3 个箭头
+            expect(cargos.getCargoStackAt(0)).toBe(4);
+            expect(cargos.getCargoStackAt(1)).toBe(4);
+            expect(cargos.getCargoIconSlotAt(0)).toBe(0);
+            expect(cargos.getCargoArrowsAt(0)).toBe(3);
+            expect(cargos.getCargoIconSlotAt(1)).toBe(0);
+            expect(cargos.getCargoArrowsAt(1)).toBe(3);
+            // 装饰网格仍在（空批次），几何 / 材质由 Cargos 统一持有
+            expect(cargos.children.length).toBe(2);
 
             const fade = cargos.geometry.cargoFade.array as Float32Array;
             // 条带：这是一条只有一段的线路 → 起点淡入 + 终点淡出
@@ -599,8 +659,11 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             expect(fade[2]).toBeCloseTo(0.15, 6);
             expect(fade[3]).toBeCloseTo(0.15, 6);
 
-            // ribbon 顶面 0.05 + 货半高 0.15 + 间隙 0.02
-            expect(cargos.getCargoLiftAt(0)).toBeCloseTo(0.22, 6);
+            // ribbon 顶面 0.05 + 单层半高 + 间隙
+            expect(cargos.getCargoLiftAt(0)).toBeCloseTo(
+                0.05 + CARGO_LAYER_HEIGHT / 2 + CARGO_GAP,
+                6
+            );
             // 分拣器高度已在矩阵里
             expect(cargos.getCargoLiftAt(1)).toBeCloseTo(0, 6);
 
@@ -609,10 +672,291 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             cargos.getMatrixAt(0, cargoM);
             const bottom = new Vector3(
                 0,
-                cargos.getCargoLiftAt(0) - CARGO_SIZE / 2,
+                cargos.getCargoLiftAt(0) - CARGO_LAYER_HEIGHT / 2,
                 0
             ).applyMatrix4(cargoM);
             expect(bottom.length() - PLANET_RADIUS).toBeCloseTo(0.07, 1);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("起点传送带的 iconId 传播到整条线，但不会给每段都渲染图标", () => {
+        nextIndex = 0;
+        const first = beltBuilding(10, 10, 1);
+        first.parameters = { iconId: 1101, count: 0 };
+        const built = build([
+            first,
+            beltBuilding(10, 11, 2),
+            beltBuilding(10, 12, -1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            // 两段连接 → 两个货物实例
+            expect(cargos.count).toBe(2);
+
+            const color = new Color();
+            for (let i = 0; i < cargos.count; i++) {
+                cargos.getColorAt(i, color);
+                // 两段都拿到起点 1101 的材质表外观
+                expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+                expect(cargos.getCargoIconSlotAt(i)).toBeGreaterThan(0);
+            }
+
+            // 只有起点带 parameters.iconId：带身图标仍只有 1 个，
+            // 传播没有写回 iconId。
+            expect(built.stats.iconCount).toBe(1);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分拣器优先继承上游带子的货物类型，filterId 不覆盖上游", () => {
+        nextIndex = 0;
+        const belt = beltBuilding(10, 10, 1);
+        belt.parameters = { iconId: 1101, count: 0 };
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.inputObjIdx = belt.index;
+        // 上游铁块（1101）应优先于分拣器自己的过滤物铜矿（1002）
+        inserter.filterId = 1002;
+
+        const built = build([belt, inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(2);
+            const color = new Color();
+            // 0 = 带段货物，1 = 分拣器货物
+            cargos.getColorAt(1, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(cargos.getCargoIconSlotAt(1)).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分拣器没有上游时用 filterId 兜底", () => {
+        nextIndex = 0;
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.filterId = 1002;
+
+        const built = build([inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1002].color);
+            expect(cargos.getCargoIconSlotAt(0)).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("生产者建筑的配方产出物传给下游分拣器", () => {
+        const recipe = [...recipesMap.values()].find(
+            (r) => r.to[0]?.item.id === 1101
+        );
+        expect(recipe).toBeDefined();
+        if (recipe === undefined) return;
+
+        nextIndex = 0;
+        const producer = makeBuilding({
+            itemId: 2303,
+            modelIndex: 999999, // 未知模型：只走元数据回退，不影响连接解析
+            recipeId: recipe.id,
+        });
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.inputObjIdx = producer.index;
+        inserter.filterId = 1002;
+
+        const built = build([producer, inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            // 配方产出铁块，覆盖 filterId 铜矿
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("物流塔 storage.itemId 作为货物类型种子传给下游分拣器", () => {
+        nextIndex = 0;
+        const station = makeBuilding({
+            itemId: 2103,
+            modelIndex: 999999,
+            parameters: {
+                storage: [
+                    {
+                        itemId: 1101,
+                        max: 0,
+                        localLogic: 0,
+                        remoteLogic: 0,
+                        keepMode: 0,
+                    },
+                ],
+                slots: [],
+                workEnergyPerTick: 0,
+                tripRangeOfDrones: 0,
+                tripRangeOfShips: 0,
+                includeOrbitCollector: false,
+                warpEnableDistance: 0,
+                warperNecessary: false,
+                deliveryAmountOfDrones: 0,
+                deliveryAmountOfShips: 0,
+                pilerCount: 0,
+                droneAutoReplenish: false,
+                shipAutoReplenish: false,
+            } as StationParameters,
+        });
+        const inserter = inserterBuilding(
+            { x: 10, y: 11 },
+            { x: 11, y: 11 }
+        );
+        inserter.inputObjIdx = station.index;
+        // 上游物流塔配置了铁块，应优先于分拣器自己的过滤物铜矿
+        inserter.filterId = 1002;
+
+        const built = build([station, inserter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(cargos.getCargoIconSlotAt(0)).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("四向分流器一进多出：输入口的货物类型传到其它三个口的带子", () => {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, 1);
+        input.outputToSlot = 1;
+        input.parameters = { iconId: 1101, count: 0 };
+
+        // 分流器本体（未连接 GLB 模型也无所谓，连接解析不依赖模型）
+        const splitter = makeBuilding({
+            itemId: 2020,
+            modelIndex: 999999,
+            localOffset: [
+                { x: 10, y: 11, z: 0 },
+                { x: 10, y: 11, z: 0 },
+            ],
+            parameters: {
+                priority: [false, false, false, false],
+                extra: [0, 0],
+            },
+        });
+
+        // 三个输出口：口 0 / 2 / 3 各接一段带子，再各接一段尾带以产生货物轨迹
+        const outA = beltBuilding(10, 12, 5);
+        outA.inputObjIdx = splitter.index;
+        outA.inputFromSlot = 0;
+        const outB = beltBuilding(11, 11, 6);
+        outB.inputObjIdx = splitter.index;
+        outB.inputFromSlot = 2;
+        const outC = beltBuilding(9, 11, 7);
+        outC.inputObjIdx = splitter.index;
+        outC.inputFromSlot = 3;
+
+        const built = build([
+            input,
+            splitter,
+            outA,
+            outB,
+            outC,
+            beltBuilding(10, 13, -1),
+            beltBuilding(12, 11, -1),
+            beltBuilding(8, 11, -1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            // 入口段 + 三个出口段
+            expect(cargos.count).toBe(4);
+            const color = new Color();
+            for (let i = 0; i < cargos.count; i++) {
+                cargos.getColorAt(i, color);
+                expect(color.getHex()).toBe(
+                    CARGO_MATERIAL_MAP[1101].color
+                );
+                expect(cargos.getCargoIconSlotAt(i)).toBeGreaterThan(0);
+            }
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("四向分流器任意一口的种子都会传到其它口（输出口种子也能反向汇聚）", () => {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, 1);
+        input.outputToSlot = 1;
+
+        const splitter = makeBuilding({
+            itemId: 2020,
+            modelIndex: 999999,
+            localOffset: [
+                { x: 10, y: 11, z: 0 },
+                { x: 10, y: 11, z: 0 },
+            ],
+            parameters: {
+                priority: [false, false, false, false],
+                extra: [0, 0],
+            },
+        });
+
+        const outA = beltBuilding(10, 12, 5);
+        outA.inputObjIdx = splitter.index;
+        outA.inputFromSlot = 0;
+        // 种子放在输出口 2 的带子上：有向传播只能到它的下游，
+        // 必须经过分流器无向汇聚才能覆盖入口和另外两个输出口。
+        const outB = beltBuilding(11, 11, 6);
+        outB.inputObjIdx = splitter.index;
+        outB.inputFromSlot = 2;
+        outB.parameters = { iconId: 1101, count: 0 };
+        const outC = beltBuilding(9, 11, 7);
+        outC.inputObjIdx = splitter.index;
+        outC.inputFromSlot = 3;
+
+        const built = build([
+            input,
+            splitter,
+            outA,
+            outB,
+            outC,
+            beltBuilding(10, 13, -1),
+            beltBuilding(12, 11, -1),
+            beltBuilding(8, 11, -1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(4);
+            const color = new Color();
+            for (let i = 0; i < cargos.count; i++) {
+                cargos.getColorAt(i, color);
+                expect(color.getHex()).toBe(
+                    CARGO_MATERIAL_MAP[1101].color
+                );
+            }
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -665,6 +1009,195 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             expect(buildings.filter((b) => isInserter(b.itemId))).toHaveLength(
                 0
             );
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+});
+
+describe("特定建筑的货物外观", () => {
+    /** 非传送带建筑：未知模型只走元数据回退，不影响连接解析 */
+    function placeMachine(
+        x: number,
+        itemId: number,
+        parameters: BlueprintBuilding["parameters"]
+    ): BlueprintBuilding {
+        return makeBuilding({
+            itemId,
+            modelIndex: 999999,
+            localOffset: [
+                { x, y: 10, z: 0 },
+                { x, y: 10, z: 0 },
+            ],
+            parameters,
+        });
+    }
+
+    /**
+     * 输入带 → 机器 → 输出带 → 尾带。
+     * 两条货物轨迹分别对应「入机器」和「出机器」的带段，颜色即两端外观。
+     */
+    function machineLine(
+        itemId: number,
+        parameters: BlueprintBuilding["parameters"],
+        inputIconId = 0
+    ) {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, 1); // 0 → 机器
+        if (inputIconId > 0) input.parameters = { iconId: inputIconId, count: 0 };
+        const machine = placeMachine(11, itemId, parameters); // 1
+        const output = beltBuilding(12, 10, 3); // 2
+        output.inputObjIdx = machine.index;
+        const tail = beltBuilding(13, 10, -1); // 3
+        return build([input, machine, output, tail]);
+    }
+
+    function trackColors(built: ReturnType<typeof build>): number[] {
+        const cargos = built.buildings.cargos;
+        const color = new Color();
+        const colors: number[] = [];
+        for (let i = 0; i < cargos.count; i++) {
+            cargos.getColorAt(i, color);
+            colors.push(color.getHex());
+        }
+        return colors;
+    }
+
+    it("能量枢纽放电：输入满蓄电器、输出空蓄电器", () => {
+        const built = machineLine(2209, { mode: -1 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[2207].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[2206].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("能量枢纽充电：输入空蓄电器、输出满蓄电器", () => {
+        const built = machineLine(2209, { mode: 1 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[2206].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[2207].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("能量枢纽待机：不指定输出，两端保持默认外观", () => {
+        const built = machineLine(2209, { mode: 0 }, 1101);
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            // 输入端显式 iconId 只影响入机器的那一段；待机不给输出赋外观。
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(colors[1]).toBe(CARGO_COLOR.getHex());
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("射线接收站：productId 作为输出货物种子", () => {
+        const built = machineLine(2208, { productId: 1208 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1208].color);
+            expect(built.buildings.cargos.getCargoIconSlotAt(1)).toBeGreaterThan(
+                0
+            );
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("射线接收站：productId = 0 不输出货物", () => {
+        const built = machineLine(2208, { productId: 0 });
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[1]).toBe(CARGO_COLOR.getHex());
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("储液罐：输入端带的货物类型沿罐体传到输出端", () => {
+        const built = machineLine(
+            2106,
+            { input: true, output: true },
+            1101
+        );
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(2);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1101].color);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    /** 分馏塔三带：输入带 + 氢出口 + 重氢出口，返回 [输入, 氢, 重氢] 三条轨迹 */
+    function fractionatorLine(inputSlot: number, hydrogenSlot: number) {
+        nextIndex = 0;
+        const input = beltBuilding(11, 11, 1);
+        input.outputToSlot = inputSlot;
+        const fractionator = placeMachine(11, 2314, null); // 1
+        const hydrogenOut = beltBuilding(12, 10, 3); // 2
+        hydrogenOut.inputObjIdx = fractionator.index;
+        hydrogenOut.inputFromSlot = hydrogenSlot;
+        const hydrogenTail = beltBuilding(13, 10, -1); // 3
+        const deuteriumOut = beltBuilding(11, 9, 5); // 4
+        deuteriumOut.inputObjIdx = fractionator.index;
+        deuteriumOut.inputFromSlot = 0;
+        const deuteriumTail = beltBuilding(11, 8, -1); // 5
+        return build([
+            input,
+            fractionator,
+            hydrogenOut,
+            hydrogenTail,
+            deuteriumOut,
+            deuteriumTail,
+        ]);
+    }
+
+    it("分馏塔：重氢从口 0 输出，口 1/2 是氢的贯穿口", () => {
+        // 氢在口 1 进、口 2 出
+        const built = fractionatorLine(1, 2);
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(3);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1120].color); // 输入带
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1120].color); // 氢出口
+            expect(colors[2]).toBe(CARGO_MATERIAL_MAP[1121].color); // 重氢出口
+            expect(
+                built.buildings.cargos.getCargoIconSlotAt(2)
+            ).toBeGreaterThan(0);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分馏塔：氢的进出方向反过来（口 2 进、口 1 出）仍然都是氢", () => {
+        const built = fractionatorLine(2, 1);
+        try {
+            const colors = trackColors(built);
+            expect(colors).toHaveLength(3);
+            expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1120].color);
+            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1120].color);
+            expect(colors[2]).toBe(CARGO_MATERIAL_MAP[1121].color);
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -747,7 +1280,7 @@ describe("货物底面贴带（承托面法线同源）", () => {
                         .addScaledVector(mixed, src.thickness);
                     const bottom = pose.position
                         .clone()
-                        .addScaledVector(pose.up, -CARGO_SIZE / 2);
+                        .addScaledVector(pose.up, -CARGO_LAYER_HEIGHT / 2);
                     const gap = bottom.clone().sub(beltCenter).dot(pose.up);
                     // 四角共面、底面法线 = up：不会一角扎进去、一角翘起来
                     for (const corner of cargoBottomCorners(cargos, i, move)) {
@@ -852,6 +1385,70 @@ describe("货物底面贴带（承托面法线同源）", () => {
             expect(arrive.position.distanceTo(leave.position)).toBeLessThan(1e-5);
             expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
             expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(0.999999);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+});
+
+describe("竖直堆叠段：翻面过渡", () => {
+    /** 水平 → 同格原地升层 ×2 → 水平（`slopeProfile` 格数不足时的写法） */
+    function verticalStack() {
+        nextIndex = 0;
+        return build([
+            beltBuilding(10, 10, 1, 35, 0),
+            beltBuilding(11, 10, 2, 35, 0),
+            beltBuilding(11, 10, 3, 35, 1),
+            beltBuilding(11, 10, 4, 35, 2),
+            beltBuilding(12, 10, -1, 35, 2),
+        ]);
+    }
+
+    it("水平↔竖直接缝位置 / 法线 / 切线连续（不再瞬移 + 翻转）", () => {
+        const built = verticalStack();
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(4);
+            expect(
+                [0, 1, 2, 3].map((i) => cargos.isCargoVerticalAt(i))
+            ).toEqual([false, true, true, false]);
+            for (let i = 0; i < cargos.count - 1; i++) {
+                const arrive = cargoPoseAt(cargos, i, 1);
+                const leave = cargoPoseAt(cargos, i + 1, 0);
+                expect(arrive.position.distanceTo(leave.position)).toBeLessThan(
+                    1e-5
+                );
+                expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
+                expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(
+                    0.999999
+                );
+            }
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("竖直段内部姿态不退化：up 与切线不平行", () => {
+        const built = verticalStack();
+        try {
+            const cargos = built.buildings.cargos;
+            for (const i of [1, 2]) {
+                let minProjection = 1;
+                for (let step = 0; step <= 20; step++) {
+                    const pose = cargoPoseAt(cargos, i, step / 20);
+                    // 前向 = 切线在 up 垂直平面上的投影；退化时长度为 0，货箱会被压扁 / 翻转
+                    const projection = pose.tangent
+                        .clone()
+                        .addScaledVector(pose.up, -pose.tangent.dot(pose.up));
+                    minProjection = Math.min(
+                        minProjection,
+                        projection.length()
+                    );
+                }
+                expect(minProjection).toBeGreaterThan(0.3);
+            }
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
