@@ -23,6 +23,12 @@
                     :class="{ active: activeTab === 'stats' }"
                     @click="activeTab = 'stats'"
                 ></div>
+                <div
+                    class="resource-tab tab"
+                    :class="{ active: activeTab === 'resource' }"
+                    :title="t('资源管理器')"
+                    @click="activeTab = 'resource'"
+                ></div>
             </div>
             <div v-if="activeTab === 'info'">
                 <section style="display: flex; flex-direction: row; gap: 5px">
@@ -576,6 +582,10 @@
                             </div>
                         </section>
                     </li>
+                    <!-- GitHub Token：放在设置面板末尾，不依赖是否已载入蓝图 -->
+                    <li class="github-settings-li">
+                        <GithubSettings />
+                    </li>
                     <li style="margin-top: auto">
                         <div class="select-li">
                             <label for="select-language">
@@ -597,6 +607,15 @@
                 <ProductionStats v-if="data" />
                 <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
             </div>
+            <!-- 资源管理器用 v-show：切换 tab 时保留树/最近文件/文本框状态，
+                 懒初始化由 active 控制，首次激活才读缓存与额度 -->
+            <ResourceExplorer
+                v-show="activeTab === 'resource'"
+                :active="activeTab === 'resource'"
+                :get-blueprint-text="getBlueprintText"
+                :has-blueprint="hasBlueprint"
+                @open-blueprint="onResourceBlueprintOpen"
+            />
             <footer>
                 {{ version }}
                 <SWStatus />
@@ -687,6 +706,9 @@ import BlueprintIcon from "./components/BlueprintIcon.vue";
 import IconPickerModal from "./components/IconPickerModal.vue";
 import ReplaceModal from "./components/ReplaceModal.vue";
 import ProductionStats from "./components/ProductionStats.vue";
+import ResourceExplorer from "./components/ResourceExplorer.vue";
+import GithubSettings from "./components/GithubSettings.vue";
+import type { OpenBlueprintPayload } from "@/resources/types";
 import { CommandQueue } from "@/render/command";
 import BuildingOverview from "./components/BuildingOverview.vue";
 import BuildingPalette from "./components/BuildingPalette.vue";
@@ -760,7 +782,7 @@ const togglePin = () => {
         expandSidebar.value = true;
     }
 };
-const activeTab = ref<"info" | "operations" | "stats">("info");
+const activeTab = ref<"info" | "operations" | "stats" | "resource">("info");
 
 // ---------- 键鼠操作设置 ----------
 
@@ -1307,13 +1329,17 @@ onUnmounted(() => {
 let prevMd5Suffix = "";
 let prevBuildingsCount = -1;
 
-const parseBp = (s: string) => {
+/**
+ * 载入蓝图。`parsed` 为资源管理器的预解析结果，传了就跳过重复解析。
+ * 返回是否成功：失败时保留当前 data / 主蓝图文本 / 3D 预览不动的既有行为。
+ */
+const parseBp = (s: string, parsed?: BlueprintData) => {
     // 加载新蓝图或清空时退出编辑模式，恢复预览
     if (placement.appMode === "edit") exitEditMode();
     const md5Suffix = s.length >= 33 ? s.slice(-33) : "";
     if (s) {
         try {
-            data.value = shallowReactive(fromStr(s.trim()));
+            data.value = shallowReactive(parsed ?? fromStr(s.trim()));
             data.value.header = reactive(data.value.header);
             parseErrorMessage.value = "";
             watch(data.value, () => (codeExpired.value = true));
@@ -1329,7 +1355,7 @@ const parseBp = (s: string) => {
             selectedBuildingIndex.value = null;
             bpStr.value = s;
             codeExpired.value = false;
-            return;
+            return false;
         }
     } else {
         data.value = null;
@@ -1353,6 +1379,30 @@ const parseBp = (s: string) => {
     captureRenderSettings();
     // 重新导入后场景已按最新设置重建，清掉「待生效」提示
     settingsDirty.value = false;
+    return true;
+};
+
+/**
+ * 注入给资源管理器的三个按钮：与「保存文件」下载同源。
+ * 必须复用 `bpStrLatest()`（内部按 codeExpired 调 encodeBp → toStr），
+ * 直接 `toStr(data.value)` 会绕过脏标记，保存内容可能与界面不一致。
+ * 未载入蓝图或序列化失败时返回空串，按钮随之置灰。
+ */
+const getBlueprintText = (): string => {
+    if (!data.value) return "";
+    try {
+        return bpStrLatest();
+    } catch {
+        return "";
+    }
+};
+
+/** 轻量存在性判断：资源管理器用它算按钮状态，避免渲染期触发序列化 */
+const hasBlueprint = (): boolean => data.value !== null;
+
+/** 资源管理器打开成功后的回调：payload.parsed 已是解析结果，跳过重复解析 */
+const onResourceBlueprintOpen = (payload: OpenBlueprintPayload) => {
+    parseBp(payload.text, payload.parsed);
 };
 
 // 照片 → 地基蓝图
@@ -1770,6 +1820,10 @@ body {
     background: url(@/assets/icons/stats-tab-icon.png) center / 32px no-repeat;
 }
 
+.resource-tab {
+    background: url(@/assets/icons/resources.svg) center / 32px no-repeat;
+}
+
 .empty-hint {
     color: gray;
     font-size: 0.85rem;
@@ -2106,6 +2160,11 @@ ul.operations {
 }
 
 ul.operations > li.render-settings-li {
+    border-bottom: 0;
+    padding: 2px 0;
+}
+
+ul.operations > li.github-settings-li {
     border-bottom: 0;
     padding: 2px 0;
 }
@@ -2521,6 +2580,7 @@ ul.operations > li.input-settings-li {
         "当前素材包未提供该通道贴图": "当前素材包未提供该通道贴图",
         "GitHub": "GitHub",
         "反馈": "反馈",
+        "资源管理器": "资源管理器",
 
         "离线模型包": "离线模型包",
         "下载全部模型": "下载全部模型",
@@ -2601,6 +2661,7 @@ ul.operations > li.input-settings-li {
         "当前素材包未提供该通道贴图": "This texture channel is not available in the asset pack",
         "GitHub": "GitHub",
         "反馈": "Feedback",
+        "资源管理器": "Resource Explorer",
 
         "离线模型包": "Offline models",
         "下载全部模型": "Download all models",
