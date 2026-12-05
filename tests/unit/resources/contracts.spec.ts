@@ -6,6 +6,7 @@ import {
     DEFAULT_SAVE_FILE_NAME,
     DIR_HANDLE_ID,
     DIR_HANDLE_STORE,
+    DRAFT_STORE,
     FOLDER_PERMISSIONS,
     MAX_BLOB_BYTES,
     MAX_CUSTOM_REPOS,
@@ -46,8 +47,9 @@ describe('P0 契约：阈值与存储键', () => {
         expect(CACHE_DB_NAME).toBe('dsp-blueprint-editor-resources');
     });
 
-    test('DB 版本为 2：v1 只有 files，v2 增加 dirHandles 而不动旧记录', () => {
-        expect(CACHE_DB_VERSION).toBe(2);
+    test('DB 版本为 3：v1 只有 files，v2 增加 dirHandles，v3 增加 drafts，旧记录都不动', () => {
+        expect(CACHE_DB_VERSION).toBe(3);
+        expect(DRAFT_STORE).toBe('drafts');
     });
 });
 

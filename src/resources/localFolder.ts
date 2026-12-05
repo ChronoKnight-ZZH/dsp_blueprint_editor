@@ -187,6 +187,22 @@ export async function resolveParentDirectory(
     return { dir: cursor, fileName };
 }
 
+/** 按相对路径定位子目录，空路径即根目录；路径段经过同一套安全校验 */
+export async function resolveDirectory(
+    root: FileSystemDirectoryHandle,
+    path: string
+): Promise<FileSystemDirectoryHandle> {
+    let cursor = root;
+    for (const part of splitSafePath(path)) {
+        try {
+            cursor = await cursor.getDirectoryHandle(part);
+        } catch {
+            throw new ResourceError("NO_WRITABLE_HANDLE", path);
+        }
+    }
+    return cursor;
+}
+
 /** 定位已存在的文件句柄；文件被删除或不在目录内都视为不可写 */
 export async function resolveFileHandle(
     dir: FileSystemDirectoryHandle,
@@ -197,6 +213,59 @@ export async function resolveFileHandle(
         return await parent.dir.getFileHandle(parent.fileName);
     } catch {
         throw new ResourceError("NO_WRITABLE_HANDLE", path);
+    }
+}
+
+/** 与 localSave 的文件名净化使用同一组非法字符，但这里是拒绝而不是替换 */
+// eslint-disable-next-line no-control-regex -- 有意匹配 \u0000-\u001f
+const ILLEGAL_ENTRY_NAME = /[\\/:*?"<>|\u0000-\u001f]/;
+
+/** 新建条目名：去首尾空白后不得为空，不得含路径分隔符、保留字符或 `..` */
+export function validateEntryName(raw: string): string {
+    const name = raw.trim();
+    if (!name || name === "." || name.includes("..") || ILLEGAL_ENTRY_NAME.test(name)) {
+        throw new ResourceError("INVALID_NAME", raw);
+    }
+    return name;
+}
+
+/**
+ * 同名条目是否已存在（文件或目录都算）。
+ * 类型不匹配（同名但是另一种）表示已占用；其他异常不能当作"不存在"，否则会覆盖判断。
+ */
+export async function entryTaken(dir: FileSystemDirectoryHandle, name: string): Promise<boolean> {
+    const probes = [
+        () => dir.getDirectoryHandle(name),
+        () => dir.getFileHandle(name),
+    ];
+    for (const probe of probes) {
+        try {
+            await probe();
+            return true;
+        } catch (e) {
+            const errorName = (e as Error)?.name;
+            if (errorName === "TypeMismatchError") return true;
+            if (errorName !== "NotFoundError") {
+                throw new ResourceError("WRITE_FAILED", String(e));
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * 在选中目录下新建子文件夹（需读写权限）。
+ * 只读时由调用方在点击手势内先申请 readwrite；这里只负责复核与落盘，不弹窗。
+ */
+export async function createFolder(dir: FileSystemDirectoryHandle, rawName: string): Promise<void> {
+    const name = validateEntryName(rawName);
+    await ensureFolderPermission(dir, "readwrite");
+    if (await entryTaken(dir, name)) throw new ResourceError("NAME_CONFLICT", name);
+    try {
+        await dir.getDirectoryHandle(name, { create: true });
+    } catch (e) {
+        if (isResourceError(e)) throw e;
+        throw new ResourceError("WRITE_FAILED", String(e));
     }
 }
 

@@ -33,6 +33,9 @@ export const ERROR_TEXT_KEYS: Record<ResourceErrorCode, string> = {
     HANDLE_EXPIRED: "文件夹句柄已失效，请重新选择文件夹",
     WRITE_FAILED: "写入文件失败",
     INVALID_RESPONSE: "GitHub 返回了无法识别的数据",
+    NAME_CONFLICT: "同名文件或文件夹已存在",
+    INVALID_NAME: "名称不能为空，且不能包含 / \\ .. 等字符",
+    DRAFT_WRITE_FAILED: "草稿保存失败，内容保留在当前页面",
 };
 
 export const SAVE_DISABLED_TEXT_KEYS: Record<SaveDisabledReason, string> = {
@@ -65,6 +68,14 @@ export const NOTICE_CODES = [
     "TOKEN_CLEARED",
     "TOKEN_SAVE_FAILED",
     "TOKEN_EMPTY",
+    "ALL_SAVED",
+    "SAVE_ALL_PARTIAL",
+    "DRAFTS_DISCARDED",
+    "FILE_RENAMED",
+    "FILE_COPIED",
+    "FILE_DELETED",
+    "FOLDER_CREATED",
+    "PATH_COPIED",
 ] as const;
 export type NoticeCode = (typeof NOTICE_CODES)[number];
 
@@ -77,6 +88,14 @@ export const NOTICE_TEXT_KEYS: Record<NoticeCode, string> = {
     TOKEN_CLEARED: "Token 已清除",
     TOKEN_SAVE_FAILED: "Token 保存失败",
     TOKEN_EMPTY: "请输入 Token",
+    ALL_SAVED: "已保存全部草稿",
+    SAVE_ALL_PARTIAL: "部分草稿未能保存",
+    DRAFTS_DISCARDED: "已放弃全部未保存修改",
+    FILE_RENAMED: "已重命名",
+    FILE_COPIED: "已复制",
+    FILE_DELETED: "文件已删除",
+    FOLDER_CREATED: "已新增文件夹",
+    PATH_COPIED: "路径已复制",
 };
 
 /** 不影响主流程、只降低信心的提示（缓存写失败、树被截断、缓存被删） */

@@ -12,6 +12,12 @@ export function notFoundError(): Error {
     return error;
 }
 
+export function typeMismatchError(): Error {
+    const error = new Error("TypeMismatchError");
+    error.name = "TypeMismatchError";
+    return error;
+}
+
 /** 读取写入内容：调用方可能传 Blob、字符串或字节视图 */
 async function toText(data: BlobPart): Promise<string> {
     if (typeof data === "string") return data;
@@ -109,9 +115,16 @@ export class FakeDirectoryHandle {
         return this.requestResult;
     }
 
-    async getDirectoryHandle(name: string): Promise<FakeDirectoryHandle> {
-        const dir = this.dirs.get(name);
-        if (!dir) throw notFoundError();
+    async getDirectoryHandle(
+        name: string,
+        options: { create?: boolean } = {}
+    ): Promise<FakeDirectoryHandle> {
+        if (this.files.has(name)) throw typeMismatchError();
+        let dir = this.dirs.get(name);
+        if (!dir) {
+            if (!options.create) throw notFoundError();
+            dir = this.addDir(name);
+        }
         return dir;
     }
 
@@ -119,12 +132,18 @@ export class FakeDirectoryHandle {
         name: string,
         options: { create?: boolean } = {}
     ): Promise<FakeFileHandle> {
+        if (this.dirs.has(name)) throw typeMismatchError();
         let file = this.files.get(name);
         if (!file) {
             if (!options.create) throw notFoundError();
             file = this.addFile(name);
         }
         return file;
+    }
+
+    async removeEntry(name: string): Promise<void> {
+        if (this.files.delete(name) || this.dirs.delete(name)) return;
+        throw notFoundError();
     }
 
     async *entries(): AsyncGenerator<[string, FileSystemHandle]> {

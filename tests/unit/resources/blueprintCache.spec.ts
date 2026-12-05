@@ -1,13 +1,20 @@
 import {
     createIndexedDbCache,
+    createIndexedDbDraftCache,
     createIndexedDbHandleStore,
     createNoopCache,
+    createNoopDraftCache,
     createNoopHandleStore,
     localCacheId,
     remoteCacheId,
 } from '@/resources/blueprintCache';
-import { CACHE_FILES_STORE, DIR_HANDLE_STORE, DIR_HANDLE_ID } from '@/resources/types';
-import type { CachedBlueprintFile } from '@/resources/types';
+import {
+    CACHE_FILES_STORE,
+    DIR_HANDLE_STORE,
+    DIR_HANDLE_ID,
+    DRAFT_STORE,
+} from '@/resources/types';
+import type { CachedBlueprintFile, DraftRecord } from '@/resources/types';
 import { createFakeIdb } from './fakeIdb';
 
 const record = (
@@ -136,6 +143,87 @@ describe('blueprintCache - 版本升级', () => {
         const handles = createIndexedDbHandleStore(fake.factory);
         await handles.put('folder-9', fakeHandle('bp'));
         await expect(handles.get()).resolves.toMatchObject({ folderId: 'folder-9' });
+    });
+
+    test('v2 → v3 只补 drafts store，files 与 dirHandles 记录都保留', async () => {
+        const fake = createFakeIdb();
+        fake.seed(2, {
+            [CACHE_FILES_STORE]: [record('old', 42)],
+            [DIR_HANDLE_STORE]: [{ id: DIR_HANDLE_ID, folderId: 'folder-7', handle: fakeHandle('bp') }],
+        });
+
+        const cache = createIndexedDbCache(fake.factory);
+        await expect(cache.list()).resolves.toEqual([record('old', 42)]);
+
+        const drafts = createIndexedDbDraftCache(fake.factory);
+        await drafts.put({ id: 'old', text: 'edited', updatedAt: 1 });
+        await expect(drafts.get('old')).resolves.toMatchObject({ text: 'edited' });
+
+        const handles = createIndexedDbHandleStore(fake.factory);
+        await expect(handles.get()).resolves.toMatchObject({ folderId: 'folder-7' });
+    });
+});
+
+const draft = (id: string, text = 'BLUEPRINT:draft', updatedAt = 1): DraftRecord => ({
+    id,
+    text,
+    updatedAt,
+});
+
+describe('blueprintCache - 草稿 drafts store', () => {
+    test('put 覆盖同 id 草稿，get/list/remove 往返正确', async () => {
+        const fake = createFakeIdb();
+        const drafts = createIndexedDbDraftCache(fake.factory);
+        expect(drafts.kind).toBe('indexeddb');
+
+        await drafts.put(draft('a', 'first', 1));
+        await drafts.put(draft('a', 'second', 2));
+        await drafts.put(draft('b', 'other', 3));
+
+        expect(fake.rows(DRAFT_STORE).size).toBe(2);
+        await expect(drafts.get('a')).resolves.toEqual(draft('a', 'second', 2));
+        await expect(drafts.list()).resolves.toHaveLength(2);
+
+        await drafts.remove('a');
+        await drafts.remove('missing');
+        await expect(drafts.get('a')).resolves.toBeNull();
+        await expect(drafts.list()).resolves.toEqual([draft('b', 'other', 3)]);
+    });
+
+    test('草稿写失败（配额不足）抛 DRAFT_WRITE_FAILED，而不是 CACHE_WRITE_FAILED', async () => {
+        const fake = createFakeIdb();
+        const drafts = createIndexedDbDraftCache(fake.factory);
+        fake.controls.failWrite = 'QuotaExceededError';
+
+        await expect(drafts.put(draft('a'))).rejects.toMatchObject({
+            code: 'DRAFT_WRITE_FAILED',
+        });
+        await expect(drafts.remove('a')).rejects.toMatchObject({
+            code: 'DRAFT_WRITE_FAILED',
+        });
+    });
+
+    test('打不开 DB 时读降级为空，写抛 DRAFT_WRITE_FAILED', async () => {
+        const fake = createFakeIdb();
+        fake.controls.failOpen = 'blocked by policy';
+        const drafts = createIndexedDbDraftCache(fake.factory);
+
+        await expect(drafts.get('a')).resolves.toBeNull();
+        await expect(drafts.list()).resolves.toEqual([]);
+        await expect(drafts.put(draft('a'))).rejects.toMatchObject({
+            code: 'DRAFT_WRITE_FAILED',
+        });
+    });
+
+    test('无 indexedDB 时退化为内存草稿，刷新即丢但会话内可用', async () => {
+        expect(createIndexedDbDraftCache().kind).toBe('noop');
+
+        const drafts = createNoopDraftCache();
+        expect(drafts.kind).toBe('noop');
+        await drafts.put(draft('a', 'x'));
+        await expect(drafts.get('a')).resolves.toEqual(draft('a', 'x'));
+        await drafts.remove('a');
+        await expect(drafts.list()).resolves.toEqual([]);
     });
 });
 

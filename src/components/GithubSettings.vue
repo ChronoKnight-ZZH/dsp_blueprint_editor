@@ -28,6 +28,10 @@
                 <button type="button" @click="clearToken">{{ t("清除") }}</button>
             </div>
 
+            <p class="settings-hint">
+                {{ hasToken ? t("当前已设置 Token") : t("当前未设置 Token，未认证额度较低") }}
+            </p>
+
             <p v-if="messageText" class="settings-hint" :class="{ error: messageFailed }">
                 {{ messageText }}
             </p>
@@ -75,6 +79,7 @@ let messageTimer: number | undefined;
 const messageFailed = computed(
     () => message.value === "TOKEN_SAVE_FAILED" || message.value === "TOKEN_EMPTY"
 );
+const hasToken = computed(() => githubSettings.token.length > 0);
 const messageText = computed(() =>
     message.value ? t(noticeTextKey(message.value)) : ""
 );
@@ -233,7 +238,9 @@ function clearToken() {
         "请输入 Token": "请输入 Token",
         "Token 仅保存在本浏览器，不会上传": "Token 仅保存在本浏览器，不会上传",
         "建议使用仅含 Contents 读取权限的细粒度令牌": "建议使用仅含 Contents 读取权限的细粒度令牌",
-        "清除 Token 不会删除已缓存的蓝图与文件夹": "清除 Token 不会删除已缓存的蓝图与文件夹"
+        "清除 Token 不会删除已缓存的蓝图与文件夹": "清除 Token 不会删除已缓存的蓝图与文件夹",
+        "当前已设置 Token": "当前已设置 Token",
+        "当前未设置 Token，未认证额度较低": "当前未设置 Token，未认证额度较低"
     },
     "en": {
         "GitHub API": "GitHub API",
@@ -249,7 +256,9 @@ function clearToken() {
         "请输入 Token": "Enter a token",
         "Token 仅保存在本浏览器，不会上传": "The token is stored only in this browser and is never uploaded",
         "建议使用仅含 Contents 读取权限的细粒度令牌": "Use a fine-grained token with Contents read-only permission",
-        "清除 Token 不会删除已缓存的蓝图与文件夹": "Clearing the token does not delete cached blueprints or folders"
+        "清除 Token 不会删除已缓存的蓝图与文件夹": "Clearing the token does not delete cached blueprints or folders",
+        "当前已设置 Token": "A token is currently set",
+        "当前未设置 Token，未认证额度较低": "No token is set; unauthenticated rate limits are lower"
     }
 }
 </i18n>

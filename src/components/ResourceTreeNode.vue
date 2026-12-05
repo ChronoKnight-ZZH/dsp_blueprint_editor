@@ -3,34 +3,46 @@
         <div
             v-if="node.kind === 'dir'"
             class="tree-row dir"
-            :style="{ paddingLeft: `${level * 16}px` }"
-            @click="onToggle"
+            :class="{ selected: selectedKey === node.key }"
+            :style="{ paddingLeft: `${6 + level * 12}px` }"
+            @click="onDirClick"
         >
-            <span class="twisty">{{ expanded ? "▾" : "▸" }}</span>
+            <span class="chevron">{{ expanded ? "▾" : "▸" }}</span>
             <span class="label">{{ node.name }}</span>
             <span v-if="loading" class="hint">…</span>
+            <span v-else-if="truncated && !expanded" class="hint" :title="t('已超过 3 层，已截断')">
+                {{ t("已超过 3 层，已截断") }}
+            </span>
         </div>
 
         <button
             v-else
             class="tree-row file"
             :class="{ disabled: !node.openable }"
-            :style="{ paddingLeft: `${level * 16 + 16}px` }"
+            :style="{ paddingLeft: `${16 + level * 12}px` }"
             :disabled="!node.openable"
             @click="onOpen"
+            @contextmenu.prevent="onContextMenu"
         >
-            {{ node.name }}
+            <span class="file-icon">≡</span>
+            <span class="label">{{ node.name }}</span>
         </button>
 
         <!-- 递归自引用：SFC 按文件名解析 ResourceTreeNode -->
         <template v-if="node.kind === 'dir' && expanded">
             <ResourceTreeNode
-                v-for="child in childNodes"
+                v-for="child in node.children ?? []"
                 :key="child.key"
                 :node="child"
                 :level="level + 1"
-                @open="emit('open', $event)"
+                :expanded-keys="expandedKeys"
+                :loading-keys="loadingKeys"
+                :truncated-keys="truncatedKeys"
+                :selected-key="selectedKey"
                 @toggle="emit('toggle', $event)"
+                @select="emit('select', $event)"
+                @open="emit('open', $event)"
+                @contextmenu="emit('contextmenu', $event)"
             />
         </template>
     </div>
@@ -38,58 +50,51 @@
 
 <script setup lang="ts">
 /**
- * 目录树节点：只负责渲染、展开与转发事件。
+ * 目录树节点：只负责渲染与转发事件。
  *
- * 两条约束来自 P0 契约：
- * - 不写 `props.node`（`vue/no-mutating-props` 是 error）：懒加载结果放组件内 `childNodes`，
- *   `loaded` 标记也放本地，父级数据保持只读；
- * - 远程目录由 `buildRepoTree` 预置 `children`、没有 `loadChildren`，必须先判断存在再调用，
- *   否则本地/远程混用时 TypeError。
+ * 展开、加载、选中、截断提示都由 ResourceExplorer 持有并通过 props 下发：
+ * 「全部展开 / 全部折叠」需要从外部一次改掉所有节点的状态，节点自己保存状态就做不到。
+ * 子节点直接读 `node.children`，懒加载结果由父级写入，这里不改 props。
  */
-import { ref } from "vue";
+import { computed } from "vue";
+import { useI18n } from "vue-i18n";
 import type { ResourceTreeNode } from "@/resources/types";
+
+const { t } = useI18n();
 
 const props = defineProps<{
     node: ResourceTreeNode;
     level: number;
+    expandedKeys: ReadonlySet<string>;
+    loadingKeys: ReadonlySet<string>;
+    truncatedKeys: ReadonlySet<string>;
+    selectedKey: string;
 }>();
 
 const emit = defineEmits<{
-    (e: "open", node: ResourceTreeNode): void;
     (e: "toggle", node: ResourceTreeNode): void;
+    (e: "select", node: ResourceTreeNode): void;
+    (e: "open", node: ResourceTreeNode): void;
+    (e: "contextmenu", payload: { node: ResourceTreeNode; x: number; y: number }): void;
 }>();
 
-const expanded = ref(false);
-const loading = ref(false);
-// 远程节点进来就带 children；本地子目录首层为空，靠 loadChildren 填
-const childNodes = ref<ResourceTreeNode[]>(props.node.children ?? []);
-const loadedOnce = ref(Boolean(props.node.loaded));
+const expanded = computed(() => props.expandedKeys.has(props.node.key));
+const loading = computed(() => props.loadingKeys.has(props.node.key));
+const truncated = computed(() => props.truncatedKeys.has(props.node.key));
 
-async function onToggle() {
-    const node = props.node;
-    if (node.kind !== "dir") return;
-
-    if (node.loadChildren && !loadedOnce.value) {
-        loading.value = true;
-        try {
-            childNodes.value = await node.loadChildren();
-            loadedOnce.value = true;
-        } catch {
-            // 单个目录失败保持收起，不冒泡成未处理的 Promise rejection
-            return;
-        } finally {
-            loading.value = false;
-        }
-    }
-
-    expanded.value = !expanded.value;
-    emit("toggle", node);
+function onDirClick() {
+    emit("select", props.node);
+    emit("toggle", props.node);
 }
 
 function onOpen() {
     if (props.node.kind === "file" && props.node.openable) {
         emit("open", props.node);
     }
+}
+
+function onContextMenu(event: MouseEvent) {
+    emit("contextmenu", { node: props.node, x: event.clientX, y: event.clientY });
 }
 </script>
 
@@ -99,21 +104,34 @@ function onOpen() {
     align-items: center;
     gap: 4px;
     width: 100%;
-    padding: 2px 4px;
-    border: none;
+    height: 22px;
+    /* 缩进是内联 padding-left：必须 border-box，否则每层右移撑出横向滚动条 */
+    box-sizing: border-box;
+    padding: 0 4px;
+    border: 0;
     border-radius: 3px;
+    /* 关闭原生按钮外观，否则 disabled 的 .txt 会带一层灰色系统底色 */
+    appearance: none;
+    -webkit-appearance: none;
     background: transparent;
-    color: inherit;
+    color: #d8dde3;
     font: inherit;
+    font-size: 0.82rem;
     text-align: left;
     cursor: pointer;
 
     &:hover {
-        background: #ffffff1a;
+        background: #ffffff12;
     }
 
-    &.disabled {
+    &.selected {
+        background: #64a0dc2b;
+    }
+
+    &.disabled,
+    &:disabled {
         opacity: 0.45;
+        background: transparent;
         cursor: default;
 
         &:hover {
@@ -122,19 +140,46 @@ function onOpen() {
     }
 }
 
-.twisty {
-    width: 12px;
+.chevron {
     flex: none;
-    opacity: 0.7;
+    width: 12px;
+    color: #cfd6dd;
+    font-size: 0.7rem;
+    opacity: 0.8;
+}
+
+.file-icon {
+    flex: none;
+    width: 14px;
+    color: #8fa3b8;
+    font-size: 0.8rem;
+    text-align: center;
 }
 
 .label {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .hint {
-    opacity: 0.6;
+    flex: none;
+    margin-left: 4px;
+    color: #ffffff66;
+    font-size: 0.68rem;
+    white-space: nowrap;
 }
 </style>
+
+<i18n>
+{
+    "zh": {
+        "已超过 3 层，已截断": "已超过 3 层，已截断"
+    },
+    "en": {
+        "已超过 3 层，已截断": "Deeper than 3 levels; truncated"
+    }
+}
+</i18n>

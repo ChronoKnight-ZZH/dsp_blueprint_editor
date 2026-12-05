@@ -7,7 +7,8 @@
             @click-empty="palette?.collapse()"
         />
         <div class="sidebar" :class="{ expanded: sidebarExpanded }">
-            <div>
+            <!-- 吸顶：四个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
+            <div class="tab-bar">
                 <div
                     class="info-tab tab"
                     :class="{ active: activeTab === 'info' }"
@@ -614,6 +615,7 @@
                 :active="activeTab === 'resource'"
                 :get-blueprint-text="getBlueprintText"
                 :has-blueprint="hasBlueprint"
+                :blueprint-revision="blueprintRevision"
                 @open-blueprint="onResourceBlueprintOpen"
             />
             <footer>
@@ -1149,6 +1151,8 @@ watch(advancedOpen, (open) => {
 
 const working = ref(false);
 const codeExpired = ref(false);
+/** 蓝图每次被编辑自增，资源管理器据此追踪未保存草稿 */
+const blueprintRevision = ref(0);
 const parseErrorMessage = ref("");
 const selectedBuildingIndex = ref(null as number | null);
 
@@ -1342,7 +1346,10 @@ const parseBp = (s: string, parsed?: BlueprintData) => {
             data.value = shallowReactive(parsed ?? fromStr(s.trim()));
             data.value.header = reactive(data.value.header);
             parseErrorMessage.value = "";
-            watch(data.value, () => (codeExpired.value = true));
+            watch(data.value, () => {
+                codeExpired.value = true;
+                blueprintRevision.value++;
+            });
             if (typeof gtag !== "undefined") {
                 gtag("event", "bp_parse", {
                     bp_length: s.length,
@@ -1795,6 +1802,18 @@ body {
         background-color: #64a0dc;
         // transform: rotate(45deg);
     }
+}
+
+/* 侧栏滚动时 tab 条固定在最上方；背景需不透明，避免滚动的列表从缝里透出来 */
+.tab-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    margin: 0 -10px;
+    padding: 0 10px;
+    background: #0b0f14f2;
+    backdrop-filter: blur(6px);
 }
 
 .tab {

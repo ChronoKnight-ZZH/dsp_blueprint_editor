@@ -1,26 +1,30 @@
 /**
- * 蓝图文本缓存与目录句柄持久化（IndexedDB，DB 版本 2）。
+ * 蓝图文本缓存、目录句柄与草稿持久化（IndexedDB，DB 版本 3）。
  *
  * 结构（方案 §3.2 / 附录 B）：
  * - `files`：`keyPath: "id"`，索引 `openedAt`，存蓝图原文与最近文件元数据；
  * - `dirHandles`：`keyPath: "id"`，只存 1 条 `{ id: "last-folder", folderId, handle }`；
  *   `FileSystemDirectoryHandle` 可结构化克隆，但 `JSON.stringify` 会变 `{}`，
- *   所以只能进 IndexedDB，不能进 localStorage。
+ *   所以只能进 IndexedDB，不能进 localStorage；
+ * - `drafts`：`keyPath: "id"`，未保存修改，key 与 `files` 的 id 相同（V2.4）。
  *
  * 失败策略（对应验收 E7 / E16 / B10）：
  * - 写入（put/remove/clear）失败一律抛错，由调用方决定"只警告、继续打开"；
+ *   草稿写入失败单独映射为 DRAFT_WRITE_FAILED，便于 UI 提示「草稿保存失败」；
  * - 读取失败退化成"没有缓存"（get 返回 null、list 返回 []），不能让缓存故障阻断打开流程；
  * - IndexedDB 不可用（隐私模式/无该 API）时返回 noop 实现，功能照常只是刷新即丢。
  */
 import { ResourceError } from "./errors";
+import type { ResourceErrorCode } from "./errors";
 import {
     CACHE_DB_NAME,
     CACHE_DB_VERSION,
     CACHE_FILES_STORE,
     DIR_HANDLE_ID,
     DIR_HANDLE_STORE,
+    DRAFT_STORE,
 } from "./types";
-import type { CachedBlueprintFile, StoredFolderHandle } from "./types";
+import type { CachedBlueprintFile, DraftRecord, StoredFolderHandle } from "./types";
 
 export interface BlueprintCache {
     readonly kind: "indexeddb" | "noop";
@@ -37,6 +41,15 @@ export interface FolderHandleStore {
     put(folderId: string, handle: FileSystemDirectoryHandle): Promise<void>;
     get(): Promise<StoredFolderHandle | null>;
     clear(): Promise<void>;
+}
+
+export interface DraftCache {
+    readonly kind: "indexeddb" | "noop";
+    /** 写失败抛 DRAFT_WRITE_FAILED；内容仍由调用方保留在内存中 */
+    put(draft: DraftRecord): Promise<void>;
+    get(id: string): Promise<DraftRecord | null>;
+    list(): Promise<DraftRecord[]>;
+    remove(id: string): Promise<void>;
 }
 
 function resolveIndexedDb(): IDBFactory | undefined {
@@ -69,6 +82,10 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
             // v1 → v2 只新增 store，不动已有 files 记录；contains 守卫保证重复升级安全
             if (!db.objectStoreNames.contains(DIR_HANDLE_STORE)) {
                 db.createObjectStore(DIR_HANDLE_STORE, { keyPath: "id" });
+            }
+            // v2 → v3 同理，只新增 drafts
+            if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+                db.createObjectStore(DRAFT_STORE, { keyPath: "id" });
             }
         };
         request.onsuccess = () => {
@@ -113,7 +130,8 @@ function txDone(tx: IDBTransaction): Promise<void> {
 async function writeInTx(
     database: IDBDatabase,
     storeName: string,
-    exec: (store: IDBObjectStore) => void
+    exec: (store: IDBObjectStore) => void,
+    code: ResourceErrorCode = "CACHE_WRITE_FAILED"
 ): Promise<void> {
     try {
         const tx = database.transaction(storeName, "readwrite");
@@ -122,10 +140,19 @@ async function writeInTx(
         exec(tx.objectStore(storeName));
         await done;
     } catch (e) {
-        throw new ResourceError(
-            "CACHE_WRITE_FAILED",
-            e instanceof ResourceError ? e.message : String(e)
-        );
+        throw new ResourceError(code, e instanceof ResourceError ? e.message : String(e));
+    }
+}
+
+/** 打开库失败也按写失败处理：调用方只需要处理一种错误 */
+async function openForWrite(
+    open: () => Promise<IDBDatabase>,
+    code: ResourceErrorCode = "CACHE_WRITE_FAILED"
+): Promise<IDBDatabase> {
+    try {
+        return await open();
+    } catch (e) {
+        throw new ResourceError(code, e instanceof ResourceError ? e.message : String(e));
     }
 }
 
@@ -291,6 +318,81 @@ export function createNoopHandleStore(): FolderHandleStore {
         },
         async clear() {
             memory = null;
+        },
+    };
+}
+
+// ---- 草稿（drafts store）----
+export function createIndexedDbDraftCache(factory?: IDBFactory): DraftCache {
+    const idb = factory ?? resolveIndexedDb();
+    if (!idb) return createNoopDraftCache();
+
+    let dbPromise: Promise<IDBDatabase> | null = null;
+    const db = () => (dbPromise ??= openDatabase(idb));
+
+    return {
+        kind: "indexeddb",
+
+        async put(draft) {
+            await writeInTx(
+                await openForWrite(db, "DRAFT_WRITE_FAILED"),
+                DRAFT_STORE,
+                (store) => store.put(draft),
+                "DRAFT_WRITE_FAILED"
+            );
+        },
+
+        async get(id) {
+            try {
+                const database = await db();
+                const tx = database.transaction(DRAFT_STORE, "readonly");
+                const row = (await requestToPromise(
+                    tx.objectStore(DRAFT_STORE).get(id)
+                )) as DraftRecord | undefined;
+                return row ?? null;
+            } catch {
+                return null;
+            }
+        },
+
+        async list() {
+            try {
+                const database = await db();
+                const tx = database.transaction(DRAFT_STORE, "readonly");
+                return (await requestToPromise(
+                    tx.objectStore(DRAFT_STORE).getAll()
+                )) as DraftRecord[];
+            } catch {
+                return [];
+            }
+        },
+
+        async remove(id) {
+            await writeInTx(
+                await openForWrite(db, "DRAFT_WRITE_FAILED"),
+                DRAFT_STORE,
+                (store) => store.delete(id),
+                "DRAFT_WRITE_FAILED"
+            );
+        },
+    };
+}
+
+export function createNoopDraftCache(): DraftCache {
+    const memory = new Map<string, DraftRecord>();
+    return {
+        kind: "noop",
+        async put(draft) {
+            memory.set(draft.id, draft);
+        },
+        async get(id) {
+            return memory.get(id) ?? null;
+        },
+        async list() {
+            return [...memory.values()];
+        },
+        async remove(id) {
+            memory.delete(id);
         },
     };
 }

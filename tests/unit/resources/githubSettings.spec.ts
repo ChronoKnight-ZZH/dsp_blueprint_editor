@@ -1,12 +1,17 @@
 import {
     BUILTIN_REPOS,
     createGithubSettings,
+    createRepoConnectionStore,
+    createRepoTreeStore,
 } from '@/resources/githubSettings';
 import type { StorageLike } from '@/resources/githubSettings';
 import type { ResourceError } from '@/resources/errors';
 import {
     CUSTOM_REPOS_STORAGE_KEY,
     MAX_CUSTOM_REPOS,
+    REMOVED_BUILTIN_STORAGE_KEY,
+    REPO_CONNECTIONS_SESSION_KEY,
+    REPO_TREES_SESSION_KEY,
     TOKEN_STORAGE_KEY,
 } from '@/resources/types';
 
@@ -295,5 +300,212 @@ describe('githubSettings - 自定义仓库', () => {
         const all = settings.allRepos();
         expect(all[0]).toBe(BUILTIN_REPOS[0]);
         expect(all.map((repo) => repo.name)).toEqual(['TTenYX', 'a']);
+    });
+});
+
+describe('githubSettings - 内置仓库删除与恢复', () => {
+    const TTENYX = BUILTIN_REPOS[0].id;
+
+    test('删除内置仓库只记录 id，内置数据本身不变，刷新后仍隐藏', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+
+        settings.removeRepo(TTENYX);
+        expect(settings.allRepos()).toEqual([]);
+        expect(JSON.parse(storage.map.get(REMOVED_BUILTIN_STORAGE_KEY) ?? '[]')).toEqual([TTENYX]);
+        expect(BUILTIN_REPOS[0].name).toBe('TTenYX');
+
+        const reloaded = createGithubSettings(storage);
+        expect(reloaded.allRepos()).toEqual([]);
+        expect(reloaded.state.removedBuiltinIds).toEqual([TTENYX]);
+    });
+
+    test('删除内置仓库后可用同一地址新增自定义仓库，且刷新后不被误丢', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+        settings.removeRepo(TTENYX);
+
+        const repo = settings.addCustomRepo(
+            customRepo('My TTenYX', 'https://github.com/TTenYX/TTenYXDSPBlueprints')
+        );
+        expect(repo.id).toBe('custom:ttenyx/ttenyxdspblueprints');
+
+        const reloaded = createGithubSettings(storage);
+        expect(reloaded.state.customRepos.map((item) => item.id)).toEqual([repo.id]);
+    });
+
+    test('恢复内置仓库清除删除记录，并返回原内置数据（填入示例）', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+        settings.removeRepo(TTENYX);
+
+        expect(settings.restoreBuiltinRepo()).toBe(BUILTIN_REPOS[0]);
+        expect(settings.allRepos()).toEqual([...BUILTIN_REPOS]);
+        expect(storage.map.get(REMOVED_BUILTIN_STORAGE_KEY)).toBe('[]');
+    });
+
+    test('恢复时若同地址自定义仓库已存在，拒绝重复', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+        settings.removeRepo(TTENYX);
+        settings.addCustomRepo(customRepo('x', 'https://github.com/TTenYX/TTenYXDSPBlueprints'));
+
+        const error = thrown(() => settings.restoreBuiltinRepo());
+        expect(error.message).toBe('DUPLICATE');
+        expect(settings.state.removedBuiltinIds).toEqual([TTENYX]);
+    });
+
+    test('持久化失败时删除内置仓库回滚内存', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+        storage.failSet = true;
+
+        const error = thrown(() => settings.removeRepo(TTENYX));
+        expect(error.code).toBe('CACHE_WRITE_FAILED');
+        expect(settings.allRepos()).toEqual([...BUILTIN_REPOS]);
+    });
+
+    test('编辑内置仓库：落为自定义仓库并隐藏内置项，刷新后同地址不会被清洗掉', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+
+        const edited = settings.updateRepo(
+            TTENYX,
+            customRepo('改过的名字', 'https://github.com/TTenYX/TTenYXDSPBlueprints.git')
+        );
+        expect(edited).toEqual({
+            id: 'custom:ttenyx/ttenyxdspblueprints',
+            name: '改过的名字',
+            url: 'https://github.com/TTenYX/TTenYXDSPBlueprints',
+        });
+        expect(settings.allRepos()).toEqual([edited]);
+
+        const reloaded = createGithubSettings(storage);
+        expect(reloaded.allRepos()).toEqual([edited]);
+    });
+
+    test('编辑内置仓库为已存在的其他地址时拒绝，内置项保持不变', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+        settings.addCustomRepo(customRepo('a', 'owner/repo'));
+
+        const error = thrown(() => settings.updateRepo(TTENYX, customRepo('x', 'owner/repo')));
+        expect(error.message).toBe('DUPLICATE');
+        expect(settings.allRepos().map((repo) => repo.id)).toEqual([TTENYX, 'custom:owner/repo']);
+    });
+
+    test('updateRepo 对自定义仓库等同于 updateCustomRepo', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+        const repo = settings.addCustomRepo(customRepo('a', 'owner/repo'));
+
+        const renamed = settings.updateRepo(repo.id, customRepo('b', 'owner/repo'));
+        expect(renamed.name).toBe('b');
+        expect(settings.state.removedBuiltinIds).toEqual([]);
+    });
+
+    test('删除不存在的内置 id 或已删除项是 no-op，不写存储', () => {
+        const storage = new MemoryStorage();
+        const settings = createGithubSettings(storage);
+
+        settings.removeRepo('builtin:none');
+        settings.removeRepo('custom:none');
+        expect(storage.map.has(REMOVED_BUILTIN_STORAGE_KEY)).toBe(false);
+
+        settings.removeRepo(TTENYX);
+        storage.failSet = true;
+        expect(() => settings.removeRepo(TTENYX)).not.toThrow();
+    });
+
+    test('损坏的删除记录被忽略，未知 id 不生效', () => {
+        const storage = new MemoryStorage();
+        storage.setItem(REMOVED_BUILTIN_STORAGE_KEY, JSON.stringify(['builtin:ghost', 42, TTENYX, TTENYX]));
+
+        const settings = createGithubSettings(storage);
+        expect(settings.state.removedBuiltinIds).toEqual([TTENYX]);
+        expect(settings.allRepos()).toEqual([]);
+    });
+});
+
+describe('githubSettings - 仓库连接状态（sessionStorage）', () => {
+    test('连接、断开、忘记：写入会话存储并可跨实例恢复', () => {
+        const session = new MemoryStorage();
+        const store = createRepoConnectionStore(session);
+
+        store.setConnected('owner/repo', true);
+        expect(store.isConnected('owner/repo')).toBe(true);
+        expect(JSON.parse(session.map.get(REPO_CONNECTIONS_SESSION_KEY) ?? '{}')).toEqual({
+            'owner/repo': true,
+        });
+
+        const restored = createRepoConnectionStore(session);
+        expect(restored.isConnected('owner/repo')).toBe(true);
+
+        restored.setConnected('owner/repo', false);
+        expect(restored.isConnected('owner/repo')).toBe(false);
+
+        store.setConnected('owner/other', true);
+        store.forget('owner/other');
+        expect(store.isConnected('owner/other')).toBe(false);
+    });
+
+    test('存储损坏或不可写时仍以内存值工作，不抛错', () => {
+        const broken = new MemoryStorage();
+        broken.setItem(REPO_CONNECTIONS_SESSION_KEY, '[oops');
+        const store = createRepoConnectionStore(broken);
+        expect(store.isConnected('owner/repo')).toBe(false);
+
+        broken.failSet = true;
+        expect(() => store.setConnected('owner/repo', true)).not.toThrow();
+        expect(store.isConnected('owner/repo')).toBe(true);
+    });
+
+    test('无存储（null）时退化为纯内存', () => {
+        const store = createRepoConnectionStore(null);
+        store.setConnected('owner/repo', true);
+        expect(store.isConnected('owner/repo')).toBe(true);
+    });
+});
+
+describe('githubSettings - 仓库目录会话缓存', () => {
+    const cached = {
+        branch: 'main',
+        tree: [{ key: 'a.txt', name: 'a.txt', path: 'a.txt', kind: 'file' as const, openable: true }],
+        truncated: false,
+    };
+
+    test('写入后可跨实例读取，删除后消失', () => {
+        const session = new MemoryStorage();
+        const store = createRepoTreeStore(session);
+
+        store.set('owner/repo', cached);
+        expect(store.get('owner/repo')).toEqual(cached);
+
+        expect(createRepoTreeStore(session).get('owner/repo')).toEqual(cached);
+
+        store.forget('owner/repo');
+        expect(store.get('owner/repo')).toBeUndefined();
+        expect(createRepoTreeStore(session).get('owner/repo')).toBeUndefined();
+    });
+
+    test('损坏条目被忽略，合法条目保留', () => {
+        const session = new MemoryStorage();
+        session.setItem(
+            REPO_TREES_SESSION_KEY,
+            JSON.stringify({ 'owner/bad': { branch: 1 }, 'owner/repo': cached })
+        );
+
+        const store = createRepoTreeStore(session);
+        expect(store.get('owner/bad')).toBeUndefined();
+        expect(store.get('owner/repo')).toEqual(cached);
+    });
+
+    test('配额不足时仍保留内存值，本次会话可用', () => {
+        const session = new MemoryStorage();
+        const store = createRepoTreeStore(session);
+        session.failSet = true;
+
+        expect(() => store.set('owner/repo', cached)).not.toThrow();
+        expect(store.get('owner/repo')).toEqual(cached);
     });
 });

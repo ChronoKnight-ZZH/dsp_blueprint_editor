@@ -8,8 +8,10 @@ import {
     queryFolderPermission,
     readLocalTxt,
     readLocalTxtFile,
+    createFolder,
     resolveFileHandle,
     restoreFolder,
+    validateEntryName,
 } from '@/resources/localFolder';
 import type { DirectoryPicker } from '@/resources/localFolder';
 import { createNoopHandleStore } from '@/resources/blueprintCache';
@@ -333,5 +335,110 @@ describe('localFolder - 相对路径解析', () => {
 
         const error = await thrown(resolveFileHandle(asDirectory(root), 'nope/a.txt'));
         expect(error.code).toBe('NO_WRITABLE_HANDLE');
+    });
+});
+
+describe('localFolder - 新建名称校验', () => {
+    test('去空白后返回合法名称', () => {
+        expect(validateEntryName('  新建文件夹  ')).toBe('新建文件夹');
+    });
+
+    test.each([
+        ['空名', ''],
+        ['只有空白', '   '],
+        ['当前目录 .', '.'],
+        ['含 ..', 'a..b'],
+        ['含斜杠', 'a/b'],
+        ['含反斜杠', 'a\\b'],
+        ['含 Windows 保留字符', 'a:b'],
+        ['含控制字符', 'a\u0001b'],
+    ])('%s → INVALID_NAME', (_label, name) => {
+        let code: string | undefined;
+        try {
+            validateEntryName(name);
+        } catch (e) {
+            code = (e as ResourceError).code;
+        }
+        expect(code).toBe('INVALID_NAME');
+    });
+});
+
+describe('localFolder - 新增文件夹（createFolder）', () => {
+    test('读写权限已授予时直接创建，不弹窗', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'granted';
+
+        await createFolder(asDirectory(root), '新文件夹');
+
+        expect(root.dirs.has('新文件夹')).toBe(true);
+        expect(root.requestLog).toEqual([]);
+    });
+
+    test('只读但用户手势内授予 readwrite 后可创建', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'prompt';
+        root.requestResult = 'granted';
+
+        await createFolder(asDirectory(root), 'sub');
+
+        expect(root.requestLog).toEqual(['readwrite']);
+        expect(root.dirs.has('sub')).toBe(true);
+    });
+
+    test('写权限被拒绝 → PERMISSION_DENIED，且不调用 requestPermission', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'denied';
+
+        const error = await thrown(createFolder(asDirectory(root), 'sub'));
+
+        expect(error.code).toBe('PERMISSION_DENIED');
+        expect(root.requestLog).toEqual([]);
+        expect(root.dirs.size).toBe(0);
+    });
+
+    test('用户拒绝授权（prompt 后 denied）→ PERMISSION_DENIED，不创建', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'prompt';
+        root.requestResult = 'denied';
+
+        const error = await thrown(createFolder(asDirectory(root), 'sub'));
+
+        expect(error.code).toBe('PERMISSION_DENIED');
+        expect(root.dirs.size).toBe(0);
+    });
+
+    test('同名文件夹或同名文件都返回 NAME_CONFLICT', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'granted';
+        root.addDir('dup');
+        root.addFile('file.txt', 'x');
+
+        const folderConflict = await thrown(createFolder(asDirectory(root), 'dup'));
+        expect(folderConflict.code).toBe('NAME_CONFLICT');
+
+        const fileConflict = await thrown(createFolder(asDirectory(root), 'file.txt'));
+        expect(fileConflict.code).toBe('NAME_CONFLICT');
+    });
+
+    test('非法名称在权限检查前被拒绝', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'prompt';
+
+        const error = await thrown(createFolder(asDirectory(root), '../escape'));
+
+        expect(error.code).toBe('INVALID_NAME');
+        expect(root.requestLog).toEqual([]);
+    });
+
+    test('创建失败的系统错误映射为 WRITE_FAILED', async () => {
+        const root = new FakeDirectoryHandle('root');
+        root.writePermission = 'granted';
+        root.getDirectoryHandle = async (_name: string, options?: { create?: boolean }) => {
+            if (options?.create) throw new Error('disk full');
+            throw Object.assign(new Error('NotFoundError'), { name: 'NotFoundError' });
+        };
+
+        const error = await thrown(createFolder(asDirectory(root), 'sub'));
+        expect(error.code).toBe('WRITE_FAILED');
     });
 });

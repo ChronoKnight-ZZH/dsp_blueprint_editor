@@ -19,20 +19,37 @@ export const MAX_CUSTOM_REPOS = 30;
 /** 额度刷新节流：5 秒内的多次触发合并为一次，手动刷新用 force 绕过 */
 export const RATE_LIMIT_THROTTLE_MS = 5000;
 export const DEFAULT_SAVE_FILE_NAME = "blueprint.txt";
+/** 复制 .txt 时插在原名与 .txt 之间的后缀（V2.4 D7） */
+export const COPY_SUFFIX = "_Code";
+/** 默认展开层数：超过的文件夹保持收起并提示截断（V2.4 D8） */
+export const DEFAULT_EXPAND_DEPTH = 3;
+/** 草稿写入节流：连续编辑时只在停顿后写一次 IndexedDB（方案 §5.9） */
+export const DRAFT_WRITE_THROTTLE_MS = 500;
 
 // ---------- 存储键与 DB 结构 ----------
 
 // localStorage 只放小配置；目录句柄不能走 localStorage（JSON.stringify 会把它变成 {}）。
 export const TOKEN_STORAGE_KEY = "dsp-blueprint-editor:github-token";
 export const CUSTOM_REPOS_STORAGE_KEY = "dsp-blueprint-editor:github-repos";
+/** 被用户删除/编辑过的内置仓库 id 列表；内置数据本身只读，靠这里过滤 */
+export const REMOVED_BUILTIN_STORAGE_KEY = "dsp-blueprint-editor:github-removed-builtin";
+/** 仓库连接状态只在当前会话有效，关闭页面即失效；值为 { [repoKey]: true } */
+export const REPO_CONNECTIONS_SESSION_KEY = "dsp-blueprint-editor:repo-connections";
+/** 仓库目录缓存同样只在会话内保留；刷新页面后目录仍在则保持已连接（方案 §5.12） */
+export const REPO_TREES_SESSION_KEY = "dsp-blueprint-editor:repo-trees";
 
 export const CACHE_DB_NAME = "dsp-blueprint-editor-resources";
-/** v2 在 v1 的 files 之外新增 dirHandles；升级只建 store，不动旧记录 */
-export const CACHE_DB_VERSION = 2;
+/**
+ * v2 在 v1 的 files 之外新增 dirHandles；v3 再新增 drafts。
+ * 每次升级只建 store，不动旧记录（方案 B10 / U5）。
+ */
+export const CACHE_DB_VERSION = 3;
 export const CACHE_FILES_STORE = "files";
 export const DIR_HANDLE_STORE = "dirHandles";
 /** dirHandles 固定主键：表示「只保留最近 1 个目录」 */
 export const DIR_HANDLE_ID = "last-folder";
+/** 未保存草稿，key 与最近文件记录 id 相同；保存或放弃后删除 */
+export const DRAFT_STORE = "drafts";
 
 // ---------- 仓库配置 ----------
 
@@ -155,6 +172,13 @@ export interface ResourceTreeNode {
     /** 本地子目录懒加载；远程树由 buildRepoTree 预置 children，没有该字段 */
     loadChildren?: () => Promise<ResourceTreeNode[]>;
     loaded?: boolean;
+}
+
+/** drafts 记录：编辑后尚未写回磁盘的蓝图文本；不包含 Token 或 API 响应 */
+export interface DraftRecord {
+    id: string;
+    text: string;
+    updatedAt: number;
 }
 
 // ---------- 本地目录状态 ----------

@@ -28,6 +28,9 @@ export const RESOURCE_ERROR_CODES = [
     "HANDLE_EXPIRED",
     "WRITE_FAILED",
     "INVALID_RESPONSE",
+    "NAME_CONFLICT",
+    "INVALID_NAME",
+    "DRAFT_WRITE_FAILED",
 ] as const;
 
 export type ResourceErrorCode = (typeof RESOURCE_ERROR_CODES)[number];
