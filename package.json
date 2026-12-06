@@ -1,6 +1,6 @@
 {
     "name": "dsp_blueprint_editor",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "private": true,
     "main": "dist-lib/dsp-blueprint-editor.umd.js",
     "module": "dist-lib/dsp-blueprint-editor.esm.js",
@@ -69,6 +69,7 @@
         "sass": "^1.49.8",
         "sass-loader": "^13.0.0",
         "sharp": "^0.33.5",
+        "standard-version": "^9.5.0",
         "ts-jest": "^29.0.0",
         "ts-node": "^10.5.0",
         "tsconfig-paths": "^4.2.0",
