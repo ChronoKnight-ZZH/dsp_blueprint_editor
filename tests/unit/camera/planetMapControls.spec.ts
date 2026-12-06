@@ -208,6 +208,65 @@ describe('PlanetMapControls（星球地图相机）', () => {
         }
     });
 
+    it('Q/E 是左右转向：只改方位、不改仰角，Q 与 E 方向相反', () => {
+        const press = (
+            controls: ReturnType<typeof createControls>['controls'],
+            code: string
+        ) =>
+            (controls as unknown as { handleKeyDown(e: KeyboardEvent): void })
+                .handleKeyDown({ code, preventDefault() { /* noop */ } } as KeyboardEvent);
+
+        const turn = (code: string) => {
+            const { controls } = createControls();
+            anchor(controls.anchor, 0, 0, 1);
+            controls.viewDir.set(0, 1, 0);
+            controls.tilt = 45 * DEG;
+            controls.distance = 150;
+            controls.update();
+
+            const before = controls.viewDir.clone();
+            const anchorBefore = controls.anchor.clone();
+            press(controls, code);
+            controls.updateTimeDelta(0.5);
+            const after = controls.viewDir.clone();
+
+            return {
+                controls,
+                before,
+                after,
+                anchorBefore,
+                // 绕 anchor 的有符号转角：叉积在法线上的投影
+                signed: new Vector3()
+                    .crossVectors(before, after)
+                    .dot(controls.anchor),
+                delta: before.angleTo(after),
+            };
+        };
+
+        const q = turn('KeyQ');
+        const e = turn('KeyE');
+
+        for (const r of [q, e]) {
+            // 转向只改方位：仰角与锚点都不动
+            expect(r.controls.tilt).toBeCloseTo(45 * DEG, 9);
+            expect(r.controls.anchor.angleTo(r.anchorBefore)).toBeLessThan(1e-9);
+            expect(r.controls.viewDir.dot(r.controls.anchor)).toBeCloseTo(0, 9);
+        }
+
+        // Q 向左（正向方位）、E 向右，速率相同：60°/s × 0.5s = 30°
+        expect(q.signed).toBeGreaterThan(0);
+        expect(e.signed).toBeLessThan(0);
+        expect(q.delta).toBeCloseTo(e.delta, 9);
+        expect(q.delta).toBeCloseTo(30 * DEG, 6);
+
+        // 松开按键后不再继续转
+        const frozen = q.controls.viewDir.clone();
+        (q.controls as unknown as { handleKeyUp(e: KeyboardEvent): void })
+            .handleKeyUp({ code: 'KeyQ' } as KeyboardEvent);
+        q.controls.updateTimeDelta(0.5);
+        expect(q.controls.viewDir.angleTo(frozen)).toBeLessThan(1e-9);
+    });
+
     it('reset() 回到 setHome() 给的入场姿态', () => {
         const { camera, controls } = createControls();
         const home = new Vector3(1, 0, 0);
@@ -228,7 +287,7 @@ describe('PlanetMapControls（星球地图相机）', () => {
             .toBeCloseTo(R + 1.5 + 240 * Math.sin(85 * DEG), 6);
     });
 
-    it('N 键在未 setHome 时回到距球心 2R 的 +Z 俯瞰（与库 resetCamera 一致）', () => {
+    it('N 键带动画复位：动画期间禁用控件，结束后回到距球心 2R 的 +Z 俯瞰', () => {
         const { camera, controls } = createControls();
 
         anchor(controls.anchor, 0.5, 0.5, 0.7);
@@ -237,11 +296,202 @@ describe('PlanetMapControls（星球地图相机）', () => {
         controls.setDistance(10);
         controls.update();
 
+        const startPosition = camera.position.clone();
+        const startAnchor = controls.anchor.clone();
+
         (controls as unknown as { handleKeyDown(e: KeyboardEvent): void })
             .handleKeyDown({ code: 'KeyN', preventDefault() { /* noop */ } } as KeyboardEvent);
 
-        expect(controls.anchor.angleTo(new Vector3(0, 0, 1))).toBeLessThan(1e-9);
+        // 接管瞬间：相机不动、参数不动，controls 已禁用
+        expect(controls.enabled).toBe(false);
+        expect(camera.position.distanceTo(startPosition)).toBeCloseTo(0, 9);
+        expect(controls.anchor.angleTo(startAnchor)).toBeLessThan(1e-9);
+
+        // 拖拽在动画期间不生效
+        controls.onMouseMove({ clientX: 300, clientY: 300 } as unknown as PointerEvent);
+        controls.update();
+        expect(controls.anchor.angleTo(startAnchor)).toBeLessThan(1e-9);
+
+        const step = 1 / 60;
+        const frames = Math.ceil(controls.resetAnimationDuration / step) + 1;
+        for (let i = 0; i < frames; i++) {
+            controls.updateTimeDelta(step);
+            controls.update();
+        }
+
+        // 动画结束：控制权交还，终点与 reset(2R) 一致
+        expect(controls.enabled).toBe(true);
+        expect(controls.anchor.angleTo(new Vector3(0, 0, 1))).toBeLessThan(1e-6);
         expect(controls.tilt).toBeCloseTo(85 * DEG, 9);
-        expect(camera.position.length()).toBeCloseTo(2 * R, 6);
+        expect(camera.position.length()).toBeCloseTo(2 * R, 4);
+        expect(camera.up.angleTo(controls.anchor)).toBeLessThan(1e-6);
+    });
+});
+
+describe('阻尼（enableDamping）', () => {
+    const pointer = (x: number, y: number) =>
+        ({ clientX: x, clientY: y, pageX: x, pageY: y } as unknown as PointerEvent);
+
+    /** 四个参数统一摆到「远离夹取边界」的初始状态 */
+    function setup() {
+        const { camera, controls } = createControls();
+        anchor(controls.anchor, 0, 0, 1);
+        controls.viewDir.set(0, 1, 0);
+        controls.tilt = 45 * DEG;
+        controls.distance = 150;
+        controls.update();
+        return { camera, controls };
+    }
+
+    it('拖拽只入队：一帧只应用一部分，继续 update 后收敛到一次性旋转的结果', () => {
+        const a = setup();
+        const b = setup();
+        const viewBefore = b.controls.viewDir.clone();
+
+        // b：一次性应用 100px 水平 + 50px 垂直
+        b.controls.rotate(100, 50);
+
+        // a：同一段拖拽走事件 → 只入队
+        a.controls.handleMouseDownRotate(pointer(300, 300));
+        a.controls.handleMouseMoveRotate(pointer(400, 350));
+
+        const fullAngle = viewBefore.angleTo(b.controls.viewDir);
+        a.controls.update();
+        const firstFrame = viewBefore.angleTo(a.controls.viewDir);
+        expect(firstFrame).toBeGreaterThan(0);
+        // 60fps / dampingFactor 0.08 下第一帧只吃掉约 8%
+        expect(firstFrame).toBeLessThan(fullAngle * 0.5);
+
+        for (let i = 0; i < 400; i++) a.controls.update();
+
+        // 待应用量在 DAMPING_EPS（1e-5）处清零，收敛误差上限就是它
+        expect(a.controls.viewDir.angleTo(b.controls.viewDir)).toBeLessThan(1e-4);
+        expect(a.controls.tilt).toBeCloseTo(b.controls.tilt, 4);
+    });
+
+    it('关闭阻尼时一次 update 全量生效', () => {
+        const { controls } = setup();
+        controls.enableDamping = false;
+
+        const before = controls.tilt;
+        controls.handleMouseDownRotate(pointer(100, 100));
+        controls.handleMouseMoveRotate(pointer(100, 300));
+        controls.update();
+
+        // 竖直 200px：k = fov / 画布高度
+        expect(controls.tilt - before).toBeCloseTo((200 * 50 * DEG) / 900, 9);
+    });
+
+    it('滚轮缩放走阻尼：入队不立即改距离，最终收敛到目标值', () => {
+        const { controls } = setup();
+        controls.tilt = 85 * DEG;
+        controls.update();
+
+        const before = controls.distance;
+        const target = before / Math.pow(controls.wheelDollyBase, 100);
+
+        controls.handleMouseWheel({ deltaY: 100 } as WheelEvent);
+        expect(controls.distance).toBeCloseTo(before, 9);
+
+        controls.update();
+        expect(controls.distance).toBeGreaterThan(before);
+        expect(controls.distance).toBeLessThan(target);
+
+        for (let i = 0; i < 400; i++) controls.update();
+        // 视距残余 ≤ e^1e-5，用相对误差断言（绝对误差随缩放级别变化）
+        expect(Math.abs(controls.distance - target) / target).toBeLessThan(1e-4);
+    });
+
+    it('clearDamping 丢掉残余：reset / 聚焦之后不会继续漂', () => {
+        const { camera, controls } = setup();
+
+        controls.handleMouseDownRotate(pointer(300, 300));
+        controls.handleMouseMoveRotate(pointer(400, 300));
+        controls.update();
+
+        controls.clearDamping();
+        const view = controls.viewDir.clone();
+        const position = camera.position.clone();
+        for (let i = 0; i < 120; i++) controls.update();
+
+        expect(controls.viewDir.angleTo(view)).toBeLessThan(1e-9);
+        expect(camera.position.distanceTo(position)).toBeLessThan(1e-9);
+    });
+});
+
+describe('复位动画（N 键）', () => {
+    const pressN = (controls: ReturnType<typeof createControls>['controls']) =>
+        (controls as unknown as { handleKeyDown(e: KeyboardEvent): void })
+            .handleKeyDown({ code: 'KeyN', preventDefault() { /* noop */ } } as KeyboardEvent);
+
+    it('相机沿球面弧线回位，大角度复位不会从星球内部穿过去', () => {
+        const { camera, controls } = createControls();
+        // 起点：星球背面贴地，终点是 +Z 的 2R 俯瞰 —— 两点近似对跖
+        anchor(controls.anchor, 0, 0, -1);
+        controls.viewDir.set(0, 1, 0);
+        controls.tilt = 0;
+        controls.distance = 5;
+        controls.update();
+        expect(camera.position.length()).toBeGreaterThan(R);
+
+        pressN(controls);
+        expect(controls.enabled).toBe(false);
+
+        const step = 1 / 60;
+        const frames = Math.ceil(controls.resetAnimationDuration / step) + 2;
+        let minRadius = Infinity;
+        for (let i = 0; i < frames; i++) {
+            controls.updateTimeDelta(step);
+            controls.update();
+            minRadius = Math.min(minRadius, camera.position.length());
+        }
+
+        // 弧线插值保证全程在球外；直线插值会掉到球心附近
+        expect(minRadius).toBeGreaterThan(R);
+        expect(controls.enabled).toBe(true);
+        expect(camera.position.length()).toBeCloseTo(2 * R, 4);
+    });
+
+    it('动画中途 reset() 立即接管：取消动画、恢复 controls', () => {
+        const { camera, controls } = createControls();
+        anchor(controls.anchor, 0.5, 0.5, 0.7);
+        controls.viewDir.set(1, 0, 0);
+        controls.tilt = 30 * DEG;
+        controls.distance = 60;
+        controls.update();
+
+        pressN(controls);
+        expect(controls.enabled).toBe(false);
+
+        // 走几帧后再瞬移复位
+        controls.updateTimeDelta(1 / 60);
+        controls.update();
+        controls.updateTimeDelta(1 / 60);
+        controls.update();
+
+        controls.reset(2 * controls.planetRadius);
+        expect(controls.enabled).toBe(true);
+        expect(controls.anchor.angleTo(new Vector3(0, 0, 1))).toBeLessThan(1e-9);
+
+        // 取消后不应再有残余动画
+        const settled = camera.position.clone();
+        controls.updateTimeDelta(1 / 60);
+        controls.update();
+        expect(camera.position.distanceTo(settled)).toBeLessThan(1e-9);
+    });
+
+    it('resetAnimationDuration = 0 时退回瞬移（供宿主关掉动画）', () => {
+        const { camera, controls } = createControls();
+        anchor(controls.anchor, 0.5, 0.5, 0.7);
+        controls.viewDir.set(1, 0, 0);
+        controls.tilt = 30 * DEG;
+        controls.distance = 60;
+        controls.update();
+
+        controls.resetAnimationDuration = 0;
+        pressN(controls);
+
+        expect(controls.enabled).toBe(true);
+        expect(camera.position.length()).toBeCloseTo(2 * R, 4);
     });
 });

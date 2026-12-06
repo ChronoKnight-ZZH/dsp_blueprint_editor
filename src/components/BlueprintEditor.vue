@@ -170,6 +170,7 @@ import { findPosForAreas } from "@/planet/planet";
 import { buildReforms } from "@/blueprint/reform";
 import { onBuildingModelsChanged } from "@/models/buildingModel";
 import { PlanetMapControls } from "@/planet/PlanetMapControls";
+import { computeBlueprintFocus } from "@/planet/focus";
 import { createSkyGradient } from "@/planet/skyGradient";
 import { attachCamera, attachRenderer } from "@/utils";
 import {
@@ -1187,7 +1188,7 @@ watchEffect(() => {
  *
  * 与 `RenderCore.resetCamera()` 走同一支 `PlanetMapControls.reset(2R)`，
  * 且不设置 `home` —— 编辑器与库共用一套入场姿态，避免两处镜头不一致。
- * 首帧（onMounted）、加载蓝图数据、N 键都调用它。
+ * 首帧（onMounted）、加载蓝图数据用它瞬时落位；N 键走 `resetAnimated()`，带过渡动画。
  */
 const resetHomeView = () => {
     controls?.reset(HOME_CAMERA_RADIUS);
@@ -2777,8 +2778,41 @@ const getModel = (index: number) => {
     return ref.matrix;
 };
 /** 重置相机视角到入场姿态（与库一致：距球心 2R、+Z 俯瞰） */
-const resetCamera = () => {
-    resetHomeView();
+const resetCamera = (animated = false) => {
+    // 只有 N 键要过渡；首帧 / 换蓝图仍然瞬时落位（避免从任意初始位姿播动画）
+    if (animated) controls?.resetAnimated(HOME_CAMERA_RADIUS);
+    else resetHomeView();
+};
+
+/**
+ * 把镜头对准整份蓝图的建筑群。
+ *
+ * 只在「载入新蓝图」时由 App.vue 调用：编辑 / 撤销 / 模型加载虽然也会重建
+ * 场景，但不应该抢用户当前镜头。返回是否已聚焦；空蓝图或建筑分布过于分散
+ * 时返回 false，由调用方回退 `resetCamera()`。
+ */
+const focusBlueprint = () => {
+    const bp = b.value;
+    if (bp === null || controls === null) return false;
+    if (bp.bvh.boxes.length === 0) return false;
+
+    const points = bp.bvh.boxes.map((box) => ({
+        center: new Vector3().setFromMatrixPosition(box),
+        // 包围盒最长轴的一半 ≈ 建筑视觉半宽，用于把小蓝图的外缘也纳入取景
+        extent: box.getMaxScaleOnAxis() * 0.5,
+    }));
+    const focus = computeBlueprintFocus(points, {
+        planetRadius: PLANET_RADIUS,
+        fov: (camera.fov * Math.PI) / 180,
+        aspect: camera.aspect,
+        baseDistance: PLANET_RADIUS * 0.5,
+        minDistance: controls.minDistance,
+        maxDistance: controls.maxDistance,
+    });
+    if (focus === null) return false;
+
+    controls.focusSpherePoint(focus.point, focus.distance);
+    return true;
 };
 defineExpose({
     selectBoxes,
@@ -2786,6 +2820,7 @@ defineExpose({
     cameraPosVersion,
     getModel,
     resetCamera,
+    focusBlueprint,
     /** App.vue 的 R 键：放置传送带时循环切换路径走法（latFirst / lonFirst / straight）——straight 为自由角度直线 */
     cycleBeltPathMode: () => cycleBeltPathModeFn.value?.(),
 });
