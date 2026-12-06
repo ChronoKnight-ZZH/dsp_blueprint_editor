@@ -1342,10 +1342,6 @@ const parseBp = (s: string) => {
     prevMd5Suffix = md5Suffix;
     prevBuildingsCount = newBuildingsCount;
 
-    if (blueprintChanged) {
-        renderer.value?.resetCamera();
-    }
-
     selectedBuildingIndex.value = null;
     bpStr.value = s;
     codeExpired.value = false;
@@ -1353,6 +1349,12 @@ const parseBp = (s: string) => {
     captureRenderSettings();
     // 重新导入后场景已按最新设置重建，清掉「待生效」提示
     settingsDirty.value = false;
+
+    if (blueprintChanged) {
+        // 新蓝图：镜头自动对准建筑群；空蓝图 / 分布过散时回退默认视角。
+        // 放在 captureRenderSettings 之后，确保 focusBlueprint 读到的场景已按最新设置构建。
+        if (!renderer.value?.focusBlueprint()) renderer.value?.resetCamera();
+    }
 };
 
 // 照片 → 地基蓝图
@@ -1574,7 +1576,8 @@ const hotkey = (event: KeyboardEvent) => {
     }
     // N：重置镜头到初始状态（预览/编辑模式均可用）
     if (event.code === "KeyN") {
-        renderer.value?.resetCamera();
+        // 焦点在编辑器里时，PlanetMapControls 已经启动了带过渡的复位，别再用瞬移覆盖它
+        if (!event.defaultPrevented) renderer.value?.resetCamera(true);
         return;
     }
     // O：快速打开蓝图面板（放置模式下不触发）
