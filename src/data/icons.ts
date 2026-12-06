@@ -69,3 +69,46 @@ export function* allIconIds() {
 
 import { tech } from "./techIconsData";
 import { signal } from "./signalIconsData";
+
+/** 已开始预加载的图片对象：保留引用，避免加载过程中被 GC 中断。 */
+const preloadedImages: HTMLImageElement[] = [];
+
+function preloadImage(url: string): Promise<void> {
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+        img.src = url;
+        preloadedImages.push(img);
+    });
+}
+
+/**
+ * 预加载图标选择类面板会用到的全部图标：
+ * - ItemSelect（组件公式 / 建筑公式两页）与 RecipeSelect；
+ * - IconPickerModal（物品 / 建筑 / 配方 / 信号 / 科技 / 升级 I·II 全部页签）。
+ *
+ * 这些面板的图标在 `<dialog>`（关闭时 display:none）里一次性渲染，`loading="lazy"`
+ * 在弹窗不可见时不会发起请求，因此首次打开面板会先看到空白再逐个出图。
+ * 应用启动时调用本函数，把图片提前拉进浏览器缓存，打开面板时即可直接命中缓存。
+ *
+ * `allIconIds()` 已覆盖 items、带图标的 recipes、signal 与 tech；
+ * 无图标配方复用产出物品图标，由 items 分支覆盖。
+ *
+ * 单个图标缺失/失败不影响其余图标；返回的 Promise 在全部结束后 resolve。
+ */
+export function preloadItemRecipeIcons(): Promise<void> {
+    const seen = new Set<number>();
+    const tasks: Promise<void>[] = [];
+
+    const preload = (iconId: number) => {
+        if (seen.has(iconId)) return;
+        seen.add(iconId);
+        tasks.push(iconUrl(iconId).then(preloadImage, () => undefined));
+    };
+
+    for (const iconId of allIconIds()) preload(iconId);
+
+    return Promise.all(tasks).then(() => undefined);
+}
