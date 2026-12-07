@@ -45,7 +45,7 @@ export interface CameraHome {
     distance: number;
 }
 
-/** 一组完整的控制参数：复位动画的终点、reset() 的目标都用它表达 */
+/** 一组完整的控制参数：任意目标姿态（复位 / 聚焦 / 自定义）都用它表达 */
 interface CameraPose {
     anchor: Vector3;
     viewDir: Vector3;
@@ -53,7 +53,10 @@ interface CameraPose {
     distance: number;
 }
 
-/** N 键复位动画的起止快照：位置走球面弧线，落点与 up 同步过渡 */
+/**
+ * 姿态过渡动画的起止快照：位置走球面弧线，落点与 up 同步过渡。
+ * `pose` 是终点参数，动画结束后直接落位，下一帧 update() 无缝接续。
+ */
 interface ResetAnimation {
     elapsed: number;
     duration: number;
@@ -164,7 +167,7 @@ export class PlanetMapControls extends EventDispatcher<{
     /** 拖拽死区（css 像素）：位移小于它按点击处理，避免单击时抖一下视角 */
     dragThreshold = 3;
 
-    /** N 键复位动画时长（秒）；<= 0 时退回瞬移 */
+    /** 姿态过渡时长（秒）：N 键复位、库侧 resetCamera / 加载聚焦共用；<= 0 时退回瞬移 */
     resetAnimationDuration = 0.5;
 
     /** 拖拽 / 滚轮 / 触摸增量跨帧衰减；键盘平移不走这里（本身就是逐帧连续输入） */
@@ -342,6 +345,45 @@ export class PlanetMapControls extends EventDispatcher<{
         };
     }
 
+    /** 把一组目标参数直接写进控件状态（瞬移与动画终点共用） */
+    private applyPose(pose: CameraPose) {
+        this.anchor.copy(pose.anchor);
+        this.viewDir.copy(pose.viewDir);
+        this.tilt = pose.tilt;
+        this.distance = pose.distance;
+    }
+
+    /**
+     * 聚焦一个球面点的目标姿态（瞬移与动画共用）。
+     *
+     * 与 `update()` 一致的切平面正交化：目标点恰好在 ±Y 时，默认 viewDir 会与锚点
+     * 平行，不处理的话动画终点会和交还后的首帧差一次跳变。
+     */
+    private resolveFocusPose(point: Vector3, distance: number): CameraPose {
+        const dir = point.clone();
+        if (dir.lengthSq() < EPS) dir.set(0, 0, 1); // 目标点在球心：回落到 +Z
+        else dir.normalize();
+
+        const viewDir = new Vector3(0, 1, 0);
+        viewDir.addScaledVector(dir, -viewDir.dot(dir));
+        if (viewDir.lengthSq() < EPS) {
+            viewDir.set(1, 0, 0);
+            viewDir.addScaledVector(dir, -viewDir.dot(dir));
+        }
+        viewDir.normalize();
+
+        const tilt = this.maxTilt;
+        return {
+            anchor: dir,
+            viewDir,
+            tilt,
+            distance: this.distanceForCameraRadius(
+                point.length() + distance,
+                tilt
+            ),
+        };
+    }
+
     /**
      * 重置视角（瞬移；编辑器与库共用同一支）：
      *  - **未设置 `home`**：按 `distance`（相机到**球心**的距离）回到 +Z 正上方俯瞰。
@@ -358,10 +400,7 @@ export class PlanetMapControls extends EventDispatcher<{
         const pose = this.resolveResetPose(distance);
         if (pose === null) return;
 
-        this.anchor.copy(pose.anchor);
-        this.viewDir.copy(pose.viewDir);
-        this.tilt = pose.tilt;
-        this.distance = pose.distance;
+        this.applyPose(pose);
         this.update();
     }
 
@@ -381,18 +420,23 @@ export class PlanetMapControls extends EventDispatcher<{
      *   这是「正上方 lookAt 会因 up 与视线平行而退化」的有意取舍。
      */
     focusSpherePoint(point: Vector3, distance: number) {
-        this.cancelResetAnimation(); // 聚焦是瞬移，进行中的复位动画会跟它抢相机
+        this.cancelResetAnimation(); // 聚焦是瞬移，进行中的姿态动画会跟它抢相机
         this.clearDamping(); // 聚焦是瞬移，残余阻尼会让目标点飘走
-        const dir = point.clone().normalize();
-        // 退化情形（目标点在球心）：回落到 +Z，避免零向量
-        if (dir.lengthSq() === 0) dir.set(0, 0, 1);
-
-        this.anchor.copy(dir);
-        this.viewDir.set(0, 1, 0);
-        this.tilt = this.maxTilt;
         this.dragging = false;
-        this.distance = this.distanceForCameraRadius(point.length() + distance);
+        this.applyPose(this.resolveFocusPose(point, distance));
         this.update();
+    }
+
+    /**
+     * 与 `focusSpherePoint` 相同终点，但走过渡动画（库侧 `loadBlueprint` 自动取景用）。
+     * 动画期间禁用控件，结束后与瞬移版本落在完全相同的参数上。
+     */
+    focusSpherePointAnimated(
+        point: Vector3,
+        distance: number,
+        duration = this.resetAnimationDuration
+    ) {
+        this.animateToPose(this.resolveFocusPose(point, distance), duration);
     }
 
     //
@@ -680,12 +724,26 @@ export class PlanetMapControls extends EventDispatcher<{
      * 带过渡的复位（N 键）：接管相机做一段弧线动画，期间禁用控件，结束后无缝交还。
      * 终点与 reset() 完全一致（home 优先，否则距球心 2R 的 +Z 俯瞰）。
      */
-    resetAnimated(distance?: number) {
+    resetAnimated(distance?: number, duration = this.resetAnimationDuration) {
         const pose = this.resolveResetPose(distance);
         if (pose === null) return;
+        this.animateToPose(pose, duration);
+    }
 
-        if (this.resetAnimationDuration <= 0) {
-            this.reset(distance);
+    /**
+     * 让相机平滑过渡到任意目标姿态（复位 / 聚焦 / 宿主自定义姿态共用）。
+     *
+     * 位置只插值「方向 + 半径」：大角度跳转时直线插值会从星球内部穿过去；
+     * `target` / `up` 同步插值，屏幕中心与地平线都不会中途跳变。
+     * `duration <= 0` 直接落位；重复调用会从当前相机位姿重新出发。
+     */
+    animateToPose(pose: CameraPose, duration = this.resetAnimationDuration) {
+        if (duration <= 0) {
+            this.cancelResetAnimation();
+            this.clearDamping();
+            this.dragging = false;
+            this.applyPose(pose);
+            this.update();
             return;
         }
 
@@ -713,7 +771,7 @@ export class PlanetMapControls extends EventDispatcher<{
 
         this.resetAnim = {
             elapsed: 0,
-            duration: this.resetAnimationDuration,
+            duration,
             fromDir,
             fromRadius: fromPosition.length(),
             toDir,
@@ -801,10 +859,7 @@ export class PlanetMapControls extends EventDispatcher<{
         if (anim === null) return;
         this.resetAnim = null;
 
-        this.anchor.copy(anim.pose.anchor);
-        this.viewDir.copy(anim.pose.viewDir);
-        this.tilt = anim.pose.tilt;
-        this.distance = anim.pose.distance;
+        this.applyPose(anim.pose);
 
         this.enabled = this.resetAnimWasEnabled;
     }

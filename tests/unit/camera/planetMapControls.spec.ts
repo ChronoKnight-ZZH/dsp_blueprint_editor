@@ -495,3 +495,104 @@ describe('复位动画（N 键）', () => {
         expect(camera.position.length()).toBeCloseTo(2 * R, 4);
     });
 });
+
+describe('任意姿态过渡（animateToPose / 聚焦动画）', () => {
+    /** 按 60fps 推进动画，返回全程相机到球心的最小距离 */
+    function runFrames(
+        controls: ReturnType<typeof createControls>['controls'],
+        camera: ReturnType<typeof createControls>['camera'],
+        frames: number
+    ) {
+        let minRadius = Infinity;
+        for (let i = 0; i < frames; i++) {
+            controls.updateTimeDelta(1 / 60);
+            controls.update();
+            minRadius = Math.min(minRadius, camera.position.length());
+        }
+        return minRadius;
+    }
+
+    it('focusSpherePointAnimated 平滑到达与瞬移版本相同的姿态', () => {
+        const target = new Vector3(R, 0, 0);
+
+        // 同一目标用瞬移版本先算出终态，动画结束后逐项对齐
+        const instant = createControls().controls;
+        anchor(instant.anchor, 0, 0, 1);
+        instant.viewDir.set(0, 1, 0);
+        instant.tilt = 30 * DEG;
+        instant.distance = 60;
+        instant.update();
+        instant.focusSpherePoint(target, 120);
+
+        const { camera, controls } = createControls();
+        anchor(controls.anchor, 0, 0, 1);
+        controls.viewDir.set(0, 1, 0);
+        controls.tilt = 30 * DEG;
+        controls.distance = 60;
+        controls.update();
+
+        const startAnchor = controls.anchor.clone();
+        controls.focusSpherePointAnimated(target, 120);
+
+        // 接管瞬间：静止在原位、controls 已禁用
+        expect(controls.enabled).toBe(false);
+        expect(controls.anchor.angleTo(startAnchor)).toBeLessThan(1e-9);
+
+        const frames = Math.ceil(controls.resetAnimationDuration / (1 / 60)) + 2;
+        const minRadius = runFrames(controls, camera, frames);
+
+        // 全程在球外（弧线而不是穿球直线）
+        expect(minRadius).toBeGreaterThan(R);
+        expect(controls.enabled).toBe(true);
+        expect(controls.anchor.angleTo(instant.anchor)).toBeLessThan(1e-6);
+        expect(controls.tilt).toBeCloseTo(instant.tilt, 9);
+        expect(controls.distance).toBeCloseTo(instant.distance, 9);
+        expect(controls.viewDir.angleTo(instant.viewDir)).toBeLessThan(1e-6);
+    });
+
+    it('animateToPose 可过渡到任意给定姿态', () => {
+        const { camera, controls } = createControls();
+        anchor(controls.anchor, 0, 0, 1);
+        controls.viewDir.set(0, 1, 0);
+        controls.tilt = 85 * DEG;
+        controls.distance = 150;
+        controls.update();
+
+        // 目标在极区：同时验证 viewDir 的切平面正交化不会在终点跳变
+        const targetAnchor = new Vector3(0, 1, 0);
+        const targetViewDir = new Vector3(0, 0, 1);
+        controls.animateToPose(
+            {
+                anchor: targetAnchor.clone(),
+                viewDir: targetViewDir.clone(),
+                tilt: 40 * DEG,
+                distance: 80,
+            },
+            0.25
+        );
+
+        const frames = Math.ceil(0.25 / (1 / 60)) + 2;
+        runFrames(controls, camera, frames);
+
+        expect(controls.enabled).toBe(true);
+        expect(controls.anchor.angleTo(targetAnchor)).toBeLessThan(1e-6);
+        expect(controls.viewDir.angleTo(targetViewDir)).toBeLessThan(1e-6);
+        expect(controls.tilt).toBeCloseTo(40 * DEG, 9);
+        expect(controls.distance).toBeCloseTo(80, 6);
+    });
+
+    it('动画时长 <= 0 时直接落位（供宿主关掉过渡）', () => {
+        const { camera, controls } = createControls();
+        anchor(controls.anchor, 0, 0, 1);
+        controls.viewDir.set(0, 1, 0);
+        controls.tilt = 30 * DEG;
+        controls.distance = 60;
+        controls.update();
+
+        controls.focusSpherePointAnimated(new Vector3(R, 0, 0), 120, 0);
+
+        expect(controls.enabled).toBe(true);
+        expect(controls.anchor.angleTo(new Vector3(1, 0, 0))).toBeLessThan(1e-9);
+        expect(camera.position.length()).toBeGreaterThan(R);
+    });
+});

@@ -46,13 +46,20 @@ export interface ViewerOptions {
     autoResize?: boolean;
     /** 像素比。default: min(devicePixelRatio, 2) */
     pixelRatio?: number;
-    /** 键盘事件目标（相机平移/缩放的快捷键）。default: container */
+    /**
+     * 键盘平移 / 转向（WASD、Q/E）的事件目标。default: container
+     *
+     * 传 `null` 关闭全部键盘控制；键盘未关闭时 `N`（重置视角）是全局快捷键，
+     * 与编辑器一致，焦点不在容器上也能触发。
+     */
     keyboardTarget?: HTMLElement | null;
     /**
      * 加载成功后是否保留当前相机。
      *
-     * **default true**（对齐 v1：换蓝图不清相机，由宿主自己决定何时 `resetCamera()`）；
-     * 传 `false` 回到「每次加载后自动回默认视角」的旧行为。
+     * **default false**：每次加载后自动对准整份蓝图的建筑群（带过渡动画，
+     * 与编辑器一致），空蓝图 / 分布过散时回退默认全局视角；宿主仍可随时调用
+     * `focusBlueprint()` / `resetCamera()`。
+     * 显式传 `true` 时保留当前相机（对齐 v1：换蓝图不清相机，由宿主自管镜头）。
      */
     keepCamera?: boolean;
     /**
