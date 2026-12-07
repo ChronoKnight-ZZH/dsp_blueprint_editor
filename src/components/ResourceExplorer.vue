@@ -660,6 +660,9 @@ watch(
             void refreshRecent();
             void refreshDraftIds();
             void restoreLocalFolder(); // prompt 显示「重新授权」，denied 提示重选
+        } else {
+            // 首页粘贴/导入写在同一个 IndexedDB：切回本页时重读，最近文件立即可见
+            void refreshRecent();
         }
         void refreshRateLimit();
     },

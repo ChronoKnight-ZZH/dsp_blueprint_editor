@@ -190,7 +190,7 @@
                         @cut="onCut"
                         @paste="onPaste"
                         @focus="encodeBp"
-                        @change="e => parseBp((e.target as HTMLTextAreaElement).value)"
+                        @change="onTextChange"
                         @dragover.prevent="onDragOver"
                         @dragleave.prevent="onDragLeave"
                         @drop.prevent="onDrop"
@@ -710,7 +710,8 @@ import ReplaceModal from "./components/ReplaceModal.vue";
 import ProductionStats from "./components/ProductionStats.vue";
 import ResourceExplorer from "./components/ResourceExplorer.vue";
 import GithubSettings from "./components/GithubSettings.vue";
-import type { OpenBlueprintPayload } from "@/resources/types";
+import { createIndexedDbCache } from "@/resources/blueprintCache";
+import type { CachedBlueprintFile, OpenBlueprintPayload } from "@/resources/types";
 import { CommandQueue } from "@/render/command";
 import BuildingOverview from "./components/BuildingOverview.vue";
 import BuildingPalette from "./components/BuildingPalette.vue";
@@ -1407,6 +1408,44 @@ const getBlueprintText = (): string => {
 /** 轻量存在性判断：资源管理器用它算按钮状态，避免渲染期触发序列化 */
 const hasBlueprint = (): boolean => data.value !== null;
 
+/** 首页粘贴 / 导入写入的缓存；与资源管理器共用同一个 IndexedDB，实例分开也无妨 */
+const importCache = createIndexedDbCache();
+
+/**
+ * 首页「文本粘贴 / 文件导入」成功后把蓝图写入 IndexedDB，
+ * 让资源管理器的「最近打开的文件」能看到这次导入。
+ * 文件名优先取缩略图文字（header.shortDesc），为空时用来源兜底名。
+ */
+const cacheImportedBlueprint = async (fallbackName: string): Promise<void> => {
+    if (!data.value) return;
+    let text = "";
+    try {
+        text = bpStrLatest();
+    } catch {
+        return;
+    }
+    if (!text) return;
+
+    const desc = (data.value.header.shortDesc ?? "").trim();
+    const name = desc || fallbackName;
+    // 显示名保留缩略图文字原样；存储路径去掉分隔符，避免「另存为」把它当子目录
+    const storageName = name.replace(/[\\/]/g, "_");
+    const record: CachedBlueprintFile = {
+        // 同名缩略图文字视为同一份导入，重复粘贴只刷新时间，不产生多条记录
+        id: `local:import:${name}`,
+        name,
+        path: storageName,
+        text,
+        sourceType: "local",
+        size: new TextEncoder().encode(text).byteLength,
+        cachedAt: Date.now(),
+        openedAt: Date.now(),
+        dirName: t("导入"),
+    };
+    // 缓存失败只影响「最近打开」列表，不打断已完成的导入
+    await importCache.put(record).catch(() => undefined);
+};
+
 /** 资源管理器打开成功后的回调：payload.parsed 已是解析结果，跳过重复解析 */
 const onResourceBlueprintOpen = (payload: OpenBlueprintPayload) => {
     parseBp(payload.text, payload.parsed);
@@ -1472,7 +1511,9 @@ const onDrop = async (e: DragEvent) => {
 
     working.value = true;
     try {
-        parseBp(await file.text());
+        if (parseBp(await file.text())) {
+            void cacheImportedBlueprint(file.name);
+        }
     } catch (err) {
         parseErrorMessage.value = String(err);
         console.error(err);
@@ -1497,7 +1538,9 @@ const onBpFile = async (e: Event) => {
 
         working.value = true;
         try {
-            parseBp(await file.text());
+            if (parseBp(await file.text())) {
+                void cacheImportedBlueprint(file.name);
+            }
         } catch (err) {
             parseErrorMessage.value = String(err);
             console.error(err);
@@ -1521,11 +1564,19 @@ const onCut = (e: ClipboardEvent) => {
     parseBp("");
 };
 
+const onTextChange = (e: Event) => {
+    if (parseBp((e.target as HTMLTextAreaElement).value)) {
+        void cacheImportedBlueprint(t("粘贴的蓝图"));
+    }
+};
+
 const onPaste = (e: ClipboardEvent) => {
     if (!e.clipboardData) return;
     e.preventDefault();
     (e.target as HTMLElement).blur();
-    parseBp(e.clipboardData.getData("text/plain"));
+    if (parseBp(e.clipboardData.getData("text/plain"))) {
+        void cacheImportedBlueprint(t("粘贴的蓝图"));
+    }
 };
 
 const copy = async () => {
@@ -1541,7 +1592,9 @@ const copy = async () => {
 const paste = async () => {
     working.value = true;
     try {
-        parseBp(await navigator.clipboard.readText());
+        if (parseBp(await navigator.clipboard.readText())) {
+            void cacheImportedBlueprint(t("粘贴的蓝图"));
+        }
     } catch {
         alert(t("复制粘贴不支持"));
     }
@@ -2563,6 +2616,8 @@ ul.operations > li.input-settings-li {
     zh: {
         "复制": "复制",
         "粘贴": "粘贴",
+        "粘贴的蓝图": "粘贴的蓝图",
+        "导入": "导入",
         "选择文件": "选择文件",
         "清空": "清空",
         "复制粘贴不支持": "不支持，请手动复制",
@@ -2643,6 +2698,8 @@ ul.operations > li.input-settings-li {
     en: {
         "复制": "Copy",
         "粘贴": "Paste",
+        "粘贴的蓝图": "Pasted blueprint",
+        "导入": "Import",
         "选择文件": "Select File",
         "清空": "Clear",
         "复制粘贴不支持": "Not supported, please copy manually",

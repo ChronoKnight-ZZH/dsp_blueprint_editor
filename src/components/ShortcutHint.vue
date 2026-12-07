@@ -1,18 +1,22 @@
 <template>
-    <div class="shortcut-hint" :class="{ collapsed }">
-        <div
-            class="hint-title"
-            role="button"
-            tabindex="0"
-            :aria-expanded="!collapsed"
-            @click="collapsed = !collapsed"
-            @keydown.enter="collapsed = !collapsed"
-        >
-            <span class="hint-arrow">{{ collapsed ? "▸" : "▾" }}</span>
-            {{ t("当前模式") }}：{{ t(modeTitle) }}
-        </div>
-        <!-- 折叠时整块列表向左收缩到 0，只保留上方「当前模式」标题 -->
-        <div class="hint-fold" :aria-hidden="collapsed">
+    <!-- 折叠态：左上角帮助按钮，点击弹出操作说明 -->
+    <button
+        type="button"
+        class="shortcut-hint collapsed"
+        :title="t('操作说明')"
+        :aria-label="t('操作说明')"
+        aria-haspopup="dialog"
+        :aria-expanded="open"
+        @click="open = true"
+    >
+        <span class="hint-icon" aria-hidden="true">?</span>
+    </button>
+    <Modal v-model:open="open">
+        <div class="shortcut-panel">
+            <h2 class="hint-heading">{{ t("操作说明") }}</h2>
+            <div class="hint-mode">
+                {{ t("当前模式") }}：{{ t(modeTitle) }}
+            </div>
             <div class="hint-rows">
                 <div
                     v-for="row of rows"
@@ -25,22 +29,23 @@
                 <div
                     class="hint-row tutorial-row"
                     role="button"
-                    :tabindex="collapsed ? -1 : 0"
+                    tabindex="0"
                     :title="t('使用教程')"
-                    @click="emit('open-tutorial')"
-                    @keydown.enter="emit('open-tutorial')"
+                    @click="openTutorial"
+                    @keydown.enter="openTutorial"
                 >
                     <span class="hint-key">?</span>
                     <span class="hint-action">{{ t("使用教程") }}</span>
                 </div>
             </div>
         </div>
-    </div>
+    </Modal>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import Modal from "./ModalDSP.vue";
 import { usePlacement } from "@/editor/placementState";
 import { isBelt } from "@/data/items";
 import {
@@ -57,7 +62,13 @@ const emit = defineEmits<{
     (event: "open-tutorial"): void;
 }>();
 
-const collapsed = ref(false);
+const open = ref(false);
+
+/** 教程是独立弹窗，先收起操作说明，避免两层弹窗叠在一起 */
+const openTutorial = () => {
+    open.value = false;
+    emit("open-tutorial");
+};
 
 const modeTitle = computed(() => {
     if (placement.appMode === "preview") return "预览模式";
@@ -154,65 +165,72 @@ const rows = computed<{ key: string; action: string }[]>(() => {
 </script>
 
 <style lang="scss" scoped>
+/* 左上角帮助按钮：折叠态只保留这个入口，说明内容改由弹窗展示 */
 .shortcut-hint {
     position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
+    left: 12px;
+    top: 12px;
+    /* 与底部建筑面板同层，低于侧栏（20） */
     z-index: 10;
-    background: #00000080;
-    color: white;
-    font-size: 0.8rem;
-    padding: 6px 12px;
-    border-radius: 0 6px 6px 0;
-    user-select: none;
-}
-
-.hint-title {
+    width: 46px;
+    height: 46px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #2b3c55;
+    border-radius: 12px;
+    background: #141d2b;
+    color: #c3d1e2;
     cursor: pointer;
-    font-weight: bold;
-    white-space: nowrap;
+    user-select: none;
+    transition:
+        background-color 0.2s ease,
+        border-color 0.2s ease,
+        color 0.2s ease;
 
-    .hint-arrow {
-        display: inline-block;
-        width: 1em;
-        color: #64a0dc;
+    .hint-icon {
+        width: 22px;
+        height: 22px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 2px solid currentColor;
+        border-radius: 50%;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
     }
 
     &:hover,
     &:focus-visible {
-        color: #a8d0f0;
+        border-color: #48688f;
+        background: #1c2a3e;
+        color: #ffffff;
+        outline: none;
     }
 }
 
-/*
- * 列表折叠：行列都动画到 0fr（子项 min-width/min-height: 0 才能收干净），
- * 面板宽度由标题撑开，于是视觉上朝左收成只剩「当前模式」一条。
- */
-.hint-fold {
-    display: grid;
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr;
-    margin-top: 4px;
-    opacity: 1;
-    overflow: hidden;
-    transition:
-        grid-template-columns 0.22s ease,
-        grid-template-rows 0.22s ease,
-        margin-top 0.22s ease,
-        opacity 0.18s ease;
+.shortcut-panel {
+    min-width: 220px;
 }
 
-.shortcut-hint.collapsed .hint-fold {
-    grid-template-columns: 0fr;
-    grid-template-rows: 0fr;
-    margin-top: 0;
-    opacity: 0;
+.hint-heading {
+    margin: 0 0 6px;
+    font-size: 1rem;
+    font-weight: bold;
+    color: #ffffff;
+}
+
+.hint-mode {
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #ffffff33;
+    font-size: 0.8rem;
+    color: #a8d0f0;
 }
 
 .hint-rows {
-    min-width: 0;
-    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -296,7 +314,8 @@ const rows = computed<{ key: string; action: string }[]>(() => {
         "N": "N",
         "右键 / Esc": "右键 / Esc",
         "传送带倾斜度": "传送带倾斜度（{tilt}°）",
-        "使用教程": "使用教程"
+        "使用教程": "使用教程",
+        "操作说明": "操作说明"
     },
     "en": {
         "当前模式": "Mode",
@@ -337,7 +356,8 @@ const rows = computed<{ key: string; action: string }[]>(() => {
         "N": "N",
         "右键 / Esc": "Right click / Esc",
         "传送带倾斜度": "Belt tilt ({tilt}°)",
-        "使用教程": "Tutorial"
+        "使用教程": "Tutorial",
+        "操作说明": "Controls"
     }
 }
 </i18n>
