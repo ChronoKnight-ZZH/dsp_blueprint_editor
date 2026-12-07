@@ -138,6 +138,7 @@ import {
     onMounted,
     Ref,
     onUnmounted,
+    watch,
     watchEffect,
     computed,
     inject,
@@ -179,6 +180,8 @@ import {
 import { setTextureMaxAnisotropy } from "@/models/textureMaps";
 import { setKtx2Renderer } from "@/models/ktx2";
 import { getAppliedRenderSettings } from "@/render/renderSettings";
+import { configureRenderer } from "@/render/rendererConfig";
+import { precompileScene } from "@/render/precompile";
 import { inputSettingsSnapshot } from "@/render/inputSettings";
 import { setSettingsProvider } from "@/models/glbLoader";
 import { IconTexture } from "@/icon/iconTexture";
@@ -291,6 +294,8 @@ watchEffect(() => {
 
 const root: Ref<HTMLDivElement | null> = ref(null);
 const renderer = new WebGLRenderer({ antialias: true });
+// 生产期关闭逐 program 自检（同步屏障）；开发期保留诊断（见 rendererConfig.ts）
+configureRenderer(renderer);
 attachRenderer(root, renderer);
 
 // 建筑材质：贴图各向异性过滤 + 程序化中性环境反射。
@@ -354,25 +359,88 @@ const b = computed(() => {
             textureSink: renderer,
             iconTexture: editorIconTexture,
             textureSettings: applied,
+            // 贴图重挂在「设置真的变化」时由 App.vue 显式做一次；这里每次重建都重挂会
+            // 把已编译的 program 打回未编译（needsUpdate = true），删除/编辑后重复 link。
+            reapplyMaterials: false,
         }
     );
     const { bvh } = buildBVH(transforms, d.buildings);
     const reforms = buildReforms(PLANET_RADIUS, pos, d.reformData);
     registerUpdater(commandQueue.value.updater, built.buildings, pos);
-    return { buildings: built.buildings, bvh, reforms, pos };
+    // shader 组合签名：只有模型集或已生效的渲染设置变化才需要重新预编译。
+    // 删除 / 编辑 / 撤销只改建筑数组，签名不变 → 跳过预编译。
+    const shaderEpoch = `${modelVersion.value}|${JSON.stringify(applied)}`;
+    return { buildings: built.buildings, bvh, reforms, pos, shaderEpoch };
 });
 
-watchEffect((onCleanUp) => {
-    if (b.value !== null) {
-        const buildings = b.value.buildings;
-        const reforms = b.value.reforms;
-        scene.add(buildings);
-        if (reforms) scene.add(reforms);
-        onCleanUp(() => {
-            scene.remove(buildings);
-            buildings.dispose();
-            if (reforms) scene.remove(reforms);
-        });
+/**
+ * 当前已挂进场景的 bundle。
+ *
+ * 换场是异步的（先预编译、就绪再换），所以「已构建」（`b`）与「已上场」（这里）
+ * 是两个状态：动画与卸载清理以已上场的那份为准，避免编译等待期间货物停摆。
+ */
+let activeBundle: {
+    buildings: AllBuildings;
+    reforms: ReturnType<typeof buildReforms>;
+} | null = null;
+/** 换场代际：等待编译期间又发生重建时，旧的那一份直接丢弃 */
+let bundleGen = 0;
+/** 上一次完成预编译的 shader 签名（见 `b` 里的 `shaderEpoch`） */
+let lastCompiledEpoch: string | null = null;
+let editorUnmounted = false;
+
+watch(b, async (next) => {
+    if (next === null) {
+        // 清空蓝图：`b` 变 null 时必须把旧场景摘掉并释放，否则 3D 里会残留
+        // 已清空的建筑（旧 `watchEffect` 的 onCleanup 负责这件事）。
+        bundleGen++; // 作废仍在等待预编译的换场
+        const previous = activeBundle;
+        activeBundle = null;
+        // 下一次导入会重新构建并按需编译；不能沿用清空前的签名
+        lastCompiledEpoch = null;
+        if (previous !== null) {
+            scene.remove(previous.buildings);
+            previous.buildings.dispose();
+            if (previous.reforms) scene.remove(previous.reforms);
+        }
+        return;
+    }
+    const gen = ++bundleGen;
+
+    if (next.shaderEpoch !== lastCompiledEpoch) {
+        // 编译期间旧场景继续渲染；`targetScene` 必须是真实 scene（灯光/环境参与 cacheKey）
+        await precompileScene(renderer, next.buildings, camera, scene);
+    }
+
+    if (gen !== bundleGen || editorUnmounted) {
+        // 等待期间又重建了（或组件已卸载）：这份已被取代，直接回收
+        next.buildings.dispose();
+        return;
+    }
+
+    // 失败/超时也记下签名：precompileScene 已自行回退，不必每轮重建都等一次超时。
+    // 只记「这一代仍然有效」的签名，避免迟到的旧编译覆盖新一代。
+    lastCompiledEpoch = next.shaderEpoch;
+
+    scene.add(next.buildings);
+    if (next.reforms) scene.add(next.reforms);
+
+    const previous = activeBundle;
+    activeBundle = { buildings: next.buildings, reforms: next.reforms };
+    if (previous !== null) {
+        scene.remove(previous.buildings);
+        previous.buildings.dispose();
+        if (previous.reforms) scene.remove(previous.reforms);
+    }
+});
+
+onUnmounted(() => {
+    editorUnmounted = true;
+    if (activeBundle !== null) {
+        scene.remove(activeBundle.buildings);
+        activeBundle.buildings.dispose();
+        if (activeBundle.reforms) scene.remove(activeBundle.reforms);
+        activeBundle = null;
     }
 });
 
@@ -2697,8 +2765,10 @@ onMounted(() => {
             c.updateTimeDelta((time - lastTimeStamp) / 1000);
         }
         // 相位由货物系统自持（`Cargos.tick`），返回值再喂给横梁箭头，
-        // 保证「箭头与货物同向同速」
-        const built = b.value?.buildings;
+        // 保证「箭头与货物同向同速」。
+        // 读「已上场」的 bundle：预编译等待期间新场景还没挂上，动画要停在旧场景上，
+        // 否则会出现「旧画面 + 新货物相位」的错位。
+        const built = activeBundle?.buildings ?? b.value?.buildings;
         if (built !== undefined) {
             const progress = built.cargos.tick(time);
             // 没有分拣器时 inserters 为 null，必须判空

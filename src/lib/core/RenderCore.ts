@@ -12,6 +12,7 @@ import {
     Color,
     Group,
 } from "three";
+import type { Object3D } from "three";
 import { PlanetMapControls } from "@/planet/PlanetMapControls";
 import { findPosForAreas, calcBuildingTrans } from "@/planet/planet";
 import type { BlueprintData } from "@/blueprint/parser";
@@ -23,6 +24,8 @@ import {
 import { disposeKtx2Loader, setKtx2Renderer } from "@/models/ktx2";
 import { IconTexture } from "@/icon/iconTexture";
 import type { TextureSink } from "@/icon/iconTexture";
+import { configureRenderer } from "@/render/rendererConfig";
+import { precompileScene } from "@/render/precompile";
 import { createSkyGradient } from "@/planet/skyGradient";
 import type { SkyGradient } from "@/planet/skyGradient";
 import type {
@@ -58,6 +61,16 @@ export interface WebGLRendererLike extends TextureSink {
     setSize(width: number, height: number, updateStyle?: boolean): void;
     render(scene: Scene, camera: PerspectiveCamera): void;
     dispose(): void;
+    /** 生产期关闭逐 program 自检（见 rendererConfig.ts）；测试 stub 可省略 */
+    debug?: { checkShaderErrors: boolean };
+    /** WebGL 扩展探测（见 precompile.ts）；测试 stub 可省略 */
+    extensions?: { has(name: string): boolean };
+    /** 换场前预编译；省略时 `precompile` 选项不生效（退化为同步换场） */
+    compileAsync?(
+        scene: Object3D,
+        camera: PerspectiveCamera,
+        targetScene?: Scene
+    ): Promise<unknown>;
 }
 
 export interface RenderCoreOptions {
@@ -71,6 +84,14 @@ export interface RenderCoreOptions {
     pixelRatio?: number;
     /** 测试注入：jsdom 无 WebGL */
     createRenderer?: (canvas: HTMLCanvasElement) => WebGLRendererLike;
+    /**
+     * 换场前预编译（`compileAsync`，就绪后再换）。
+     *
+     * 默认 **false**：`setBlueprint()` 之后宿主可能立刻截图/交互，同步换场是其隐含契约。
+     * 打开后 `bundle` 的替换会推迟到编译就绪（`onRebuild` 仍在换场后触发），
+     * 期间旧场景继续渲染；不支持并行编译的渲染器/测试 stub 自动退回同步路径。
+     */
+    precompile?: boolean;
     /** 测试注入：图标图集（默认 new IconTexture(renderer)） */
     createIconTexture?: (renderer: WebGLRendererLike) => IconTexture;
     /**
@@ -166,6 +187,10 @@ export class RenderCore {
     private explicitSize: { w: number; h: number } | null = null;
 
     private bundle: SceneBundle | null = null;
+    /** 数据重建代际：异步换场时丢弃被取代的 bundle（见 `rebuildScene`） */
+    private rebuildGeneration = 0;
+    /** 是否在换场前预编译（`RenderCoreOptions.precompile`，默认 false） */
+    private readonly precompileEnabled: boolean;
     private data: BlueprintData | null = null;
     /** 增量预览层（独立于 `bundle`：`commit` 时整层丢弃，正式场景走全量重建） */
     private preview: PreviewLayer | null = null;
@@ -214,6 +239,7 @@ export class RenderCore {
     constructor(options: RenderCoreOptions) {
         this.container = options.container;
         this.settings = { ...options.settings };
+        this.precompileEnabled = options.precompile === true;
         this.callbacks = options.callbacks ?? {};
         this.interactions = {
             select: options.interactions?.select ?? true,
@@ -252,6 +278,8 @@ export class RenderCore {
                       canvas,
                   }) as unknown as WebGLRendererLike);
         this.renderer.setPixelRatio(this.pixelRatio);
+        // 生产期关闭逐 program 自检（同步屏障），与编辑器保持同一套配置
+        configureRenderer(this.renderer);
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
         // 才有按本机 GPU 能力配置好的转码器（见 src/models/ktx2.ts）。
         setKtx2Renderer(this.renderer);
@@ -424,6 +452,8 @@ export class RenderCore {
      * 图标图集是跨重建复用的，这里不释放。
      */
     private clearFormalScene(): void {
+        // 作废仍在等待预编译的换场（见 commitBundleAsync）
+        this.rebuildGeneration++;
         if (this.bundle !== null) {
             this.scene.remove(this.bundle.buildings);
             this.bundle.buildings.dispose();
@@ -862,6 +892,8 @@ export class RenderCore {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        // 作废仍在等待预编译的换场（见 commitBundleAsync）
+        this.rebuildGeneration++;
 
         if (this.rafId !== null) {
             cancelAnimationFrame(this.rafId);
@@ -999,23 +1031,58 @@ export class RenderCore {
             });
             const bvhResult = buildBVH(transforms, d.buildings);
 
-            this.replaceBundle({
+            const nextBundle: SceneBundle = {
                 buildings: built.buildings,
                 bvh: bvhResult.bvh,
                 transforms,
                 unknownModelIndexes: bvhResult.unknownModelIndexes,
-            });
-
-            this.callbacks.onRebuild?.({
+            };
+            const generation = ++this.rebuildGeneration;
+            const info = {
                 reason,
                 buildingCount: d.buildings.length,
                 unknownModelIndexes: bvhResult.unknownModelIndexes,
                 durationMs: Date.now() - started,
-            });
+            };
+
+            // 可选：先编译、就绪再换场（见 precompile.ts）。默认关闭，
+            // 保持「setBlueprint 同步换场」的既有契约；关闭或渲染器不支持时走下面的同步路径。
+            if (this.precompileEnabled) {
+                void this.commitBundleAsync(nextBundle, generation, info);
+                return;
+            }
+
+            this.replaceBundle(nextBundle);
+            this.callbacks.onRebuild?.(info);
         } catch (e) {
             if (e instanceof RenderPhaseError) throw e;
             throw new RenderPhaseError("build", e);
         }
+    }
+
+    /**
+     * 异步换场：预编译完成后再挂上新 bundle。
+     *
+     * 等待期间旧场景继续渲染；若期间又发生重建（generation 变化）或已 dispose，
+     * 这份构建结果直接释放。预编译失败/超时由 `precompileScene` 自行兜底，这里照常换场。
+     */
+    private async commitBundleAsync(
+        next: SceneBundle,
+        generation: number,
+        info: {
+            reason: RebuildReason;
+            buildingCount: number;
+            unknownModelIndexes: number[];
+            durationMs: number;
+        }
+    ): Promise<void> {
+        await precompileScene(this.renderer, next.buildings, this._camera, this.scene);
+        if (this.disposed || generation !== this.rebuildGeneration) {
+            next.buildings.dispose();
+            return;
+        }
+        this.replaceBundle(next);
+        this.callbacks.onRebuild?.(info);
     }
 
     private replaceBundle(next: SceneBundle | null): void {

@@ -91,6 +91,7 @@ import {
     WebGLRenderer,
 } from "three";
 import { attachRenderer } from "@/utils";
+import { configureRenderer } from "@/render/rendererConfig";
 import { itemRecipeIconUrl } from "@/data/icons";
 import { buildingInfoKey, commandQueueKey, rendererKey } from "@/define";
 import {
@@ -198,6 +199,7 @@ watchEffect(async () => {
 
 const camera = new PerspectiveCamera(50.0);
 const renderer = new WebGLRenderer({ antialias: true });
+configureRenderer(renderer);
 renderer.setClearAlpha(0.0);
 const glRoot = ref<HTMLElement | null>(null);
 attachRenderer(glRoot, renderer);

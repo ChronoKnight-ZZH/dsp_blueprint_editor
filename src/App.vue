@@ -724,7 +724,9 @@ import {
     renderSettings,
     persistRenderSettings,
     captureRenderSettings,
+    getAppliedRenderSettings,
 } from "@/render/renderSettings";
+import { reapplyLoadedModelMaterials } from "@/models/glbLoader";
 import type { TextureChannel } from "@/render/renderSettings";
 import {
     INPUT_DEVICES,
@@ -1385,6 +1387,10 @@ const parseBp = (s: string, parsed?: BlueprintData) => {
     codeExpired.value = false;
     // 导入蓝图：把面板设置固化为「已生效」快照，本次及之后的中途重建都按它渲染
     captureRenderSettings();
+    // 设置只在导入时生效：模型已经加载过时不会自动重挂，这里显式重挂一次。
+    // 编辑器重建路径不再每帧重挂（见 BlueprintEditor.vue 的 reapplyMaterials: false），
+    // 否则每次删除/编辑都会把已编译的 program 打回未编译。
+    reapplyLoadedModelMaterials(getAppliedRenderSettings());
     // 重新导入后场景已按最新设置重建，清掉「待生效」提示
     settingsDirty.value = false;
     return true;

@@ -187,6 +187,7 @@ export class BlueprintViewer {
                 keyboardTarget: options.keyboardTarget,
                 autoResize: options.autoResize,
                 pixelRatio: options.pixelRatio,
+                precompile: options.precompile,
                 callbacks: {
                     onBuildingSelect: (pick) =>
                         this.callbacks.onBuildingSelect?.(pick),

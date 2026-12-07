@@ -46,6 +46,13 @@ export interface ViewerOptions {
     autoResize?: boolean;
     /** 像素比。default: min(devicePixelRatio, 2) */
     pixelRatio?: number;
+    /**
+     * 换场前预编译 shader（就绪后再替换场景，避免模型首次显现时的同步编译卡顿）。
+     *
+     * **default false**：保持「setBlueprint 之后场景已就绪」的同步契约。
+     * 打开后换场推迟到编译就绪，期间旧场景继续渲染；不支持并行编译时自动退回同步。
+     */
+    precompile?: boolean;
     /** 键盘事件目标（相机平移/缩放的快捷键）。default: container */
     keyboardTarget?: HTMLElement | null;
     /**

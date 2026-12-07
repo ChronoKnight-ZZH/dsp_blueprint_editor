@@ -111,6 +111,31 @@ function snapshotOf(material: StandardMaterialLike): MaterialSnapshot {
 const clamp01 = (value: number): number =>
     value < 0 ? 0 : value > 1 ? 1 : value;
 
+/**
+ * 材质上「会进入 program cacheKey 或需要重传参数」的字段签名。
+ *
+ * `needsUpdate = true` 会让 three 丢弃并重建 program（编辑器每次重建都会执行
+ * `reapplyLoadedModelMaterials`，实测一次纯重建仍有 2–4 次 linkProgram）。
+ * 只有签名真的变化时才置位，避免无谓的 shader 重编译与冷缓存下的长阻塞。
+ */
+function materialSignature(material: StandardMaterialLike): string {
+    return [
+        material.map?.uuid ?? "",
+        material.metalness,
+        material.roughness,
+        material.normalMap?.uuid ?? "",
+        material.emissiveMap?.uuid ?? "",
+        material.emissive.r,
+        material.emissive.g,
+        material.emissive.b,
+        material.emissiveIntensity,
+        material.envMap?.uuid ?? "",
+        material.envMapIntensity,
+        material.metalnessMap?.uuid ?? "",
+        material.roughnessMap?.uuid ?? "",
+    ].join("|");
+}
+
 function collectStandardMaterials(root: Object3D): StandardMaterialLike[] {
     const found = new Map<string, StandardMaterialLike>();
     root.traverse((object) => {
@@ -148,6 +173,8 @@ function applyToMaterial(
     fallbackAlbedo: Texture | null
 ): void {
     const base = snapshotOf(material);
+    // 先把改动前的签名记下来，末尾只有真的变化才 needsUpdate（见 materialSignature）
+    const signatureBefore = materialSignature(material);
     // settings 由调用方传入（编辑器注入的是「已生效」快照）：本函数随建场景在 Vue
     // computed 里执行（reapplyLoadedModelMaterials），若直接读响应式 renderSettings，
     // 改设置会立即重建整个场景
@@ -213,7 +240,9 @@ function applyToMaterial(
         material.normalMap = base.normalMap;
     }
 
-    material.needsUpdate = true;
+    // 只有进入 program cacheKey / 需要重传参数的字段真的变了才重编译
+    if (materialSignature(material) !== signatureBefore)
+        material.needsUpdate = true;
 }
 
 /** 已经打过「缺底色」日志的材质，避免设置变化重跑时刷屏 */
