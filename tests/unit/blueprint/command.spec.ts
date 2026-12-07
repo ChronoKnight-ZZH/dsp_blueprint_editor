@@ -95,4 +95,36 @@ describe('CommandQueue silent / non-silent version split', () => {
         q.push(new RemoveBuildingCommand(0, data));
         expect(q.execVersion.value).toBeGreaterThan(ev0);
     });
+
+    test('silent command leaves sceneVersion / deltaVersion untouched', () => {
+        const data = load('starting_base_01029.txt');
+        const q = new CommandQueue(data);
+        const scene0 = q.sceneVersion.value;
+        const delta0 = q.deltaVersion.value;
+
+        q.push(new SetAcceleratorCommand(data, { mode: AcceleratorMode.Accelerate }));
+
+        // silent 只改数据：3D 场景两种通道都不需要动
+        expect(q.sceneVersion.value).toBe(scene0);
+        expect(q.deltaVersion.value).toBe(delta0);
+        expect(q.consumeRenderDeltas()).toHaveLength(0);
+    });
+
+    test('RemoveBuildingCommand bumps deltaVersion (not sceneVersion); undo bumps sceneVersion', () => {
+        const data = load('starting_base_01029.txt');
+        const q = new CommandQueue(data);
+        const scene0 = q.sceneVersion.value;
+        const delta0 = q.deltaVersion.value;
+
+        q.push(new RemoveBuildingCommand(0, data));
+        // 删除可增量：只通知 delta 通道
+        expect(q.deltaVersion.value).toBeGreaterThan(delta0);
+        expect(q.sceneVersion.value).toBe(scene0);
+        expect(q.consumeRenderDeltas()).toHaveLength(1);
+
+        q.undo();
+        // 撤销恢复建筑，增量无法安全复用 → 整场重建
+        expect(q.sceneVersion.value).toBeGreaterThan(scene0);
+        expect(q.consumeRenderDeltas()).toHaveLength(0);
+    });
 });

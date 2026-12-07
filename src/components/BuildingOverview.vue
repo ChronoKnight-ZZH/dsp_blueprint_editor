@@ -26,10 +26,11 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, inject } from "vue";
+import { computed, inject, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { commandQueueKey } from "@/define";
+import type { CommandQueue } from "@/render/command";
 import BuildingIcon from "./BuildingIcon.vue";
 import { itemIconId } from "@/data/icons";
 import { itemName } from "@/i18n";
@@ -50,12 +51,47 @@ const commandQueueRef = inject(commandQueueKey)!;
  * 之后每条命令（含 silent）只保证 `stateVersion` 递增，`execVersion` 仅非 silent 递增。
  * 因此这里不能只订阅 `execVersion`，也不能在 setup 时把队列解包成常量：
  * - 载入新蓝图 → 访问注入的 queue ref 才能拿到新实例；
- * - 任意命令 → 读 `stateVersion` 才能收到更新。
- * 每次统计都在 computed 内调用本函数，等于每次蓝图更新都强制同步一次设施列表。
+ * - 任意命令 → 读 `statsTick` 才能收到更新。
+ * `statsTick` 是 `stateVersion` 的 50ms 防抖镜像：连续删除时只统计最后一次，
+ * 避免每次命令都完整遍历建筑数组。
  */
+const statsTick = ref(0);
+let statsTimer: number | null = null;
+let lastQueue: CommandQueue | null = null;
+
+const flushStats = () => {
+    if (statsTimer !== null) {
+        window.clearTimeout(statsTimer);
+        statsTimer = null;
+    }
+    statsTick.value++;
+};
+
+watch(
+    () => commandQueueRef.value?.stateVersion.value,
+    () => {
+        const queue = commandQueueRef.value;
+        if (queue !== lastQueue) {
+            lastQueue = queue;
+            flushStats();
+            return;
+        }
+        if (statsTimer === null) statsTimer = window.setTimeout(flushStats, 50);
+    },
+    { immediate: true }
+);
+
+onUnmounted(() => {
+    if (statsTimer !== null) {
+        window.clearTimeout(statsTimer);
+        statsTimer = null;
+    }
+});
+
 const currentQueue = () => {
     const q = commandQueueRef.value;
-    q?.stateVersion.value;
+    // 只跟防抖后的信号走；直接读 stateVersion 会让防抖失效
+    statsTick.value;
     return q;
 };
 

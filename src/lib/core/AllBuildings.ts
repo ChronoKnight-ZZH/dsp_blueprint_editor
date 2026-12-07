@@ -18,11 +18,16 @@ export class AllBuildings extends Object3D {
         objects: Object3D[],
         public readonly iconsMesh: Icons,
         public readonly iconTexture: IconTexture,
-        public readonly cargos: Cargos,
+        /**
+         * 货物动画。增量删除时可能被整体重建（传送带层脏），因此是可变字段；
+         * 帧循环每次读取最新值即可。
+         */
+        public cargos: Cargos,
         public readonly modelRef: BuildingModelRef[],
-        public readonly subscriptMesh: IconSubscript | null = null,
+        /** 角标 mesh；带子数量/角标文字变化时由增量刷新替换 */
+        public subscriptMesh: IconSubscript | null = null,
         /** 建筑 → 下标文本在 subscriptMesh 中的起始字符位置与长度；belt count 变化时用于局部刷新 */
-        public readonly subscriptMap: Map<
+        public subscriptMap: Map<
             BlueprintBuilding,
             { startIdx: number; length: number }
         > = new Map(),
@@ -33,7 +38,7 @@ export class AllBuildings extends Object3D {
          * 横梁 mesh 已随 `objects` 挂到本对象下，`dispose()` 的 `traverse` 覆盖释放。
          * 条带没有对应的字段：它的箭头相位已由 `Cargos` 自持，不再单独暴露引用。
          */
-        public readonly inserters: Inserters | null = null
+        public inserters: Inserters | null = null
     ) {
         super();
         this.add(...objects);
@@ -62,6 +67,28 @@ export class AllBuildings extends Object3D {
             if (o instanceof InstancedMesh) {
                 o.dispose();
                 // GLB 的几何是跨场景复用的缓存对象，这里不能释放
+                if (!o.userData.sharedResource) o.geometry.dispose();
+                return;
+            }
+            if (o instanceof Mesh && !o.userData.sharedResource) {
+                (o as Mesh).geometry.dispose();
+            }
+        });
+    }
+}
+
+/**
+ * 释放一组被替换下来的渲染对象（增量删除时旧传送带层）。
+ *
+ * 规则与 `AllBuildings.dispose()` 一致：`userData.sharedResource` 的 GLB 几何跨场景复用，
+ * **不能**释放；材质沿用现状不释放（见方案 §6.6-S7）。
+ * `Cargos` 有独立的 `dispose()`（还要释放图标/箭头子网格），由调用方单独处理。
+ */
+export function disposeRenderObjects(objects: Object3D[]) {
+    for (const root of objects) {
+        root.traverse((o) => {
+            if (o instanceof InstancedMesh) {
+                o.dispose();
                 if (!o.userData.sharedResource) o.geometry.dispose();
                 return;
             }

@@ -132,10 +132,11 @@ const sharedAcceleratorItem = ref(AcceleratorItem.None);
 </script>
 
 <script setup lang="ts">
-import { computed, inject } from "vue";
+import { computed, inject, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { commandQueueKey } from "@/define";
+import type { CommandQueue } from "@/render/command";
 import {
     calculateProductionStats,
     ProductionStats as ProductionStatsResult,
@@ -182,12 +183,52 @@ const sortArrow = (key: SortKey) => {
     return sortDir.value === "asc" ? "▲" : "▼";
 };
 
+/**
+ * 统计版本号：蓝图每次变更后延迟 50ms 才重算。
+ *
+ * `calculateProductionStats` 会遍历整张蓝图；连续删除 / 批量替换时每次命令都算
+ * 一遍会把主线程占满。这里只保留「最后一次变更」——定时器已在跑就不重置，
+ * 保证结果最多滞后 50ms，而不是无限顺延。
+ * 换蓝图（queue 实例变化）时立即刷新，避免导入后短暂显示上一张图的统计。
+ */
+const statsTick = ref(0);
+let statsTimer: number | null = null;
+let lastQueue: CommandQueue | null = null;
+
+const flushStats = () => {
+    if (statsTimer !== null) {
+        window.clearTimeout(statsTimer);
+        statsTimer = null;
+    }
+    statsTick.value++;
+};
+
+watch(
+    () => queueRef?.value?.stateVersion.value,
+    () => {
+        const queue = queueRef?.value ?? null;
+        if (queue !== lastQueue) {
+            lastQueue = queue;
+            flushStats();
+            return;
+        }
+        if (statsTimer === null) statsTimer = window.setTimeout(flushStats, 50);
+    },
+    { immediate: true }
+);
+
+onUnmounted(() => {
+    if (statsTimer !== null) {
+        window.clearTimeout(statsTimer);
+        statsTimer = null;
+    }
+});
+
 const stats = computed<ProductionStatsResult>(() => {
     const queue = queueRef?.value;
     if (!queue) return emptyResult;
-    // stateVersion 在任何命令（含替换配方/加速模式等 silent 命令）后都递增，
-    // 保证统计结果随蓝图编辑自动刷新
-    queue.stateVersion.value;
+    // `statsTick` 是防抖后的变更信号；accessor 放在这里才能让 computed 重新求值
+    statsTick.value;
     const options: StatsOptions = {
         useAccelerator: acceleratorItem.value !== AccItem.None,
         acceleratorItem: acceleratorItem.value,

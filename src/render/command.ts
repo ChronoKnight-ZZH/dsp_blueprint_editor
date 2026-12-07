@@ -1,5 +1,8 @@
 import { BlueprintBuilding, BlueprintData } from "@/blueprint/parser";
 import { onUnmounted, onMounted, ref } from "vue";
+import type { RenderDelta } from "@/blueprint/renderDelta";
+
+export type { RenderDelta } from "@/blueprint/renderDelta";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export class EventDispatcher<TArgs extends Array<any>> {
@@ -55,6 +58,11 @@ export interface Command {
      * 省略等价于 false
      */
     readonly silent?: boolean;
+    /**
+     * 可选增量描述：`do()` 之后调用。返回非 null 时编辑器尝试只更新脏层；
+     * 返回 null/未实现等价于整场重建。
+     */
+    getRenderDelta?(): RenderDelta | null;
 }
 
 export class CommandQueue {
@@ -74,9 +82,17 @@ export class CommandQueue {
     public readonly stateVersion = ref(0);
     /**
      * 执行版本号：仅非 silent 命令递增。
-     * 用于通知 BlueprintEditor 整体重建 3D 场景（几何/拓扑变更）。
+     * 保留给侧栏/统计等「拓扑可能变化」的消费者（App.vue 的邻接表）；
+     * 3D 场景不再直接依赖它，见 `sceneVersion` / `deltaVersion`。
      */
     public readonly execVersion = ref(0);
+    /**
+     * 整场重建版本号：仅「无法增量」的非 silent 命令递增。
+     * BlueprintEditor 的 `b` 只依赖它 + modelVersion，删除类命令改走 delta。
+     */
+    public readonly sceneVersion = ref(0);
+    /** 增量渲染版本号：有待消费的 `RenderDelta` 时递增 */
+    public readonly deltaVersion = ref(0);
     public readonly updater;
     constructor(public readonly data: BlueprintData) {
         this.updater = new Updater();
@@ -86,6 +102,97 @@ export class CommandQueue {
     // currentPosition: 0  1  2  3
     private commands: Command[] = [];
     private currentPosition = 0;
+
+    /** 尚未被编辑器消费的增量描述（同一帧内多条命令会合并应用） */
+    private pendingDeltas: RenderDelta[] = [];
+    private batchDepth = 0;
+    private batchNonSilent = false;
+    private batchFull = false;
+    private batchDelta = false;
+
+    /**
+     * 取出并清空待应用的增量描述。
+     *
+     * 编辑器按顺序读取；调用方应在一次刷新里消费完，避免跨帧残留。
+     */
+    public consumeRenderDeltas(): RenderDelta[] {
+        const list = this.pendingDeltas;
+        this.pendingDeltas = [];
+        return list;
+    }
+
+    /**
+     * 强制下一次整场重建（增量路径发现无法安全处理时由编辑器调用）。
+     */
+    public forceSceneRebuild() {
+        this.pendingDeltas = [];
+        this.sceneVersion.value++;
+    }
+
+    /**
+     * 批次执行：批次内只递增一次版本号。
+     *
+     * 连续删除 / 批量替换等「一个用户动作 = 多条命令」的场景使用，
+     * 避免每条命令都触发一次 3D 刷新。批次内只要出现一条不可增量的命令，
+     * 整批按整场重建处理。
+     */
+    public batch<T>(fn: () => T): T {
+        if (this.batchDepth === 0) {
+            this.batchNonSilent = false;
+            this.batchFull = false;
+            this.batchDelta = false;
+        }
+        this.batchDepth++;
+        try {
+            return fn();
+        } finally {
+            this.batchDepth--;
+            if (this.batchDepth === 0 && this.batchNonSilent) {
+                this.execVersion.value++;
+                if (this.batchFull) {
+                    this.pendingDeltas = [];
+                    this.sceneVersion.value++;
+                } else if (this.batchDelta) {
+                    this.deltaVersion.value++;
+                }
+            }
+        }
+    }
+
+    /** 非 silent 命令的版本号分发（push 路径） */
+    private notifyCommand(c: Command) {
+        const delta = c.getRenderDelta?.() ?? null;
+        if (this.batchDepth > 0) {
+            this.batchNonSilent = true;
+            if (delta !== null) {
+                this.pendingDeltas.push(delta);
+                this.batchDelta = true;
+            } else {
+                // 有整场重建就忽略批内增量（重建会从当前数据重新构建）
+                this.batchFull = true;
+            }
+            return;
+        }
+        this.execVersion.value++;
+        if (delta !== null) {
+            this.pendingDeltas.push(delta);
+            this.deltaVersion.value++;
+        } else {
+            this.sceneVersion.value++;
+        }
+    }
+
+    /** 不可增量的非 silent 变更（undo / redo / 强制） */
+    private notifyFullRebuild() {
+        if (this.batchDepth > 0) {
+            this.batchNonSilent = true;
+            this.batchFull = true;
+            return;
+        }
+        this.execVersion.value++;
+        this.pendingDeltas = [];
+        this.sceneVersion.value++;
+    }
 
     private trim() {
         if (this.maxSize < this.commands.length) {
@@ -111,7 +218,7 @@ export class CommandQueue {
         this.currentPosition++;
         this.trim();
         this.stateVersion.value++;
-        if (!c.silent) this.execVersion.value++;
+        if (!c.silent) this.notifyCommand(c);
     }
 
     public canUndo() {
@@ -124,7 +231,7 @@ export class CommandQueue {
         const cmd = this.commands[--this.currentPosition];
         cmd.undo(this.data, this.updater);
         this.stateVersion.value++;
-        if (!cmd.silent) this.execVersion.value++;
+        if (!cmd.silent) this.notifyFullRebuild();
         return true;
     }
 
@@ -138,7 +245,7 @@ export class CommandQueue {
         const cmd = this.commands[this.currentPosition++];
         cmd.do(this.data, this.updater);
         this.stateVersion.value++;
-        if (!cmd.silent) this.execVersion.value++;
+        if (!cmd.silent) this.notifyFullRebuild();
         return true;
     }
 }

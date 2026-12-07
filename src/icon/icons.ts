@@ -169,6 +169,33 @@ export class IconGeometry extends InstancedBufferGeometry {
     private indexMap = new Map<BlueprintBuilding, number>();
     private nextIndex = 0;
 
+    /**
+     * 清空槽位分配，准备按新建筑列表重写。
+     *
+     * 用于删除建筑后的图标层增量刷新：容量只增不减（删除不会超过原容量），
+     * 因此属性数组可以直接复用，只需从头覆盖并标记上传。
+     */
+    reset() {
+        this.indexMap.clear();
+        this.nextIndex = 0;
+        this.instanceCount = 0;
+    }
+
+    /** 全量标记逐实例属性上传（`reset()` 后重写整池时使用） */
+    markDirty() {
+        for (const name of ["iconId", "iconPos", "iconScale"]) {
+            const attr = this.getAttribute(name) as
+                | InstancedBufferAttribute
+                | undefined;
+            if (attr === undefined) continue;
+            // `updateAttr` 可能残留上一次局部更新的 range；直接 needsUpdate 只会传那一小段，
+            // 这里显式恢复整段（与 `needsUpdate` 的整数组上传语义一致）
+            attr.updateRange.offset = 0;
+            attr.updateRange.count = -1;
+            attr.needsUpdate = true;
+        }
+    }
+
     reserve(length: number) {
         this.dispose();
         extendAttr(

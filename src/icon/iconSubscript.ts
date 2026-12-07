@@ -59,12 +59,31 @@ class FontTexture {
     }
 }
 
+/**
+ * 字形图集按配色缓存（进程级）。
+ *
+ * 删除建筑 / 重建场景时 `IconSubscript` 会反复创建，旧实现每次都重新生成
+ * canvas 并上传纹理；配色只有主题的 1~2 种，直接复用同一张图集即可。
+ * 纹理由缓存持有，`setTextStyle` 不再释放旧纹理，避免复用方拿到已销毁对象。
+ */
+const fontTextureCache = new Map<string, FontTexture>();
+
+function getFontTexture(style: TextStyle = {}): FontTexture {
+    const key = `${style.fill ?? ""}|${style.stroke ?? ""}`;
+    let cached = fontTextureCache.get(key);
+    if (cached === undefined) {
+        cached = new FontTexture(style);
+        fontTextureCache.set(key, cached);
+    }
+    return cached;
+}
+
 export class IconSubscript extends Mesh {
     fontTexture: FontTexture;
     cWidth = 0.22;
 
     constructor(numChars: number, style?: TextStyle) {
-        const fontTexture = new FontTexture(style);
+        const fontTexture = getFontTexture(style);
         const material = new IconsMaterial(fontTexture.texture);
         material.iMapSize.set(FontTexture.allText.length, 1);
         const geometry = new IconGeometry(numChars, false);
@@ -124,17 +143,16 @@ export class IconSubscript extends Mesh {
     }
 
     /**
-     * 就地换色：按新配色重新烘一张字形图集，替换材质贴图并释放旧贴图。
+     * 就地换色：按新配色取一张字形图集，替换材质贴图。
      *
      * 字体参数不变，图集尺寸、几何缩放和实例属性都不需要重写，
      * 因此切主题时可直接调用，不必重建整个场景。
+     * 图集由 `getFontTexture` 的进程级缓存持有，这里**不释放**旧纹理。
      */
     setTextStyle(style?: TextStyle) {
         const material = this.material as IconsMaterial;
-        const previous = this.fontTexture;
-        const next = new FontTexture(style);
+        const next = getFontTexture(style);
         material.map = next.texture;
-        previous.texture.dispose();
         this.fontTexture = next;
     }
 }

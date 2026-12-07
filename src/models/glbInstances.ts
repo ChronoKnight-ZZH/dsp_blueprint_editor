@@ -51,6 +51,13 @@ export class GlbModelInstances extends Group {
     /** 本组实际创建的 InstancedMesh（数量 = GLB 子网格数） */
     readonly meshes: InstancedMesh[] = [];
 
+    /** 模型空间 → 建筑局部空间的放置矩阵（refit 复用） */
+    private readonly placement: Matrix4;
+    /** GLB 子网格及其内部局部矩阵（refit 复用） */
+    private readonly parts: GlbPart[];
+    /** 实例着色；null = 不着色 */
+    private readonly tintColor: Color | null;
+
     /**
      * @param model            已加载的 GLB 原型
      * @param placement        模型空间 → 建筑局部空间的放置矩阵
@@ -65,34 +72,56 @@ export class GlbModelInstances extends Group {
     ) {
         super();
         this.name = `glb:${model.name}`;
+        this.placement = placement;
+        this.tintColor = tint === null ? null : new Color(tint);
 
         const count = buildingTransforms.length;
-        if (count === 0) return;
+        if (count === 0) {
+            this.parts = [];
+            return;
+        }
 
         const parts = collectParts(model.scene);
+        this.parts = parts;
         if (parts.length === 0) return;
 
-        const tintColor = tint === null ? null : new Color(tint);
-        const instanceMatrix = new Matrix4();
-        const partMatrix = new Matrix4();
         for (const part of parts) {
             const mesh = new InstancedMesh(part.geometry, part.material, count);
             // 几何/材质与 GLB 缓存共用：打上标记，AllBuildings.dispose 不会误删共享资源
             mesh.userData.sharedResource = true;
             mesh.frustumCulled = false; // 实例散布在球面上，几何自身的包围球不适用于视锥剔除
+            this.meshes.push(mesh);
+            this.add(mesh);
+        }
+        this.refit(buildingTransforms);
+    }
+
+    /**
+     * 按新的建筑矩阵重写全部实例（数量可少于构造时的容量）。
+     *
+     * 删除建筑后调用：实例槽从上往下压缩，`InstancedMesh.count` 裁到新数量，
+     * 不重新创建网格 / 不重新上传几何，避免整组 GLB 的 GPU 资源反复重建。
+     */
+    refit(buildingTransforms: readonly Matrix4[]) {
+        const count = buildingTransforms.length;
+        const instanceMatrix = new Matrix4();
+        const partMatrix = new Matrix4();
+        for (let m = 0; m < this.meshes.length; m++) {
+            const mesh = this.meshes[m];
+            const part = this.parts[m];
+            if (part === undefined) continue;
             for (let i = 0; i < count; i++) {
                 instanceMatrix.multiplyMatrices(
                     buildingTransforms[i],
-                    placement
+                    this.placement
                 );
                 partMatrix.multiplyMatrices(instanceMatrix, part.localMatrix);
                 mesh.setMatrixAt(i, partMatrix);
-                if (tintColor !== null) mesh.setColorAt(i, tintColor);
+                if (this.tintColor !== null) mesh.setColorAt(i, this.tintColor);
             }
+            mesh.count = count;
             mesh.instanceMatrix.needsUpdate = true;
             if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
-            this.meshes.push(mesh);
-            this.add(mesh);
         }
     }
 }

@@ -32,8 +32,10 @@ interface CoreHandle {
         setCallbacks: number;
         setTheme: string[];
         setCustomTheme: unknown[];
-        /** `deleteBuilding` 走的「原地改数据后重建」通道 */
+        /** `deleteBuilding` 走的「原地改数据后重建」通道（增量失败时的回退） */
         notifyDataChanged: number;
+        /** `deleteBuilding` 优先走的增量通道 */
+        applyDataDelta: unknown[];
     };
     /** 最近一次交给内核的回调桥（用于验证 setCallbacks 的替换语义） */
     coreCallbacks: {
@@ -47,8 +49,10 @@ interface CoreHandle {
     /** 标记某下标建筑「没有可渲染矩阵」，模拟未知 modelIndex */
     markNotRenderable(index: number): void;
     failNext(e: unknown): void;
-    /** 让下一次 `notifyDataChanged()` 抛错（模拟重建失败） */
+    /** 让下一次重建（增量或整场）抛错（模拟重建失败） */
     failNotifyNext(e: unknown): void;
+    /** 让增量通道返回 false（模拟「无法安全增量」） */
+    rejectNextDelta(): void;
     setStats(s: { buildingCount: number; unknownModelIndexes: number[] } | null): void;
 }
 
@@ -81,6 +85,7 @@ jest.mock('@/lib/core/RenderCore', () => {
             setTheme: [],
             setCustomTheme: [],
             notifyDataChanged: 0,
+            applyDataDelta: [],
         };
         private theme = {
             sceneBackground: 0x000000, planet: 0xB0B0B0, grid: 0xF0F0F0,
@@ -99,6 +104,8 @@ jest.mock('@/lib/core/RenderCore', () => {
         private throwNext: unknown = null;
         /** 让下一次 notifyDataChanged 抛错（模拟重建失败路径） */
         private notifyThrow: unknown = null;
+        /** 下一次增量是否被拒绝（模拟无法安全增量） */
+        private rejectDelta = false;
         /** 最近一次注入的数据（notifyDataChanged 后据此刷新 buildingCount） */
         private lastData: { buildings: unknown[] } | null = null;
         /** 建筑总数（由最后一次 setBlueprintData 推出），用于「下标是否越界」的判定 */
@@ -140,6 +147,23 @@ jest.mock('@/lib/core/RenderCore', () => {
             }
             if (this.lastData !== null)
                 this.buildingCount = this.lastData.buildings.length;
+        }
+
+        /** 增量重建通道：默认成功，`rejectNextDelta()` 后下一次返回 false 走回退 */
+        applyDataDelta(delta: unknown) {
+            this.calls.applyDataDelta.push(delta);
+            if (this.notifyThrow !== null) {
+                const e = this.notifyThrow;
+                this.notifyThrow = null;
+                throw e;
+            }
+            if (this.rejectDelta) {
+                this.rejectDelta = false;
+                return false;
+            }
+            if (this.lastData !== null)
+                this.buildingCount = this.lastData.buildings.length;
+            return true;
         }
 
         // --- 选中 / 定位 / 查询（对齐 v1 后新增的门面转发目标） ---
@@ -205,6 +229,7 @@ jest.mock('@/lib/core/RenderCore', () => {
         markUnknown(i: number) { this.unknownModels.add(i); }
         failNext(e: unknown) { this.throwNext = e; }
         failNotifyNext(e: unknown) { this.notifyThrow = e; }
+        rejectNextDelta() { this.rejectDelta = true; }
         setStats(s: { buildingCount: number; unknownModelIndexes: number[] } | null) {
             this.stats = s;
             this.statsPreset = s !== null;
@@ -757,7 +782,9 @@ describe('deleteBuilding（批量删除）', () => {
         const after = viewer.getBlueprintData();
         expect(after?.buildings.length).toBe(2);
         expect(after?.buildings.every((b) => b.itemId === 8)).toBe(true);
-        expect(core.calls.notifyDataChanged).toBe(1);
+        // 删除走增量通道；整场重建不应发生
+        expect(core.calls.applyDataDelta).toHaveLength(1);
+        expect(core.calls.notifyDataChanged).toBe(0);
         viewer.dispose();
     });
 
@@ -854,6 +881,7 @@ describe('deleteBuilding（批量删除）', () => {
         expect(snap(viewer)).toBe(before);
         // 关键：命令一次都没执行、重建也没发生
         expect(core.calls.notifyDataChanged).toBe(0);
+        expect(core.calls.applyDataDelta).toHaveLength(0);
         viewer.dispose();
     });
 
@@ -868,16 +896,32 @@ describe('deleteBuilding（批量删除）', () => {
         expect(out.error.code).toBe('building-not-found');
         expect(snap(viewer)).toBe(before);
         expect(core.calls.notifyDataChanged).toBe(0);
+        expect(core.calls.applyDataDelta).toHaveLength(0);
         viewer.dispose();
     });
 
-    it('A17 成功后走「原地改数据 + notifyDataChanged」通道，而不是重新灌数据', () => {
+    it('A17 成功后走「原地改数据 + 增量通道」，而不是重新灌数据', () => {
         const { viewer, core } = createViewer();
         viewer.loadBlueprintData(makeData(5));
 
         viewer.deleteBuilding(1, [0]);
-        expect(core.calls.notifyDataChanged).toBe(1);
+        // 删除是可增量的：优先只重建脏层，不走整场重建
+        expect(core.calls.applyDataDelta).toHaveLength(1);
+        expect(core.calls.notifyDataChanged).toBe(0);
         expect(core.calls.setBlueprintData.length).toBe(1); // 只有最初那次加载
+        viewer.dispose();
+    });
+
+    it('A17b 增量不可用时回退整场重建', () => {
+        const { viewer, core } = createViewer();
+        viewer.loadBlueprintData(makeData(5));
+        core.rejectNextDelta();
+
+        const out = viewer.deleteBuilding(1, [0]);
+        expect(out.ok).toBe(true);
+        expect(core.calls.applyDataDelta).toHaveLength(1);
+        expect(core.calls.notifyDataChanged).toBe(1);
+        expect(core.calls.setBlueprintData.length).toBe(1);
         viewer.dispose();
     });
 
@@ -921,7 +965,8 @@ describe('deleteBuilding（批量删除）', () => {
         const b = viewer.deleteBuilding(0, [2]);
 
         expect(a.ok && b.ok).toBe(true);
-        expect(core.calls.notifyDataChanged).toBe(2);
+        expect(core.calls.applyDataDelta).toHaveLength(2);
+        expect(core.calls.notifyDataChanged).toBe(0);
         // 6 - 2（按 ID）- 1（按 itemId）
         expect(viewer.getBlueprintData()?.buildings.length).toBe(3);
         viewer.dispose();

@@ -5,7 +5,8 @@ import {
     StationParameters,
 } from "./parser";
 import { Command } from "@/render/command";
-import { isBelt } from "@/data/items";
+import { RenderDelta, createRenderDelta } from "./renderDelta";
+import { isBelt, isInserter } from "@/data/items";
 
 type LinkField = "outputObjIdx" | "inputObjIdx";
 const LINK_FIELDS: LinkField[] = ["outputObjIdx", "inputObjIdx"];
@@ -19,6 +20,8 @@ interface RemovedRecord {
 interface DanglingRecord {
     /** 被删后失去连接的幸存建筑 */
     building: BlueprintBuilding;
+    /** 记录时的旧数组下标（仅用于增量描述） */
+    at: number;
     field: LinkField;
     /** 撤销时恢复为该原始目标 index */
     target: number;
@@ -46,6 +49,8 @@ export class RemoveBuildingsCommand implements Command {
     private dangling: DanglingRecord[] = [];
     /** 被删传送带原本挂着的物流站口方向（撤销时还原，见 CODE_WIKI §6.20） */
     private portDirs: PortDirRecord[] = [];
+    /** 本次 do() 产生的增量渲染描述；undo 后清空（undo 走整场重建） */
+    private delta: RenderDelta | null = null;
 
     constructor(indices: number[], data: BlueprintData) {
         const unique = [...new Set(indices)].sort((a, b) => a - b);
@@ -98,7 +103,12 @@ export class RemoveBuildingsCommand implements Command {
             for (const field of LINK_FIELDS) {
                 const ref = b[field];
                 if (ref !== -1 && newIndexOf[ref] === -1)
-                    this.dangling.push({ building: b, field, target: ref });
+                    this.dangling.push({
+                        building: b,
+                        at: b.index,
+                        field,
+                        target: ref,
+                    });
             }
         }
 
@@ -112,9 +122,54 @@ export class RemoveBuildingsCommand implements Command {
                 if (ref !== -1) b[field] = newIndexOf[ref];
             }
         }
+
+        this.delta = this.buildDelta(n, newIndexOf);
+    }
+
+    /**
+     * 生成增量描述。
+     *
+     * 渲染层能否跳过重建严格取保守判断：
+     * - 只有完全孤立（没有任何连接）的建筑被删时，传送带 / 货物层才可保持不变；
+     * - 一旦删的是带子 / 分拣器，或幸存建筑的连接指向被删建筑，传送带层必须整层重建
+     *   （条带批次是全局累积的，见 buildBelts）；
+     * - 下标字符池只在删除了带数量角标的带子时才需要重建。
+     */
+    private buildDelta(n: number, newIndexOf: Int32Array): RenderDelta {
+        const delta = createRenderDelta();
+        delta.removed = this.removed.map((r) => r.index);
+        delta.indexMap = newIndexOf;
+        delta.removedBuildings = this.removed.map((r) => r.building);
+        delta.relinked = this.dangling.map((d) => d.at);
+
+        let transport = false;
+        let subscripts = false;
+        for (const b of delta.removedBuildings) {
+            if (isBelt(b.itemId) || isInserter(b.itemId)) transport = true;
+            // 参与连接图的建筑被删：货物类型传播可能变化，传送带层需要重算
+            if (b.outputObjIdx >= 0 || b.inputObjIdx >= 0) transport = true;
+            if (isBelt(b.itemId) && b.parameters !== null) {
+                const count = (b.parameters as { count?: number }).count;
+                if (typeof count === "number" && count > 0) subscripts = true;
+            }
+        }
+        if (delta.relinked.length > 0) transport = true;
+
+        delta.dirty.boxes = delta.removedBuildings.length > 0;
+        delta.dirty.icons = delta.removedBuildings.length > 0;
+        delta.dirty.bvh = delta.removedBuildings.length > 0;
+        delta.dirty.transport = transport;
+        delta.dirty.subscripts = subscripts;
+        delta.dirty.reforms = false;
+        return delta;
+    }
+
+    getRenderDelta(): RenderDelta | null {
+        return this.delta;
     }
 
     undo(data: BlueprintData) {
+        this.delta = null;
         for (const p of this.portDirs) {
             const s = (p.station.parameters as StationParameters | null)
                 ?.slots?.[p.slot];

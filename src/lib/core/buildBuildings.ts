@@ -48,7 +48,7 @@ import type {
     TextureSettings,
     ViewerRenderSettings,
 } from "@/render/renderSettingsTypes";
-import { AllBuildings } from "./AllBuildings";
+import { AllBuildings, disposeRenderObjects } from "./AllBuildings";
 import type { BuildStats, BuildingModelRef } from "./types";
 import {
     buildingIconId,
@@ -62,6 +62,7 @@ import { buildBelts } from "./buildBelts";
 import { buildInserters } from "./buildInserters";
 import { UNKNOWN_BUILDING_COLOR } from "./buildingColor";
 import { Inserters } from "@/Animation/inserter";
+import type { RenderDelta } from "@/blueprint/renderDelta";
 
 /**
  * 货物外观的构建期全局开关，由 `config/persistence.config.js` 的
@@ -121,6 +122,49 @@ export interface BuildBuildingsResult {
     /** 本次构建实际使用的图标图集（可能是传入的，也可能是新建的） */
     iconTexture: IconTexture;
 }
+
+/** 一个 GLB 模型组的渲染句柄：删除后按新建筑列表原地压缩实例 */
+interface GlbGroupLayer {
+    instances: GlbModelInstances;
+    modelIndex: number;
+    buildings: BlueprintBuilding[];
+}
+
+/** 元数据盒回退 mesh 的句柄 */
+interface FallbackLayer {
+    mesh: InstancedMesh;
+    buildings: BlueprintBuilding[];
+}
+
+/** 建筑盒层（GLB + 元数据盒）的渲染句柄 */
+interface BoxRenderLayer {
+    objects: Object3D[];
+    glbGroups: GlbGroupLayer[];
+    fallback: FallbackLayer | null;
+    /** glbName → 构建时的实例数（判断删除后是否跨过 maxInstancesPerModel 阈值） */
+    glbCounts: Map<string, number>;
+}
+
+/** 传送带 + 分拣器 + 货物层的句柄 */
+interface TransportLayer {
+    objects: Object3D[];
+    cargos: Cargos;
+    inserters: Inserters | null;
+    /** 本层负责的 modelRef（建筑 → 引用），增量时不依赖数组下标 */
+    refs: Map<BlueprintBuilding, BuildingModelRef>;
+}
+
+/** 单个 `AllBuildings` 的增量刷新上下文（不对外暴露） */
+interface BuildLayers {
+    boxes: BoxRenderLayer;
+    /** 建筑盒的 modelRef（建筑 → 引用） */
+    boxRefs: Map<BlueprintBuilding, BuildingModelRef>;
+    transport: TransportLayer;
+    textStyle?: TextStyle;
+    enableCargoAppearance: boolean;
+}
+
+const layersByBuildings = new WeakMap<AllBuildings, BuildLayers>();
 
 /**
  * 建筑自身的「显式货物类型」——不考虑上游传递。
@@ -521,6 +565,123 @@ function buildCargoAppearanceMap(
 }
 
 /**
+ * 按 `buildBuildings` 的固定顺序拆分需要图标的建筑：
+ * 传送带（带传送带图标）→ 分拣器（带筛选图标）→ 其余建筑（元数据盒 / GLB）。
+ *
+ * 增量刷新按同一顺序重写图标实例属性，保证实例槽与建筑一一对应。
+ */
+function splitIconBuildings(buildings: BlueprintBuilding[]) {
+    const iconBelts: BlueprintBuilding[] = [];
+    const iconInserters: BlueprintBuilding[] = [];
+    const iconBuildings: BlueprintBuilding[] = [];
+    for (const b of buildings) {
+        if (isBelt(b.itemId)) {
+            if (
+                b.parameters !== null &&
+                (b.parameters as BeltParameters).iconId > 0
+            )
+                iconBelts.push(b);
+        } else if (isInserter(b.itemId)) {
+            if (b.filterId > 0) iconInserters.push(b);
+        } else if (!noIconBuildings.has(b.itemId)) {
+            iconBuildings.push(b);
+        }
+    }
+    return { iconBuildings, iconBelts, iconInserters };
+}
+
+/** 把图标写进（可复用的）`IconGeometry`；调用方负责容量与最终 `instanceCount` */
+function writeIconGeometry(
+    geometry: IconGeometry,
+    iconBuildings: BlueprintBuilding[],
+    iconBelts: BlueprintBuilding[],
+    iconInserters: BlueprintBuilding[],
+    transforms: Matrix4[][],
+    iconTexture: IconTexture
+) {
+    const pos = new Vector3();
+    for (const b of iconBelts) {
+        beltIconPos(b, transforms[b.index][0], pos);
+        const iconId = iconTexture.requestIcon(
+            (b.parameters as BeltParameters).iconId
+        );
+        geometry.addIcon(b, iconId, pos, beltIconScale);
+    }
+
+    for (const b of iconInserters) {
+        sorterIconPos(b, transforms[b.index][0], pos);
+        const iconId = iconTexture.requestIcon(itemIconId(b.filterId));
+        geometry.addIcon(b, iconId, pos, sorterIconScale);
+    }
+
+    const buildingIconScale = new Vector2();
+    for (const b of iconBuildings) {
+        if (
+            !buildingIconPos(
+                b,
+                transforms[b.index][0],
+                pos,
+                buildingIconScale
+            )
+        )
+            continue;
+        const iconId = iconTexture.requestIcon(buildingIconId(b));
+        geometry.addIcon(b, iconId, pos, buildingIconScale);
+    }
+}
+
+/**
+ * 构建带数量角标的字符池。
+ *
+ * 从 `buildIcons` 中拆出，供增量刷新在「删除了带角标的传送带」时单独重建：
+ * 字符池是连续排布，长度变化后无法局部替换，只能按新列表整体重写。
+ */
+function writeSubscriptLayer(
+    iconBelts: BlueprintBuilding[],
+    transforms: Matrix4[][],
+    textStyle?: TextStyle
+): {
+    mesh: IconSubscript | null;
+    map: Map<BlueprintBuilding, { startIdx: number; length: number }>;
+    count: number;
+} {
+    const subscripts = new Map<BlueprintBuilding, string>();
+    for (const b of iconBelts) {
+        if (b.parameters === null) continue;
+        const p = b.parameters as BeltParameters;
+        if (p.count === 0) continue;
+        const s =
+            p.count >= 100000
+                ? Math.floor(p.count / 1000).toFixed(0) + "k"
+                : p.count.toFixed(0);
+        subscripts.set(b, s);
+    }
+
+    const map = new Map<
+        BlueprintBuilding,
+        { startIdx: number; length: number }
+    >();
+    if (subscripts.size === 0) return { mesh: null, map, count: 0 };
+
+    let numChars = 0;
+    for (const s of subscripts.values()) numChars += s.length;
+    const mesh = new IconSubscript(numChars, textStyle);
+
+    const pos = new Vector3();
+    let index = 0;
+    for (const b of iconBelts) {
+        const s = subscripts.get(b);
+        if (s === undefined) continue;
+        beltIconPos(b, transforms[b.index][0], pos);
+        mesh.setText(index, pos, beltIconScale, s);
+        map.set(b, { startIdx: index, length: s.length });
+        index += s.length;
+    }
+    mesh.needsUpdate();
+    return { mesh, map, count: index };
+}
+
+/**
  * 按建筑列表装配一个完整的 `AllBuildings`。
  *
  * 从 `BlueprintEditor.vue` 的 `buildBuildings` 下沉，**不依赖 Vue**。
@@ -667,6 +828,8 @@ export function buildBuildings(
         const anchorPos = new Vector3();
         const anchorTrans = new Matrix4();
         const perModelGlbCounts: Record<number, number> = {};
+        const glbLayers: GlbGroupLayer[] = [];
+        let fallbackLayer: FallbackLayer | null = null;
         for (const group of glbGroups.values()) {
             let instances: GlbModelInstances | null = null;
             try {
@@ -685,6 +848,11 @@ export function buildBuildings(
                 continue;
             }
             objects.push(instances);
+            glbLayers.push({
+                instances,
+                modelIndex: group.modelIndex,
+                buildings: group.buildings,
+            });
             // 同一 modelIndex 的多个形态（能量枢纽）在统计里合并计数
             perModelGlbCounts[group.modelIndex] =
                 (perModelGlbCounts[group.modelIndex] ?? 0) +
@@ -734,6 +902,7 @@ export function buildBuildings(
             mesh.instanceMatrix.needsUpdate = true;
             mesh.instanceColor!.needsUpdate = true;
             objects.push(mesh);
+            fallbackLayer = { mesh, buildings: fallback };
         }
 
         return {
@@ -741,6 +910,12 @@ export function buildBuildings(
             perModelGlbCounts,
             unknownModelIndexes,
             fallbackCount: fallback.length,
+            layer: {
+                objects,
+                glbGroups: glbLayers,
+                fallback: fallbackLayer,
+                glbCounts: glbInstanceCounts,
+            } as BoxRenderLayer,
         };
     };
 
@@ -751,88 +926,28 @@ export function buildBuildings(
         iconInserters: BlueprintBuilding[],
         iconTexture: IconTexture
     ) => {
-        const subscripts = new Map<BlueprintBuilding, string>();
-        for (const b of iconBelts) {
-            if (b.parameters === null) continue;
-            const p = b.parameters as BeltParameters;
-            if (p.count === 0) continue;
-            let s;
-            if (p.count >= 100000)
-                s = Math.floor(p.count / 1000).toFixed(0) + "k";
-            else s = p.count.toFixed(0);
-            subscripts.set(b, s);
-        }
-
         const count =
             iconBuildings.length + iconBelts.length + iconInserters.length;
         const icons = new IconGeometry(count);
-
-        let subscriptsMesh: null | IconSubscript = null;
-        const subscriptMap = new Map<
-            BlueprintBuilding,
-            { startIdx: number; length: number }
-        >();
-        if (subscripts.size > 0) {
-            let numChars = 0;
-            for (const s of subscripts.values()) {
-                numChars += s.length;
-            }
-            subscriptsMesh = new IconSubscript(numChars, options.textStyle);
-        }
-        const pos = new Vector3();
-
-        let subscriptIdx = 0;
-        for (let i = 0; i < iconBelts.length; i++) {
-            const b = iconBelts[i];
-            beltIconPos(b, transforms[b.index][0], pos);
-            const iconId = iconTexture.requestIcon(
-                (b.parameters as BeltParameters).iconId
-            );
-            icons.addIcon(b, iconId, pos, beltIconScale);
-
-            const sub = subscripts.get(b);
-            if (sub !== undefined) {
-                subscriptsMesh!.setText(subscriptIdx, pos, beltIconScale, sub);
-                subscriptMap.set(b, {
-                    startIdx: subscriptIdx,
-                    length: sub.length,
-                });
-                subscriptIdx += sub.length;
-            }
-        }
-
-        for (let i = 0; i < iconInserters.length; i++) {
-            const b = iconInserters[i];
-            sorterIconPos(b, transforms[b.index][0], pos);
-            const iconId = iconTexture.requestIcon(itemIconId(b.filterId));
-            icons.addIcon(b, iconId, pos, sorterIconScale);
-        }
-
-        const buildingIconScale = new Vector2();
-        for (let i = 0; i < iconBuildings.length; i++) {
-            const b = iconBuildings[i];
-            if (
-                !buildingIconPos(
-                    b,
-                    transforms[b.index][0],
-                    pos,
-                    buildingIconScale
-                )
-            )
-                continue;
-            const iconId = iconTexture.requestIcon(buildingIconId(b));
-            icons.addIcon(b, iconId, pos, buildingIconScale);
-        }
-
-        if (subscriptsMesh !== null) {
-            subscriptsMesh.needsUpdate();
-        }
+        writeIconGeometry(
+            icons,
+            iconBuildings,
+            iconBelts,
+            iconInserters,
+            transforms,
+            iconTexture
+        );
+        const sub = writeSubscriptLayer(
+            iconBelts,
+            transforms,
+            options.textStyle
+        );
         return {
             icons,
-            subscriptsMesh,
-            subscriptMap,
+            subscriptsMesh: sub.mesh,
+            subscriptMap: sub.map,
             iconCount: count,
-            subscriptCount: subscriptIdx,
+            subscriptCount: sub.count,
         };
     };
 
@@ -846,18 +961,21 @@ export function buildBuildings(
     const iconInserters = inserters.filter((b) => b.filterId > 0);
 
     const meshes: Object3D[] = [];
+    /** 传送带 + 分拣器层单独记账，增量刷新时整层替换 */
+    const transportObjects: Object3D[] = [];
     const built = buildBoxes(boxes);
 
-    if (belts.length)
-        meshes.push(
-            ...buildBelts(
-                transforms,
-                belts,
-                cargosMesh,
-                modelRef,
-                cargoAppearanceMap
-            )
+    if (belts.length) {
+        const beltObjects = buildBelts(
+            transforms,
+            belts,
+            cargosMesh,
+            modelRef,
+            cargoAppearanceMap
         );
+        transportObjects.push(...beltObjects);
+        meshes.push(...beltObjects);
+    }
 
     // 横梁 mesh 还要交给 `AllBuildings`，帧循环才能每帧写 `cargoMove`
     let insertersMesh: Inserters | null = null;
@@ -871,6 +989,7 @@ export function buildBuildings(
             cargoAppearanceMap
         );
         insertersMesh = beam;
+        transportObjects.push(beam, ...parts);
         meshes.push(beam, ...parts);
     }
 
@@ -923,5 +1042,265 @@ export function buildBuildings(
         perModelGlbCounts: built.perModelGlbCounts,
     };
 
+    // 增量刷新句柄：按建筑对象（而不是下标）记账，删除后下标前移也不受影响
+    const boxRefs = new Map<BlueprintBuilding, BuildingModelRef>();
+    for (const b of boxes) {
+        const ref = modelRef[b.index];
+        if (ref !== undefined) boxRefs.set(b, ref);
+    }
+    const transportRefs = new Map<BlueprintBuilding, BuildingModelRef>();
+    for (const b of belts) {
+        const ref = modelRef[b.index];
+        if (ref !== undefined) transportRefs.set(b, ref);
+    }
+    for (const b of inserters) {
+        const ref = modelRef[b.index];
+        if (ref !== undefined) transportRefs.set(b, ref);
+    }
+    layersByBuildings.set(buildings3d, {
+        boxes: built.layer,
+        boxRefs,
+        transport: {
+            objects: transportObjects,
+            cargos: cargosMesh,
+            inserters: insertersMesh,
+            refs: transportRefs,
+        },
+        textStyle: options.textStyle,
+        enableCargoAppearance,
+    });
+
     return { buildings: buildings3d, stats, iconTexture };
+}
+
+/**
+ * 增量刷新一个已经建好的 `AllBuildings`（P1：只支持删除）。
+ *
+ * 只重建脏层：盒层原地压缩实例、图标层重写实例属性、角标层按新列表重排、
+ * 传送带层整层重建（条带批次是全局累积的，见 `buildBelts`），地基层完全不动。
+ * BVH 不在本函数范围内，由调用方按新的 `transforms` 重建。
+ *
+ * @returns false 表示该增量无法安全处理（新增建筑 / 缺层句柄 / 容量不足等），
+ *          调用方应退回整场重建，不要继续使用本对象的渲染结果。
+ */
+export function applyRenderDelta(
+    buildings3d: AllBuildings,
+    buildings: BlueprintBuilding[],
+    transforms: Matrix4[][],
+    delta: RenderDelta
+): boolean {
+    const layers = layersByBuildings.get(buildings3d);
+    if (layers === undefined) return false;
+    // 新增建筑会改变渲染分类，必须整场重建；删除是当前唯一支持的增量
+    if (delta.added.length > 0) return false;
+    if (delta.removed.length === 0) return true;
+
+    const removed = new Set<BlueprintBuilding>(delta.removedBuildings);
+
+    // 1) 盒层：按剩余建筑原地压缩实例，不重新创建 GLB / 白模网格
+    if (delta.dirty.boxes && !refitBoxLayer(layers, transforms, removed))
+        return false;
+
+    const iconParts = delta.dirty.icons || delta.dirty.subscripts
+        ? splitIconBuildings(buildings)
+        : null;
+
+    // 2) 图标层：槽位整体重写（实例数组容量只增不减，删除后一定放得下）
+    if (delta.dirty.icons && iconParts !== null) {
+        const geometry = buildings3d.iconsMesh.geometry;
+        const total =
+            iconParts.iconBuildings.length +
+            iconParts.iconBelts.length +
+            iconParts.iconInserters.length;
+        if (total > geometry.getAttribute("iconId").count) return false;
+        geometry.reset();
+        writeIconGeometry(
+            geometry,
+            iconParts.iconBuildings,
+            iconParts.iconBelts,
+            iconParts.iconInserters,
+            transforms,
+            buildings3d.iconTexture
+        );
+        geometry.markDirty();
+    }
+
+    // 3) 角标层：字符池连续排布，数量变化后只能整体重排
+    if (delta.dirty.subscripts && iconParts !== null) {
+        const sub = writeSubscriptLayer(
+            iconParts.iconBelts,
+            transforms,
+            layers.textStyle
+        );
+        if (sub.mesh !== null) sub.mesh.renderOrder = 11;
+        const previous = buildings3d.subscriptMesh;
+        if (previous !== null) {
+            buildings3d.remove(previous);
+            previous.geometry.dispose();
+            (previous.material as MeshLambertMaterial).dispose();
+        }
+        buildings3d.subscriptMesh = sub.mesh;
+        buildings3d.subscriptMap = sub.map;
+        if (sub.mesh !== null) buildings3d.add(sub.mesh);
+    }
+
+    // 4) 传送带 / 货物层：整层重建（条带 batch 是全局累积的）
+    if (
+        delta.dirty.transport &&
+        !rebuildTransportLayer(buildings3d, layers, buildings, transforms)
+    )
+        return false;
+
+    // 5) `modelRef` 按新数组下标重排：幸存建筑复用原引用
+    const refs = new Map<BlueprintBuilding, BuildingModelRef>();
+    for (const [building, ref] of layers.boxRefs) {
+        if (!removed.has(building)) refs.set(building, ref);
+    }
+    for (const [building, ref] of layers.transport.refs) refs.set(building, ref);
+    const modelRef = buildings3d.modelRef;
+    modelRef.length = buildings.length;
+    for (let i = 0; i < buildings.length; i++) {
+        const ref = refs.get(buildings[i]);
+        // 未知 modelIndex 的占位建筑本来就没有 modelRef，保持稀疏
+        if (ref !== undefined) modelRef[i] = ref;
+    }
+
+    return true;
+}
+
+/**
+ * 盒层原地压缩：GLB 组 `refit`，回退白模重写实例矩阵与颜色。
+ *
+ * 回退 mesh 的容量在首次构建时已经等于当时的建筑数，删除后必然够用；
+ * 若出现意外（数量变多）返回 false，由调用方整场重建。
+ */
+function refitBoxLayer(
+    layers: BuildLayers,
+    transforms: Matrix4[][],
+    removed: ReadonlySet<BlueprintBuilding>
+): boolean {
+    const layer = layers.boxes;
+
+    for (const group of layer.glbGroups) {
+        const survivors = group.buildings.filter((b) => !removed.has(b));
+        group.buildings = survivors;
+        group.instances.refit(
+            survivors.map((b) => transforms[b.index][0])
+        );
+    }
+
+    const fallback = layer.fallback;
+    if (fallback === null) return true;
+    const survivors = fallback.buildings.filter((b) => !removed.has(b));
+    if (survivors.length > fallback.mesh.instanceMatrix.count) return false;
+
+    fallback.buildings = survivors;
+    const mesh = fallback.mesh;
+    const trans = new Matrix4();
+    const hidden = new Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < survivors.length; i++) {
+        const b = survivors[i];
+        const meta = buildingMeta.get(b.modelIndex);
+        const ref = layers.boxRefs.get(b);
+        if (ref !== undefined && "instance" in ref) ref.instance = i;
+        if (meta === undefined) {
+            mesh.setMatrixAt(i, hidden);
+            mesh.setColorAt(i, UNKNOWN_BUILDING_COLOR);
+            continue;
+        }
+        trans.multiplyMatrices(transforms[b.index][0], meta.unitBoxTrans);
+        mesh.setMatrixAt(i, trans);
+        mesh.setColorAt(i, meta.color);
+    }
+    mesh.count = survivors.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
+    return true;
+}
+
+/**
+ * 传送带 / 分拣器 / 货物整层重建。
+ *
+ * 删除只会让货物轨迹数变少，因此优先复用现有 `Cargos`（容量足够时），
+ * 避免重新分配逐实例缓冲；真正的条带 / 横梁网格按新列表重建并替换。
+ */
+function rebuildTransportLayer(
+    buildings3d: AllBuildings,
+    layers: BuildLayers,
+    buildings: BlueprintBuilding[],
+    transforms: Matrix4[][]
+): boolean {
+    const previous = layers.transport;
+    buildings3d.remove(...previous.objects);
+    disposeRenderObjects(previous.objects);
+
+    const belts = buildings.filter((b) => isBelt(b.itemId));
+    const inserters = buildings.filter((b) => isInserter(b.itemId));
+    const needed = belts.length + inserters.length;
+
+    let cargos = previous.cargos;
+    if (!cargos.canReuse(needed)) {
+        buildings3d.remove(cargos);
+        cargos.dispose();
+        cargos = new Cargos(needed);
+        cargos.setIconTexture(buildings3d.iconTexture);
+        buildings3d.add(cargos);
+        buildings3d.cargos = cargos;
+    } else {
+        cargos.beginBuild();
+    }
+
+    const cargoAppearanceMap = layers.enableCargoAppearance
+        ? buildCargoAppearanceMap(resolveCargoTypes(buildings))
+        : undefined;
+
+    // 传送带层自己的 modelRef 直接按新下标重写，不依赖盒层引用
+    const modelRef = new Array<BuildingModelRef>(buildings.length);
+    const objects: Object3D[] = [];
+    if (belts.length) {
+        objects.push(
+            ...buildBelts(
+                transforms,
+                belts,
+                cargos,
+                modelRef,
+                cargoAppearanceMap
+            )
+        );
+    }
+
+    let insertersMesh: Inserters | null = null;
+    if (inserters.length) {
+        const [beam, ...parts] = buildInserters(
+            transforms,
+            inserters,
+            cargos,
+            modelRef,
+            cargoAppearanceMap
+        );
+        insertersMesh = beam;
+        objects.push(beam, ...parts);
+    }
+
+    cargos.finish();
+    if (objects.length) buildings3d.add(...objects);
+
+    const refs = new Map<BlueprintBuilding, BuildingModelRef>();
+    for (const b of belts) {
+        const ref = modelRef[b.index];
+        if (ref !== undefined) refs.set(b, ref);
+    }
+    for (const b of inserters) {
+        const ref = modelRef[b.index];
+        if (ref !== undefined) refs.set(b, ref);
+    }
+
+    layers.transport = {
+        objects,
+        cargos,
+        inserters: insertersMesh,
+        refs,
+    };
+    buildings3d.inserters = insertersMesh;
+    return true;
 }

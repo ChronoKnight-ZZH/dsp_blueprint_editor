@@ -6,6 +6,7 @@ import { isInserter } from "@/data/items";
 import type { ViewerRenderSettings } from "@/render/renderSettingsTypes";
 import { RenderCore, RenderPhaseError } from "./core/RenderCore";
 import type { RebuildReason } from "./core/RenderCore";
+import type { RenderDelta } from "@/blueprint/renderDelta";
 import type {
     PreviewAlignedSnapshot,
     PreviewBeginOptions,
@@ -715,9 +716,11 @@ export class BlueprintViewer {
         core.clearSelection();
 
         // ---- S4 执行命令（index 重排 + 交叉引用维护由命令承担）----
+        let delta: RenderDelta | null = null;
         try {
             const cmd = new RemoveBuildingsCommand(indices, data);
             cmd.do(data);
+            delta = cmd.getRenderDelta();
         } catch (e) {
             // 理论不达；若达说明数据本身已不自洽（如建筑 index 与数组位置不符）。
             // 不做 undo：命令未完整执行时，其内部记录不足以支撑可靠回滚。
@@ -731,7 +734,9 @@ export class BlueprintViewer {
 
         // ---- S5 通知重建（原子：失败保留旧场景，但数据已变）----
         try {
-            core.notifyDataChanged();
+            // 删除是可增量的：优先只重建脏渲染层，失败/不支持时退回整场重建
+            if (delta === null || !core.applyDataDelta(delta))
+                core.notifyDataChanged();
         } catch (e) {
             return this.failLocate(
                 "build-failed",

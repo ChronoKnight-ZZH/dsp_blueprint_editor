@@ -14,7 +14,6 @@ import {
 } from "three";
 import type { Object3D } from "three";
 import { PlanetMapControls } from "@/planet/PlanetMapControls";
-import { findPosForAreas, calcBuildingTrans } from "@/planet/planet";
 import type { BlueprintData } from "@/blueprint/parser";
 import { onBuildingModelsChanged } from "@/models/buildingModel";
 import {
@@ -41,11 +40,13 @@ import {
 } from "@/planet/planetConstants";
 import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
-import { buildBuildings } from "./buildBuildings";
+import { buildBuildings, applyRenderDelta } from "./buildBuildings";
 import { buildBVH } from "./buildBVH";
+import { cachedFindPos, cachedTransforms } from "./sceneCache";
 import { AllBuildings } from "./AllBuildings";
 import { PreviewLayer } from "../preview/PreviewLayer";
 import { resolvePreviewAnimation } from "../preview/mode";
+import type { RenderDelta } from "@/blueprint/renderDelta";
 import type {
     PreviewAlignedSnapshot,
     PreviewBeginOptions,
@@ -424,6 +425,52 @@ export class RenderCore {
     notifyDataChanged(): void {
         this.assertAlive();
         this.rebuildScene("data");
+    }
+
+    /**
+     * 原地修改 data 后按增量描述刷新场景（只支持删除）。
+     *
+     * 复用当前 bundle 的 `AllBuildings`，只重建脏层并重算 BVH；
+     * 无法安全增量时返回 false，调用方必须退回 `notifyDataChanged()` 整场重建。
+     * 返回 false 时当前场景可能已被部分改写，因此不要继续使用它。
+     */
+    applyDataDelta(delta: RenderDelta): boolean {
+        this.assertAlive();
+        const data = this.data;
+        const bundle = this.bundle;
+        if (data === null || bundle === null) return false;
+        const started = Date.now();
+        let transforms: ReturnType<typeof cachedTransforms>;
+        try {
+            const pos = cachedFindPos(data, PLANET_SEGMENT);
+            transforms = cachedTransforms(data, pos);
+        } catch {
+            return false;
+        }
+        if (
+            !applyRenderDelta(
+                bundle.buildings,
+                data.buildings,
+                transforms,
+                delta
+            )
+        )
+            return false;
+
+        const bvhResult = buildBVH(transforms, data.buildings);
+        this.bundle = {
+            buildings: bundle.buildings,
+            bvh: bvhResult.bvh,
+            transforms,
+            unknownModelIndexes: bvhResult.unknownModelIndexes,
+        };
+        this.callbacks.onRebuild?.({
+            reason: "data",
+            buildingCount: data.buildings.length,
+            unknownModelIndexes: bvhResult.unknownModelIndexes,
+            durationMs: Date.now() - started,
+        });
+        return true;
     }
 
     // ------------------------------------------------------------ 增量预览
@@ -1001,18 +1048,16 @@ export class RenderCore {
         const d = this.data;
 
         // 定位阶段：findPosForAreas 会因蓝图数据不自洽抛错（无根区域 / 找不到经度 / 区域层级冲突）
-        let pos: ReturnType<typeof findPosForAreas>;
+        let pos: ReturnType<typeof cachedFindPos>;
         try {
-            pos = findPosForAreas(d.areas, PLANET_SEGMENT);
+            pos = cachedFindPos(d, PLANET_SEGMENT);
         } catch (e) {
             throw new RenderPhaseError("position", e);
         }
 
         // 构建阶段
         try {
-            const transforms = d.buildings.map((b) =>
-                calcBuildingTrans(PLANET_RADIUS, pos, b)
-            );
+            const transforms = cachedTransforms(d, pos);
 
             const built = buildBuildings(transforms, d.buildings, {
                 settings: this.settings,

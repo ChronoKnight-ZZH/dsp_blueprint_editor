@@ -740,6 +740,26 @@ export class Cargos extends InstancedMesh {
     }
 
     /**
+     * 容量是否还能容纳 `count` 条轨迹。
+     *
+     * 增量重建传送带层时优先复用现有 `Cargos`（删除只会让轨迹数变少），
+     * 避免每次删除都重新分配逐实例缓冲并重新上传。
+     */
+    canReuse(count: number): boolean {
+        return count <= this.capacity;
+    }
+
+    /**
+     * 增量重建开始：清空已写入轨迹，后续 `addTrack` 从头覆盖属性。
+     *
+     * 只重置计数，不释放 GPU 资源；`finish()` 会把 `count` 裁到新轨迹数，
+     * 因此容量大于新数量的尾部实例不会被绘制。
+     */
+    beginBuild(): void {
+        this.trackCount = 0;
+    }
+
+    /**
      * 构建期收尾：裁到实际写入数，并标记所有逐实例属性需要上传。
      *
      * 没有货物时把 `count` 置 0（而不是保留容量），否则全零矩阵的实例会堆在原点。

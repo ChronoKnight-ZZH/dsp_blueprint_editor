@@ -28,6 +28,7 @@ import { calcBuildingTrans, PositionedBlueprint } from "@/planet/planet";
 import { Vector3 } from "three";
 import { itemIconId } from "@/data/icons";
 import { Updater } from "@/render/command";
+import type { CommandQueue, RenderDelta } from "@/render/command";
 import { HOME_CAMERA_RADIUS, PLANET_RADIUS } from "@/planet/planetConstants";
 import { AllBuildings } from "@/lib/core/AllBuildings";
 import {
@@ -168,7 +169,6 @@ import {
 import { RemoveBuildingCommand } from "@/blueprint/removeBuilding";
 import { commandQueueKey } from "@/define";
 import { findPosForAreas } from "@/planet/planet";
-import { buildReforms } from "@/blueprint/reform";
 import { onBuildingModelsChanged } from "@/models/buildingModel";
 import { PlanetMapControls } from "@/planet/PlanetMapControls";
 import { createSkyGradient } from "@/planet/skyGradient";
@@ -190,8 +190,13 @@ import {
     GRID_PER_SEGMENT,
     PLANET_SEGMENT,
 } from "@/planet/planetConstants";
-import { buildBuildings } from "@/lib/core/buildBuildings";
+import { buildBuildings, applyRenderDelta } from "@/lib/core/buildBuildings";
 import { buildBVH } from "@/lib/core/buildBVH";
+import {
+    cachedFindPos,
+    cachedTransforms,
+    cachedReforms,
+} from "@/lib/core/sceneCache";
 import { createPlanetScene } from "@/planet/planetScene";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
 import type { BuildingModelRef } from "@/lib/core/types";
@@ -337,19 +342,50 @@ const modelVersion = ref(0);
 const editorIconTexture = new IconTexture(renderer);
 onUnmounted(() => editorIconTexture.dispose());
 
-const b = computed(() => {
-    // 任意命令（剔除建筑 / 撤销 / 重做）后整体重建场景
-    commandQueue.value?.execVersion.value;
+/**
+ * 当前可渲染的快照。
+ *
+ * `bundleOverride` 是增量刷新产出的快照：复用同一个 `AllBuildings`，只替换 BVH；
+ * `queue/sceneVersion` 是失效依据（换蓝图或触发整场重建后自动作废）。
+ */
+interface SceneBundle {
+    buildings: AllBuildings;
+    bvh: ReturnType<typeof buildBVH>["bvh"];
+    reforms: ReturnType<typeof cachedReforms>;
+    pos: ReturnType<typeof cachedFindPos>;
+    shaderEpoch: string;
+    modelVersion: number;
+    queue: CommandQueue;
+    sceneVersion: number;
+}
+
+const bundleOverride = shallowRef<SceneBundle | null>(null);
+
+/** 当前触发整场重建的版本：`sceneVersion`（不可增量命令）+ 模型到达 */
+const b = computed<SceneBundle | null>(() => {
+    // 只有「无法增量」的非 silent 命令才整场重建；删除类命令走 delta
+    const queue = commandQueue.value;
+    queue?.sceneVersion.value;
     // 外部 GLB 模型加载完成 → 重建场景，让新模型接管渲染（旧场景由下面的 watchEffect 回收）
     modelVersion.value;
-    if (!commandQueue.value) return null;
-    const d = commandQueue.value.data;
+
+    // 增量刷新产出的快照：与当前队列/场景版本一致时直接复用，不再整体构建
+    const override = bundleOverride.value;
+    if (
+        queue !== null &&
+        override !== null &&
+        override.queue === queue &&
+        override.modelVersion === modelVersion.value &&
+        override.sceneVersion === queue.sceneVersion.value
+    )
+        return override;
+
+    if (!queue) return null;
+    const d = queue.data;
     // 区域定位：渲染与编辑交互（放置幽灵、铺带、架接、地基）共用这一份，
     // 保证预览、落位与真实模型逐格一致（见 `@/blueprint/globe` 的全球画布）。
-    const pos = findPosForAreas(d.areas, PLANET_SEGMENT);
-    const transforms = d.buildings.map((building) =>
-        calcBuildingTrans(PLANET_RADIUS, pos, building)
-    );
+    const pos = cachedFindPos(d, PLANET_SEGMENT);
+    const transforms = cachedTransforms(d, pos);
     const applied = getAppliedRenderSettings();
     const built: BuildBuildingsResult = buildBuildings(
         transforms,
@@ -365,12 +401,21 @@ const b = computed(() => {
         }
     );
     const { bvh } = buildBVH(transforms, d.buildings);
-    const reforms = buildReforms(PLANET_RADIUS, pos, d.reformData);
-    registerUpdater(commandQueue.value.updater, built.buildings, pos);
+    const reforms = cachedReforms(d, pos);
+    registerUpdater(queue.updater, built.buildings, pos);
     // shader 组合签名：只有模型集或已生效的渲染设置变化才需要重新预编译。
     // 删除 / 编辑 / 撤销只改建筑数组，签名不变 → 跳过预编译。
     const shaderEpoch = `${modelVersion.value}|${JSON.stringify(applied)}`;
-    return { buildings: built.buildings, bvh, reforms, pos, shaderEpoch };
+    return {
+        buildings: built.buildings,
+        bvh,
+        reforms,
+        pos,
+        shaderEpoch,
+        modelVersion: modelVersion.value,
+        queue,
+        sceneVersion: queue.sceneVersion.value,
+    };
 });
 
 /**
@@ -381,13 +426,26 @@ const b = computed(() => {
  */
 let activeBundle: {
     buildings: AllBuildings;
-    reforms: ReturnType<typeof buildReforms>;
+    reforms: SceneBundle["reforms"];
 } | null = null;
 /** 换场代际：等待编译期间又发生重建时，旧的那一份直接丢弃 */
 let bundleGen = 0;
 /** 上一次完成预编译的 shader 签名（见 `b` 里的 `shaderEpoch`） */
 let lastCompiledEpoch: string | null = null;
 let editorUnmounted = false;
+/**
+ * 已上场场景对应的队列与版本。
+ *
+ * 增量刷新前用它判断「当前场景就是最新数据构建出来的」：若 `sceneVersion` /
+ * `modelVersion` 已经前进（整场重建正在路上），增量描述会被那次整场构建覆盖，
+ * 直接丢弃即可，不能再触发一次重建（否则同一帧要白建两遍）。
+ */
+let activeScene: {
+    queue: CommandQueue;
+    sceneVersion: number;
+    modelVersion: number;
+    shaderEpoch: string;
+} | null = null;
 
 watch(b, async (next) => {
     if (next === null) {
@@ -396,6 +454,9 @@ watch(b, async (next) => {
         bundleGen++; // 作废仍在等待预编译的换场
         const previous = activeBundle;
         activeBundle = null;
+        activeScene = null;
+        // 增量快照随场景一起失效，避免继续持有已释放的 AllBuildings
+        bundleOverride.value = null;
         // 下一次导入会重新构建并按需编译；不能沿用清空前的签名
         lastCompiledEpoch = null;
         if (previous !== null) {
@@ -405,6 +466,13 @@ watch(b, async (next) => {
         }
         return;
     }
+
+    // 增量刷新快照：场景里挂的仍是同一个 `AllBuildings`，不需要换场/预编译
+    if (activeBundle !== null && next.buildings === activeBundle.buildings) {
+        lastCompiledEpoch = next.shaderEpoch;
+        return;
+    }
+
     const gen = ++bundleGen;
 
     if (next.shaderEpoch !== lastCompiledEpoch) {
@@ -427,15 +495,85 @@ watch(b, async (next) => {
 
     const previous = activeBundle;
     activeBundle = { buildings: next.buildings, reforms: next.reforms };
+    activeScene = {
+        queue: next.queue,
+        sceneVersion: next.sceneVersion,
+        modelVersion: next.modelVersion,
+        shaderEpoch: next.shaderEpoch,
+    };
     if (previous !== null) {
         scene.remove(previous.buildings);
         previous.buildings.dispose();
-        if (previous.reforms) scene.remove(previous.reforms);
+        // 地基图层按签名缓存：未改动时 next/previous 是同一个对象，
+        // 此时不能移除，否则刚挂上的地面会被摘掉
+        if (previous.reforms !== null && previous.reforms !== next.reforms)
+            scene.remove(previous.reforms);
     }
 });
 
+/**
+ * 增量刷新：删除类命令只更新脏渲染层，不再整场重建。
+ *
+ * 前提是「已上场场景」就是最新数据构建出来的；若整场重建已排上队（版本号前进）
+ * 或场景尚未就绪，增量描述会被整场构建覆盖，直接丢弃。
+ */
+watch(
+    () => commandQueue.value?.deltaVersion.value,
+    () => {
+        const queue = commandQueue.value;
+        if (!queue) return;
+        const deltas: RenderDelta[] = queue.consumeRenderDeltas();
+        if (deltas.length === 0) return;
+
+        const active = activeBundle;
+        const snapshot = activeScene;
+        // 整场重建已在路上（场景版本/模型版本比已上场的更新）：删改结果会被那次
+        // 整场构建直接读走，增量描述无意义，丢弃即可
+        if (
+            active === null ||
+            snapshot === null ||
+            snapshot.queue !== queue ||
+            snapshot.sceneVersion !== queue.sceneVersion.value ||
+            snapshot.modelVersion !== modelVersion.value
+        )
+            return;
+
+        const d = queue.data;
+        const pos = cachedFindPos(d, PLANET_SEGMENT);
+        const transforms = cachedTransforms(d, pos);
+        for (const delta of deltas) {
+            if (
+                !applyRenderDelta(
+                    active.buildings,
+                    d.buildings,
+                    transforms,
+                    delta
+                )
+            ) {
+                // 增量无法安全处理（例如新增建筑混入）：退回整场重建
+                queue.forceSceneRebuild();
+                return;
+            }
+        }
+
+        const { bvh } = buildBVH(transforms, d.buildings);
+        registerUpdater(queue.updater, active.buildings, pos);
+        bundleOverride.value = {
+            buildings: active.buildings,
+            bvh,
+            reforms: active.reforms,
+            pos,
+            shaderEpoch: snapshot.shaderEpoch,
+            modelVersion: snapshot.modelVersion,
+            queue,
+            sceneVersion: snapshot.sceneVersion,
+        };
+    }
+);
+
 onUnmounted(() => {
     editorUnmounted = true;
+    activeScene = null;
     if (activeBundle !== null) {
         scene.remove(activeBundle.buildings);
         activeBundle.buildings.dispose();
