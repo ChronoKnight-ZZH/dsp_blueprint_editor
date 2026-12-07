@@ -56,9 +56,9 @@ export interface ViewerOptions {
     /**
      * 加载成功后是否保留当前相机。
      *
-     * **default false**：每次加载后自动对准整份蓝图的建筑群（与编辑器一致），
-     * 空蓝图 / 分布过散时回退默认全局视角；宿主仍可随时调用 `focusBlueprint()`
-     * / `resetCamera()`。
+     * **default false**：每次加载后自动对准整份蓝图的建筑群（带过渡动画，
+     * 与编辑器一致），空蓝图 / 分布过散时回退默认全局视角；宿主仍可随时调用
+     * `focusBlueprint()` / `resetCamera()`。
      * 显式传 `true` 时保留当前相机（对齐 v1：换蓝图不清相机，由宿主自管镜头）。
      */
     keepCamera?: boolean;

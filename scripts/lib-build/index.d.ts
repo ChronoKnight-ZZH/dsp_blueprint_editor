@@ -204,7 +204,7 @@ export interface ViewerOptions {
     /**
      * 加载成功后是否保留当前相机。default false
      *
-     * 默认每次加载后自动对准整份蓝图的建筑群（与编辑器一致），
+     * 默认每次加载后自动对准整份蓝图的建筑群（带过渡动画，与编辑器一致），
      * 空蓝图 / 分布过散时回退默认全局视角；显式传 `true` 才保留当前相机。
      */
     keepCamera?: boolean;
@@ -456,10 +456,10 @@ export class BlueprintViewer {
     /** 最近一次**成功**加载的数据 */
     getBlueprintData(): BlueprintData | null;
 
-    /** 重置相机到默认全局视角 */
+    /** 重置相机到默认全局视角（带过渡动画） */
     resetCamera(): void;
     /**
-     * 把镜头对准整份蓝图的建筑群（对齐编辑器加载蓝图后的自动取景）。
+     * 把镜头对准整份蓝图的建筑群（带过渡动画）。
      * 返回是否已聚焦；空蓝图 / 分布过于分散时返回 false，可自行回退 `resetCamera()`。
      */
     focusBlueprint(): boolean;

@@ -145,7 +145,7 @@ export class BlueprintViewer {
 
     constructor(options: ViewerOptions, callbacks?: ViewerCallbacks) {
         this.callbacks = callbacks ?? {};
-        // 默认在加载后自动聚焦建筑群（与编辑器一致）；只有显式 keepCamera: true
+        // 默认加载后自动聚焦建筑群（与编辑器一致）；只有显式 keepCamera: true
         // 才保留当前相机，交给宿主自己决定何时 focusBlueprint / resetCamera。
         this.keepCamera = options.keepCamera === true;
 
@@ -448,13 +448,14 @@ export class BlueprintViewer {
         return this.core?.getPreviewStats() ?? null;
     }
 
+    /** 重置到默认全局视角（带过渡动画） */
     resetCamera(): void {
         if (this.disposed || this.core === null) return;
         this.core.resetCamera();
     }
 
     /**
-     * 把镜头对准整份蓝图的建筑群（对齐编辑器加载蓝图后的自动取景）。
+     * 把镜头对准整份蓝图的建筑群（带过渡动画，对齐编辑器加载蓝图后的自动取景）。
      *
      * 返回是否已聚焦；空蓝图、全是未知模型占位盒或建筑分布过于分散时返回 `false`，
      * 宿主可自行回退 `resetCamera()`。

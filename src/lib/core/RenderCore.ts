@@ -682,9 +682,10 @@ export class RenderCore {
         this.callbacks = { ...this.callbacks, ...cbs };
     }
 
+    /** 重置到默认全局视角（带过渡动画；`resetAnimationDuration = 0` 可退回瞬移） */
     resetCamera(): void {
         if (this.disposed) return;
-        this.controls.reset(HOME_CAMERA_RADIUS);
+        this.controls.resetAnimated(HOME_CAMERA_RADIUS);
     }
 
     /**
@@ -771,7 +772,7 @@ export class RenderCore {
      *
      * 与编辑器共用 `computeBlueprintFocus`：空蓝图、全是球心占位盒、或建筑分布
      * 过于分散（接近对跖）时返回 `false`，由调用方回退 `resetCamera()`。
-     * 取景距离受控件 `minDistance` / `maxDistance` 夹取；只搬相机，不锁镜头。
+     * 取景带过渡动画，终点与 `focusSpherePoint()` 的瞬移版本完全一致。
      */
     focusBlueprint(): boolean {
         if (this.disposed) return false;
@@ -793,7 +794,7 @@ export class RenderCore {
         });
         if (focus === null) return false;
 
-        this.controls.focusSpherePoint(focus.point, focus.distance);
+        this.controls.focusSpherePointAnimated(focus.point, focus.distance);
         return true;
     }
 

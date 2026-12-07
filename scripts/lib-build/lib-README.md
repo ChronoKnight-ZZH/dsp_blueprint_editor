@@ -237,7 +237,7 @@ import { BlueprintViewer } from '@/lib';
 const viewer = new BlueprintViewer({
     container: '#canvas',     // CSS 选择器或 HTMLElement
     theme: 'editor',          // 'editor' | 'dark' | 'light' | 'auto'
-    keepCamera: true,         // 换蓝图是否保留当前镜头（default true）
+    // keepCamera: true,      // 显式保留当前镜头；省略时加载后自动对准建筑群
 }, {
     onBuildingSelect: (pick) => pick && console.log('选中建筑:', pick.index, pick.id),
     onCameraChange: () => console.log('相机变化'),
@@ -1137,7 +1137,7 @@ new BlueprintViewer(options: ViewerOptions, callbacks?: ViewerCallbacks)
 | `autoResize`           | `boolean`                                 | `true`                     | 用 ResizeObserver 跟随容器尺寸                                                                |
 | `pixelRatio`           | `number`                                  | `min(devicePixelRatio, 2)` | 渲染像素比                                                                                  |
 | `keyboardTarget`       | `HTMLElement \| null`                     | 容器                         | 键盘（WASD 平移 / N 重置）事件目标                                                                 |
-| `keepCamera`           | `boolean`                                 | `true`                     | 加载成功后是否保留当前镜头；`false` 回默认视角                                                            |
+| `keepCamera`           | `boolean`                                 | `false`                    | 加载成功后是否保留当前镜头；默认自动对准建筑群（带过渡动画，空蓝图 / 分布过散回默认视角），显式传 `true` 才保留当前镜头               |
 | `width`                | `number`                                  | 容器宽度                       | 显式渲染宽度；给出后容器 resize 不再覆盖                                                               |
 | `height`               | `number`                                  | 容器高度                       | 显式渲染高度                                                                                 |
 | `theme`                | `'editor' \| 'dark' \| 'light' \| 'auto'` | `'editor'`                 | 初始 3D 主题                                                                               |
@@ -1205,7 +1205,8 @@ const settingsPort = {
 | `getSelectedIndex()`                  | `number \| null`                         | 单选结果；多选时返回第一项                          |
 | `getSelectedIndexes()`                | `number[]`                               | 全部选中下标（副本）                             |
 | `getBuildingInfo(index)`              | `ViewerQueryResult<BuildingInfoPayload>` | 建筑世界矩阵                                 |
-| `resetCamera()`                       | `void`                                   | 重置为默认全局视角                              |
+| `resetCamera()`                       | `void`                                   | 重置为默认全局视角（带过渡动画）                       |
+| `focusBlueprint()`                    | `boolean`                                | 对准整份蓝图的建筑群（带过渡动画）；空蓝图 / 分布过散返回 `false`  |
 
 **相机 / 尺寸 / 主题 / 导出**
 
@@ -1727,7 +1728,7 @@ JSON 文本 ──loadBlueprintJSON──▶ BlueprintData ──（同一条应
 ### 8.2 加载与状态
 
 1. 加载失败**不会破坏上一次成功画面**；可以先展示旧蓝图，再提示用户修正输入。
-2. `keepCamera: true`（默认）适合「切换蓝图但保持观察角度」；希望每次回到默认视角时传 `false`。
+2. 默认加载后自动对准建筑群（带过渡动画）；`keepCamera: true` 适合「切换蓝图但保持观察角度」。
 3. 换蓝图会清空选中态，宿主需同步清空自己的选中 UI。
 4. `index` 与 `id` 不是同一个概念：`index` 是数组下标，`id` 是蓝图里的建筑 ID。
    绝大多数情况下相等，但蓝图按区域分组存储，不保证顺序。

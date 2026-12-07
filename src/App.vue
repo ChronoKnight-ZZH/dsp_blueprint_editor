@@ -1576,7 +1576,7 @@ const hotkey = (event: KeyboardEvent) => {
     }
     // N：重置镜头到初始状态（预览/编辑模式均可用）
     if (event.code === "KeyN") {
-        // 焦点在编辑器里时，PlanetMapControls 已经启动了带过渡的复位，别再用瞬移覆盖它
+        // 焦点在编辑器里时 PlanetMapControls 已启动带过渡的复位，别再用瞬移覆盖它
         if (!event.defaultPrevented) renderer.value?.resetCamera(true);
         return;
     }

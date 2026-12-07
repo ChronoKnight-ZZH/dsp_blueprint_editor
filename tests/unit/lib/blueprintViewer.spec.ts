@@ -131,7 +131,6 @@ jest.mock('@/lib/core/RenderCore', () => {
 
         resetCamera() { this.calls.resetCamera++; }
 
-        /** 默认聚焦成功（有建筑）；测试可置为 false 模拟空蓝图 / 分布过散 */
         private focusBlueprintOk = true;
         focusBlueprint() {
             this.calls.focusBlueprint++;
@@ -320,7 +319,7 @@ describe('loadBlueprintData', () => {
         viewer.dispose();
     });
 
-    it('keepCamera 默认 false：加载后自动取景（对准建筑群）', () => {
+    it('keepCamera 默认 false：加载后自动聚焦建筑群', () => {
         const { viewer, core } = createViewer();
         viewer.loadBlueprintData(makeData());
         expect(core.calls.focusBlueprint).toBe(1);
