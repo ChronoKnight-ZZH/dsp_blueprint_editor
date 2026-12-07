@@ -237,7 +237,7 @@ import { BlueprintViewer } from '@/lib';
 const viewer = new BlueprintViewer({
     container: '#canvas',     // CSS 选择器或 HTMLElement
     theme: 'editor',          // 'editor' | 'dark' | 'light' | 'auto'
-    keepCamera: true,         // 换蓝图是否保留当前镜头（default true）
+    keepCamera: false,        // 换蓝图是否保留当前镜头（default true）；false = 自动对准建筑群
 }, {
     onBuildingSelect: (pick) => pick && console.log('选中建筑:', pick.index, pick.id),
     onCameraChange: () => console.log('相机变化'),
@@ -342,7 +342,7 @@ yarn build     # 产物在 dist/
 
 - 左键拖拽平移，右键拖拽旋转，滚轮缩放；
 - 触屏单指平移，双指开合缩放 + 拖动旋转；
-- 键盘 `W/A/S/D` 平移，`N` 重置视角；
+- 键盘 `W/A/S/D` 平移，`N` 重置视角（全局快捷键，焦点不在容器上也可用）；
 - 点击建筑触发 `onBuildingSelect`，点空返回 `null`；
 - 移除回调 `onBuildingRemove` 仅在内部 `contextRemove` 开启时触发，**Viewer 默认不开**。
 
@@ -1136,8 +1136,8 @@ new BlueprintViewer(options: ViewerOptions, callbacks?: ViewerCallbacks)
 | `previewAnimation`     | `'auto' \| 'on' \| 'off'`                 | `'auto'`                   | 增量预览动画开关。`auto` = `prefers-reduced-motion: reduce` 或逻辑核数 < 4 时关闭，否则开启；`off` 不插值、直接跳到目标 |
 | `autoResize`           | `boolean`                                 | `true`                     | 用 ResizeObserver 跟随容器尺寸                                                                |
 | `pixelRatio`           | `number`                                  | `min(devicePixelRatio, 2)` | 渲染像素比                                                                                  |
-| `keyboardTarget`       | `HTMLElement \| null`                     | 容器                         | 键盘（WASD 平移 / N 重置）事件目标                                                                 |
-| `keepCamera`           | `boolean`                                 | `true`                     | 加载成功后是否保留当前镜头；`false` 回默认视角                                                            |
+| `keyboardTarget`       | `HTMLElement \| null`                     | 容器                         | 键盘平移 / 转向（WASD、Q/E）事件目标；`null` 关闭键盘；`N`（重置视角）为全局快捷键                              |
+| `keepCamera`           | `boolean`                                 | `true`                     | 加载成功后是否保留当前镜头；`false` 自动切换视角：优先对准建筑群，空蓝图 / 分布过散时回默认视角                                    |
 | `width`                | `number`                                  | 容器宽度                       | 显式渲染宽度；给出后容器 resize 不再覆盖                                                               |
 | `height`               | `number`                                  | 容器高度                       | 显式渲染高度                                                                                 |
 | `theme`                | `'editor' \| 'dark' \| 'light' \| 'auto'` | `'editor'`                 | 初始 3D 主题                                                                               |
@@ -1206,6 +1206,7 @@ const settingsPort = {
 | `getSelectedIndexes()`                | `number[]`                               | 全部选中下标（副本）                             |
 | `getBuildingInfo(index)`              | `ViewerQueryResult<BuildingInfoPayload>` | 建筑世界矩阵                                 |
 | `resetCamera()`                       | `void`                                   | 重置为默认全局视角                              |
+| `focusBlueprint()`                    | `boolean`                                | 对准整份蓝图的建筑群；空蓝图 / 分布过散返回 `false`        |
 
 **相机 / 尺寸 / 主题 / 导出**
 

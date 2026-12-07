@@ -22,6 +22,7 @@ interface CoreHandle {
     calls: {
         setBlueprintData: unknown[];
         resetCamera: number;
+        focusBlueprint: number;
         dispose: number;
         setRenderSettings: unknown[];
         setSelectedIndex: (number | null)[];
@@ -50,6 +51,8 @@ interface CoreHandle {
     /** 让下一次 `notifyDataChanged()` 抛错（模拟重建失败） */
     failNotifyNext(e: unknown): void;
     setStats(s: { buildingCount: number; unknownModelIndexes: number[] } | null): void;
+    /** 让 `focusBlueprint()` 返回指定结果（模拟空蓝图 / 分布过散） */
+    setFocusBlueprintResult(ok: boolean): void;
 }
 
 /** jest.mock 工厂只能引用 `mock` 前缀的外部变量（其求值晚于工厂定义，故不是 TDZ 问题） */
@@ -70,6 +73,7 @@ jest.mock('@/lib/core/RenderCore', () => {
         calls: CoreHandle['calls'] = {
             setBlueprintData: [],
             resetCamera: 0,
+            focusBlueprint: 0,
             dispose: 0,
             setRenderSettings: [],
             setSelectedIndex: [],
@@ -126,6 +130,15 @@ jest.mock('@/lib/core/RenderCore', () => {
         }
 
         resetCamera() { this.calls.resetCamera++; }
+
+        /** 默认聚焦成功（有建筑）；测试可置为 false 模拟空蓝图 / 分布过散 */
+        private focusBlueprintOk = true;
+        focusBlueprint() {
+            this.calls.focusBlueprint++;
+            return this.focusBlueprintOk;
+        }
+        setFocusBlueprintResult(ok: boolean) { this.focusBlueprintOk = ok; }
+
         setRenderSettings(v: unknown) { this.calls.setRenderSettings.push(v); }
         lastBuildStats() { return this.stats; }
         dispose() { this.calls.dispose++; }
@@ -307,24 +320,49 @@ describe('loadBlueprintData', () => {
         viewer.dispose();
     });
 
-    it('keepCamera 默认 true：加载后不重置相机（对齐 v1）', () => {
+    it('keepCamera 默认 true：加载后不动相机（对齐 v1）', () => {
         const { viewer, core } = createViewer();
         viewer.loadBlueprintData(makeData());
+        expect(core.calls.focusBlueprint).toBe(0);
         expect(core.calls.resetCamera).toBe(0);
         viewer.dispose();
     });
 
-    it('keepCamera: false 时加载后自动重置相机', () => {
+    it('keepCamera: false 时加载后自动取景（对准建筑群）', () => {
         const { viewer, core } = createViewer({ keepCamera: false });
         viewer.loadBlueprintData(makeData());
+        expect(core.calls.focusBlueprint).toBe(1);
+        expect(core.calls.resetCamera).toBe(0);
+        viewer.dispose();
+    });
+
+    it('keepCamera: false 且取景失败（空蓝图 / 分布过散）时回退默认视角', () => {
+        const { viewer, core } = createViewer({ keepCamera: false });
+        core.setFocusBlueprintResult(false);
+        viewer.loadBlueprintData(makeData());
+        expect(core.calls.focusBlueprint).toBe(1);
         expect(core.calls.resetCamera).toBe(1);
         viewer.dispose();
     });
 
-    it('keepCamera: true 时同样不重置相机', () => {
+    it('keepCamera: true 时同样不动相机', () => {
         const { viewer, core } = createViewer({ keepCamera: true });
         viewer.loadBlueprintData(makeData());
+        expect(core.calls.focusBlueprint).toBe(0);
         expect(core.calls.resetCamera).toBe(0);
+        viewer.dispose();
+    });
+
+    it('focusBlueprint() 公开方法直接转发内核（供宿主手动取景）', () => {
+        const { viewer, core } = createViewer();
+        viewer.loadBlueprintData(makeData());
+
+        expect(viewer.focusBlueprint()).toBe(true);
+        expect(core.calls.focusBlueprint).toBe(1);
+
+        core.setFocusBlueprintResult(false);
+        expect(viewer.focusBlueprint()).toBe(false);
+        expect(core.calls.focusBlueprint).toBe(2);
         viewer.dispose();
     });
 
