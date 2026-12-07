@@ -145,8 +145,9 @@ export class BlueprintViewer {
 
     constructor(options: ViewerOptions, callbacks?: ViewerCallbacks) {
         this.callbacks = callbacks ?? {};
-        // 对齐 v1：加载后默认保留当前相机（宿主自己决定何时 focusBlueprint / resetCamera）
-        this.keepCamera = options.keepCamera !== false;
+        // 默认在加载后自动聚焦建筑群（与编辑器一致）；只有显式 keepCamera: true
+        // 才保留当前相机，交给宿主自己决定何时 focusBlueprint / resetCamera。
+        this.keepCamera = options.keepCamera === true;
 
         // 平铺字段是 initialSettings 的语法糖；用条件展开构造，
         // 避免对 `ViewerRenderSettings` 的 readonly 属性做赋值（TS2540）
@@ -464,7 +465,7 @@ export class BlueprintViewer {
     }
 
     /**
-     * 加载完成后的镜头落点（`keepCamera: false` 时）：优先对准建筑群，
+     * 加载完成后的镜头落点（未显式 `keepCamera: true` 时）：优先对准建筑群，
      * 与编辑器加载蓝图的行为一致；空蓝图 / 分布过散时回退全局默认视角。
      */
     private fitCameraToBlueprint(): void {

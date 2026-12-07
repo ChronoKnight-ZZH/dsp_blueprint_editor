@@ -320,15 +320,15 @@ describe('loadBlueprintData', () => {
         viewer.dispose();
     });
 
-    it('keepCamera 默认 true：加载后不动相机（对齐 v1）', () => {
+    it('keepCamera 默认 false：加载后自动取景（对准建筑群）', () => {
         const { viewer, core } = createViewer();
         viewer.loadBlueprintData(makeData());
-        expect(core.calls.focusBlueprint).toBe(0);
+        expect(core.calls.focusBlueprint).toBe(1);
         expect(core.calls.resetCamera).toBe(0);
         viewer.dispose();
     });
 
-    it('keepCamera: false 时加载后自动取景（对准建筑群）', () => {
+    it('keepCamera: false 与默认行为一致', () => {
         const { viewer, core } = createViewer({ keepCamera: false });
         viewer.loadBlueprintData(makeData());
         expect(core.calls.focusBlueprint).toBe(1);
@@ -336,8 +336,8 @@ describe('loadBlueprintData', () => {
         viewer.dispose();
     });
 
-    it('keepCamera: false 且取景失败（空蓝图 / 分布过散）时回退默认视角', () => {
-        const { viewer, core } = createViewer({ keepCamera: false });
+    it('默认取景失败（空蓝图 / 分布过散）时回退默认视角', () => {
+        const { viewer, core } = createViewer();
         core.setFocusBlueprintResult(false);
         viewer.loadBlueprintData(makeData());
         expect(core.calls.focusBlueprint).toBe(1);
@@ -345,7 +345,7 @@ describe('loadBlueprintData', () => {
         viewer.dispose();
     });
 
-    it('keepCamera: true 时同样不动相机', () => {
+    it('keepCamera: true 时保留当前相机', () => {
         const { viewer, core } = createViewer({ keepCamera: true });
         viewer.loadBlueprintData(makeData());
         expect(core.calls.focusBlueprint).toBe(0);
@@ -354,7 +354,8 @@ describe('loadBlueprintData', () => {
     });
 
     it('focusBlueprint() 公开方法直接转发内核（供宿主手动取景）', () => {
-        const { viewer, core } = createViewer();
+        // keepCamera: true 让加载阶段不自动取景，单独验证公开方法的透传次数
+        const { viewer, core } = createViewer({ keepCamera: true });
         viewer.loadBlueprintData(makeData());
 
         expect(viewer.focusBlueprint()).toBe(true);

@@ -202,10 +202,10 @@ export interface ViewerOptions {
      */
     keyboardTarget?: HTMLElement | null;
     /**
-     * 加载成功后是否保留当前相机。default true
+     * 加载成功后是否保留当前相机。default false
      *
-     * 传 `false` 时每次加载后自动切换视角：优先对准整份蓝图的建筑群
-     * （与编辑器加载蓝图一致），空蓝图 / 分布过散时回退默认全局视角。
+     * 默认每次加载后自动对准整份蓝图的建筑群（与编辑器一致），
+     * 空蓝图 / 分布过散时回退默认全局视角；显式传 `true` 才保留当前相机。
      */
     keepCamera?: boolean;
     /** 显式渲染宽度（给出后容器 resize 不再覆盖，直到 `resetSize()`） */

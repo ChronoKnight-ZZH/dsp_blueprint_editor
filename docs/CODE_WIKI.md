@@ -1605,7 +1605,7 @@ export interface ViewerOptions {
 | `autoResize` | `!== false` 且存在 `ResizeObserver` 时观察容器 |
 | `pixelRatio` | 缺省 `min(devicePixelRatio, 2)`（`DEFAULT_PIXEL_RATIO_MAX = 2`） |
 | `keyboardTarget` | 缺省容器；显式 `null` 表示不监听键盘 |
-| `keepCamera` | **默认 `true`**（`options.keepCamera !== false`）：加载后保留当前相机；传 `false` 则每次加载后 `resetCamera()` |
+| `keepCamera` | **默认 `false`**（`options.keepCamera === true`）：加载后自动聚焦建筑群（失败回退 `resetCamera()`）；显式传 `true` 才保留当前相机 |
 | `width` / `height` | 任一给出即按 `el.getBoundingClientRect()` 补齐另一维并调 `core.setSize(w, h)`；此后容器 resize 不再覆盖，直到 `resetSize()` |
 | `theme` | 缺省 `"editor"`（`options.theme ?? "editor"`） |
 | `settingsPort` | 缺省用内部 `LocalSettingsPort`（进程内存中的一份投影，`read()` 返回当前值、`write(patch)` 浅合并） |
