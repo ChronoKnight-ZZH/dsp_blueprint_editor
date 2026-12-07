@@ -13,6 +13,7 @@ import {
     Group,
 } from "three";
 import { PlanetMapControls } from "@/planet/PlanetMapControls";
+import { computeBlueprintFocus } from "@/planet/focus";
 import { findPosForAreas, calcBuildingTrans } from "@/planet/planet";
 import type { BlueprintData } from "@/blueprint/parser";
 import { onBuildingModelsChanged } from "@/models/buildingModel";
@@ -294,7 +295,12 @@ export class RenderCore {
             options.keyboardTarget === undefined
                 ? this.container
                 : options.keyboardTarget;
-        if (keyTarget !== null) this.controls.listenToKeyEvents(keyTarget);
+        if (keyTarget !== null) {
+            this.controls.listenToKeyEvents(keyTarget);
+            // 与编辑器 App.vue 的全局 N 一致：焦点不在画布 / 容器上时也能重置视角。
+            // 容器内聚焦时由控件处理并 preventDefault，这里会自动跳过。
+            document.addEventListener("keydown", this.onWindowKeyDown);
+        }
         this.controls.update();
 
         // 挂载
@@ -368,6 +374,27 @@ export class RenderCore {
             setSettingsProvider(() => this.textureSettingsProvider());
         this.startLoop();
     }
+
+    /**
+     * 窗口级 N 键兜底（`keyboardTarget` 未显式关闭时注册）。
+     *
+     * 库的容器通常是不可聚焦的 `div`，键盘焦点在宿主页面 body 上时，控件自身收不到 N。
+     * 这里对齐编辑器 `App.vue` 的全局快捷键：与控件内 `handleKeyDown` 走同一支
+     * `resetAnimated(HOME_CAMERA_RADIUS)`（带过渡）；输入框内打字不抢键。
+     */
+    private readonly onWindowKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.code !== "KeyN") return;
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+            tag === "INPUT" ||
+            tag === "TEXTAREA" ||
+            tag === "SELECT" ||
+            target?.isContentEditable
+        )
+            return;
+        this.controls.resetAnimated(HOME_CAMERA_RADIUS);
+    };
 
     // ------------------------------------------------------------ 公开 API
 
@@ -740,6 +767,37 @@ export class RenderCore {
     }
 
     /**
+     * 把镜头对准整份蓝图的建筑群（加载蓝图后的自动取景，对齐编辑器 `focusBlueprint`）。
+     *
+     * 与编辑器共用 `computeBlueprintFocus`：空蓝图、全是球心占位盒、或建筑分布
+     * 过于分散（接近对跖）时返回 `false`，由调用方回退 `resetCamera()`。
+     * 取景距离受控件 `minDistance` / `maxDistance` 夹取；只搬相机，不锁镜头。
+     */
+    focusBlueprint(): boolean {
+        if (this.disposed) return false;
+        const boxes = this.bundle?.bvh.boxes;
+        if (boxes === undefined || boxes.length === 0) return false;
+
+        const points = boxes.map((box) => ({
+            center: new Vector3().setFromMatrixPosition(box),
+            // 包围盒最长轴的一半 ≈ 建筑视觉半宽，用于把小蓝图的外缘也纳入取景
+            extent: box.getMaxScaleOnAxis() * 0.5,
+        }));
+        const focus = computeBlueprintFocus(points, {
+            planetRadius: PLANET_RADIUS,
+            fov: (this._camera.fov * Math.PI) / 180,
+            aspect: this._camera.aspect,
+            baseDistance: FOCUS_DISTANCE_RATIO * PLANET_RADIUS,
+            minDistance: this.controls.minDistance,
+            maxDistance: this.controls.maxDistance,
+        });
+        if (focus === null) return false;
+
+        this.controls.focusSpherePoint(focus.point, focus.distance);
+        return true;
+    }
+
+    /**
      * 把镜头对准指定数组下标的建筑（镜头居中对齐），**不锁定镜头**。
      *
      * 相机放在「建筑中心 + 建筑法线 × distance」并看向球心：
@@ -889,6 +947,8 @@ export class RenderCore {
 
         this.resizeObserver?.disconnect();
         this.controls.dispose();
+        // 与构造时注册的全局 N 键兜底成对移除
+        document.removeEventListener("keydown", this.onWindowKeyDown);
 
         // 场景内容与图标图集
         if (this.bundle !== null) {
