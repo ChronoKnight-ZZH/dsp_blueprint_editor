@@ -1,4 +1,4 @@
-# DSP Blueprint Editor · lib 库文档
+# SP Blueprint Editor · lib 库文档
 
 戴森球计划蓝图编辑器 & 3D 预览库。本文档面向**库的使用者**（Web 页面、Wails 桌面端、MES 端），
 完整覆盖当前版本的发布面与新增能力。
@@ -9,7 +9,7 @@
 | 导出                      | 说明                                                    | 需要 Vue？ |
 | ----------------------- | ----------------------------------------------------- | ------- |
 | `BlueprintViewer`       | **纯 3D 预览器**（仅 Three.js 球体渲染，无 UI）                    | 否       |
-| `parseBlueprint`        | **蓝图解析**（字符串 → 数据对象）                                  | 否       |
+| `parseBlueprint`        | **蓝图解析**（字符串 → 数据对象）                                  | 否       |
 | `serializeBlueprint`    | **蓝图序列化**（数据对象 → 字符串，`parseBlueprint` 的逆运算）           | 否       |
 | `configureAssetBaseUrl` | **资产根地址**（库构建下决定 `models/`、`img/` 的位置）                | 否       |
 | `setModelCacheEnabled`  | **模型本地缓存开关**（库构建默认关闭；`true` 开启离线缓存，`null` 恢复构建配置）     | 否       |
@@ -104,25 +104,25 @@
 
 ### 1.3 功能索引
 
-| 功能      | 入口                                                                  | 典型场景                                |
-| ------- | ------------------------------------------------------------------- | ----------------------------------- |
-| 加载蓝图字符串 | `viewer.loadBlueprint(str)`                                         | 用户粘贴、文件读取、后端返回正式蓝图                  |
-| 加载已解析数据 | `viewer.loadBlueprintData(data)`                                    | 宿主已自行解析或需要注入构造的数据                   |
-| 加载 JSON | `viewer.loadBlueprintJSON(text)`                                    | 网页端只能拿到 JSON 文本、跨进程传输               |
-| 导出 JSON | `viewer.exportBlueprintJSON()`                                      | 保存工程、调试、传给后端                        |
+| 功能      | 入口                                                                  | 典型场景                                  |
+| ------- | ------------------------------------------------------------------- | ------------------------------------- |
+| 加载蓝图字符串 | `viewer.loadBlueprint(str)`                                         | 用户粘贴、文件读取、后端返回正式蓝图                    |
+| 加载已解析数据 | `viewer.loadBlueprintData(data)`                                    | 宿主已自行解析或需要注入构造的数据                     |
+| 加载 JSON | `viewer.loadBlueprintJSON(text)`                                    | 网页端只能拿到 JSON 文本、跨进程传输                 |
+| 导出 JSON | `viewer.exportBlueprintJSON()`                                      | 保存工程、调试、传给后端                          |
 | 删除建筑    | `viewer.deleteBuilding(mode, targets)`                              | 按 itemId / 建筑 ID 批量剔除（MES、UMD 端纯 API） |
-| 选中单栋    | `viewer.selectBuilding(i)`                                          | 点击列表 / 搜索定位                         |
-| 选中多栋    | `viewer.selectedBuildings(list)`                                    | 批量高亮、框选结果回显                         |
-| 镜头对准    | `viewer.focusBuilding(i, opts)`                                     | 列表点击后居中查看，不锁镜头                      |
-| 增量生成预览  | `viewer.beginPreview()` / `applyPreviewDelta()` / `commitPreview()` | 后端流式推送生成过程                          |
-| 预览运行时开关 | `previewAnimation: 'auto' \| 'on' \| 'off'`                         | 外部端 / MES 端低端机降级                    |
-| 主题      | `setTheme` / `setCustomTheme` / `getTheme`                          | 深浅色、复刻编辑器观感                         |
-| 尺寸      | `setSize` / `resetSize`                                             | 固定画布尺寸、嵌入布局                         |
-| 截图      | `toDataURL` / `toBlob`                                              | 分享、报告、导出图片                          |
-| 资产地址    | `configureAssetBaseUrl`                                             | CDN、子路径、离线包                         |
-| 本地持久化   | `setModelCacheEnabled(true)`                                        | 宿主开启「看过的模型断网也能显示」（库默认关闭）            |
-| 统计列表    | `calculateStatsList(input, acceleratorItem?)`                       | 外部端 / MES 端算总耗电、某材料需求/输出（与网页端统计同口径） |
-| 诊断      | `previewStats` / `describeBuild`                                    | 验收、性能排查、回归                          |
+| 选中单栋    | `viewer.selectBuilding(i)`                                          | 点击列表 / 搜索定位                           |
+| 选中多栋    | `viewer.selectedBuildings(list)`                                    | 批量高亮、框选结果回显                           |
+| 镜头对准    | `viewer.focusBuilding(i, opts)`                                     | 列表点击后居中查看，不锁镜头                        |
+| 增量生成预览  | `viewer.beginPreview()` / `applyPreviewDelta()` / `commitPreview()` | 后端流式推送生成过程                            |
+| 预览运行时开关 | `previewAnimation: 'auto' \| 'on' \| 'off'`                         | 外部端 / MES 端低端机降级                      |
+| 主题      | `setTheme` / `setCustomTheme` / `getTheme`                          | 深浅色、复刻编辑器观感                           |
+| 尺寸      | `setSize` / `resetSize`                                             | 固定画布尺寸、嵌入布局                           |
+| 截图      | `toDataURL` / `toBlob`                                              | 分享、报告、导出图片                            |
+| 资产地址    | `configureAssetBaseUrl`                                             | CDN、子路径、离线包                           |
+| 本地持久化   | `setModelCacheEnabled(true)`                                        | 宿主开启「看过的模型断网也能显示」（库默认关闭）              |
+| 统计列表    | `calculateStatsList(input, acceleratorItem?)`                       | 外部端 / MES 端算总耗电、某材料需求/输出（与网页端统计同口径）   |
+| 诊断      | `previewStats` / `describeBuild`                                    | 验收、性能排查、回归                            |
 
 ***
 
@@ -237,7 +237,7 @@ import { BlueprintViewer } from '@/lib';
 const viewer = new BlueprintViewer({
     container: '#canvas',     // CSS 选择器或 HTMLElement
     theme: 'editor',          // 'editor' | 'dark' | 'light' | 'auto'
-    keepCamera: true,         // 换蓝图是否保留当前镜头（default true）
+    // keepCamera: true,      // 显式保留当前镜头；省略时加载后自动对准建筑群
 }, {
     onBuildingSelect: (pick) => pick && console.log('选中建筑:', pick.index, pick.id),
     onCameraChange: () => console.log('相机变化'),
@@ -342,7 +342,7 @@ yarn build     # 产物在 dist/
 
 - 左键拖拽平移，右键拖拽旋转，滚轮缩放；
 - 触屏单指平移，双指开合缩放 + 拖动旋转；
-- 键盘 `W/A/S/D` 平移，`N` 重置视角；
+- 键盘 `W/A/S/D` 平移，`N` 重置视角（全局快捷键，焦点不在容器上也可用）；
 - 点击建筑触发 `onBuildingSelect`，点空返回 `null`；
 - 移除回调 `onBuildingRemove` 仅在内部 `contextRemove` 开启时触发，**Viewer 默认不开**。
 
@@ -373,7 +373,7 @@ yarn build     # 产物在 dist/
 | 不逐条播放动画队列  | 实测 250 条事件约 5 秒到齐（≈50 条/秒，20ms 一条），逐条播放会把总时长拖到分钟级             |
 | 摄入与呈现分离    | 摄入只改 SoA 内存（目标 ≤2ms/事件）；呈现每帧一次，只写脏槽并局部上传 GPU                  |
 | 池化 + SoA   | 实测峰值 32,581 个对象，逐对象 JS 对象会造成 GC 抖动；池化 + `Float32Array` 保持稳定帧率 |
-| 抖动抑制       | 实测 77%\~92% 的临时 `add` 最终会被撤销；延迟淡入可避免画面闪烁                      |
+| 抖动抑制       | 实测 77%~92% 的临时 `add` 最终会被撤销；延迟淡入可避免画面闪烁                       |
 | 抖动透明度而非混合  | 3 万级半透明实例的排序与过绘制会压垮填充率；抖动保持在不透明通道                             |
 | 坐标语义切换硬重投影 | 这是语义跳变而非运动，插值会让全场"蠕动"                                         |
 
@@ -1092,10 +1092,10 @@ if (a.ok) {
 }
 ```
 
-| `mode` | `targets` 含义                | 删除范围                     |
-| :----- | :------------------------- | :----------------------- |
-| `0`    | `itemId` 列表                | 这些 itemId 的**全部**建筑      |
-| `1`    | **建筑 ID**（`BlueprintBuilding.index`）列表 | 指定的每一栋（重复 ID 去重）        |
+| `mode` | `targets` 含义                           | 删除范围                |
+| :----- | :------------------------------------- | :------------------ |
+| `0`    | `itemId` 列表                            | 这些 itemId 的**全部**建筑 |
+| `1`    | **建筑 ID**（`BlueprintBuilding.index`）列表 | 指定的每一栋（重复 ID 去重）    |
 
 **语义要点**
 
@@ -1137,7 +1137,7 @@ new BlueprintViewer(options: ViewerOptions, callbacks?: ViewerCallbacks)
 | `autoResize`           | `boolean`                                 | `true`                     | 用 ResizeObserver 跟随容器尺寸                                                                |
 | `pixelRatio`           | `number`                                  | `min(devicePixelRatio, 2)` | 渲染像素比                                                                                  |
 | `keyboardTarget`       | `HTMLElement \| null`                     | 容器                         | 键盘（WASD 平移 / N 重置）事件目标                                                                 |
-| `keepCamera`           | `boolean`                                 | `true`                     | 加载成功后是否保留当前镜头；`false` 回默认视角                                                            |
+| `keepCamera`           | `boolean`                                 | `false`                    | 加载成功后是否保留当前镜头；默认自动对准建筑群（带过渡动画，空蓝图 / 分布过散回默认视角），显式传 `true` 才保留当前镜头               |
 | `width`                | `number`                                  | 容器宽度                       | 显式渲染宽度；给出后容器 resize 不再覆盖                                                               |
 | `height`               | `number`                                  | 容器高度                       | 显式渲染高度                                                                                 |
 | `theme`                | `'editor' \| 'dark' \| 'light' \| 'auto'` | `'editor'`                 | 初始 3D 主题                                                                               |
@@ -1180,8 +1180,8 @@ const settingsPort = {
 
 **数据修改（写操作）**
 
-| 方法                        | 返回            | 说明                                                                  |
-| ------------------------- | ------------- | ------------------------------------------------------------------- |
+| 方法                        | 返回              | 说明                                                       |
+| ------------------------- | --------------- | -------------------------------------------------------- |
 | `deleteBuilding(mode, t)` | `DeleteOutcome` | 按 itemId（`mode=0`）/ 建筑 ID（`mode=1`）批量删除并重建；整批失败；语义见 4.10 |
 
 **增量预览**
@@ -1205,7 +1205,8 @@ const settingsPort = {
 | `getSelectedIndex()`                  | `number \| null`                         | 单选结果；多选时返回第一项                          |
 | `getSelectedIndexes()`                | `number[]`                               | 全部选中下标（副本）                             |
 | `getBuildingInfo(index)`              | `ViewerQueryResult<BuildingInfoPayload>` | 建筑世界矩阵                                 |
-| `resetCamera()`                       | `void`                                   | 重置为默认全局视角                              |
+| `resetCamera()`                       | `void`                                   | 重置为默认全局视角（带过渡动画）                       |
+| `focusBlueprint()`                    | `boolean`                                | 对准整份蓝图的建筑群（带过渡动画）；空蓝图 / 分布过散返回 `false`  |
 
 **相机 / 尺寸 / 主题 / 导出**
 
@@ -1292,15 +1293,15 @@ type StatsListResult =
     | { ok: false; error: StatsListError };
 ```
 
-| `error.phase` | `error.code`                                                                                                         | 含义                             |
-| ------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `parse`       | `invalid-start` / `header-too-short` / `checksum-missing` / `checksum-mismatch` / `buffer-overflow` / `parse-failed` | 蓝图字符串解析失败                      |
-| `parse`       | `json-syntax` / `json-shape`                                                                                         | `loadBlueprintJSON` 的语法 / 结构错误 |
-| `position`    | `no-root-area` / `no-longitude` / `inconsistent-area`                                                                | 蓝图数据不自洽（用户可修）                  |
-| `build`       | `build-failed`                                                                                                       | 渲染构建内部失败（保留旧场景）                |
-| `lifecycle`   | `no-container` / `no-webgl` / `already-disposed`                                                                     | 初始化 / 生命周期                     |
-| `lifecycle`   | `not-loaded` / `building-not-found` / `not-renderable`                                                               | 查询类失败（未加载 / 找不到 / 无可用矩阵）       |
-| `lifecycle`   | `invalid-argument`                                                                                                   | `deleteBuilding` 入参不合法（mode / targets）  |
+| `error.phase` | `error.code`                                                                                                         | 含义                                     |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `parse`       | `invalid-start` / `header-too-short` / `checksum-missing` / `checksum-mismatch` / `buffer-overflow` / `parse-failed` | 蓝图字符串解析失败                              |
+| `parse`       | `json-syntax` / `json-shape`                                                                                         | `loadBlueprintJSON` 的语法 / 结构错误         |
+| `position`    | `no-root-area` / `no-longitude` / `inconsistent-area`                                                                | 蓝图数据不自洽（用户可修）                          |
+| `build`       | `build-failed`                                                                                                       | 渲染构建内部失败（保留旧场景）                        |
+| `lifecycle`   | `no-container` / `no-webgl` / `already-disposed`                                                                     | 初始化 / 生命周期                             |
+| `lifecycle`   | `not-loaded` / `building-not-found` / `not-renderable`                                                               | 查询类失败（未加载 / 找不到 / 无可用矩阵）               |
+| `lifecycle`   | `invalid-argument`                                                                                                   | `deleteBuilding` 入参不合法（mode / targets） |
 
 **失败语义**
 
@@ -1727,7 +1728,7 @@ JSON 文本 ──loadBlueprintJSON──▶ BlueprintData ──（同一条应
 ### 8.2 加载与状态
 
 1. 加载失败**不会破坏上一次成功画面**；可以先展示旧蓝图，再提示用户修正输入。
-2. `keepCamera: true`（默认）适合「切换蓝图但保持观察角度」；希望每次回到默认视角时传 `false`。
+2. 默认加载后自动对准建筑群（带过渡动画）；`keepCamera: true` 适合「切换蓝图但保持观察角度」。
 3. 换蓝图会清空选中态，宿主需同步清空自己的选中 UI。
 4. `index` 与 `id` 不是同一个概念：`index` 是数组下标，`id` 是蓝图里的建筑 ID。
    绝大多数情况下相等，但蓝图按区域分组存储，不保证顺序。
@@ -1882,4 +1883,3 @@ console.log(m.serializeBlueprint(d).length === s.length);
 | 跨进程数据   | 手工还原 `Date` / `Uint8Array` | `loadBlueprintJSON` / `exportBlueprintJSON`                 |
 | 低端机降级   | 重新出包关闭动画                   | `previewAnimation: 'off'`                                   |
 | 资产路径    | 写死 CDN / publicPath        | `configureAssetBaseUrl` + 自动探测                              |
-

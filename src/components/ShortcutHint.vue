@@ -116,6 +116,7 @@ const rows = computed<{ key: string; action: string }[]>(() => {
             ...camera,
             { key: t("O"), action: t("显示/隐藏列表") },
             { key: t("WASD"), action: t("上下左右滚动") },
+            { key: t("Q / E"), action: t("左右转向") },
             { key: t("N"), action: t("重置镜头") },
         ];
     if (placement.mode === "deleting")
@@ -158,6 +159,7 @@ const rows = computed<{ key: string; action: string }[]>(() => {
         { key: t("Esc"), action: t("取消/收起") },
         { key: t("Shift"), action: t("自由放置") },
         ...camera,
+        { key: t("Q / E"), action: t("左右转向") },
         { key: t("N"), action: t("重置镜头") }
     );
     return list;
@@ -311,6 +313,8 @@ const rows = computed<{ key: string; action: string }[]>(() => {
         "传送带高度": "传送带高度（{layer} 层）",
         "O": "O",
         "WASD": "WASD",
+        "Q / E": "Q / E",
+        "左右转向": "左右转向",
         "N": "N",
         "右键 / Esc": "右键 / Esc",
         "传送带倾斜度": "传送带倾斜度（{tilt}°）",
@@ -353,6 +357,8 @@ const rows = computed<{ key: string; action: string }[]>(() => {
         "传送带高度": "Belt height ({layer} layers)",
         "O": "O",
         "WASD": "WASD",
+        "Q / E": "Q / E",
+        "左右转向": "Turn left / right",
         "N": "N",
         "右键 / Esc": "Right click / Esc",
         "传送带倾斜度": "Belt tilt ({tilt}°)",

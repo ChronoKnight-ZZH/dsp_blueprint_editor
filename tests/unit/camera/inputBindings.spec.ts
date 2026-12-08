@@ -62,9 +62,11 @@ const press = (
         altKey: !!mods.alt,
     } as unknown as PointerEvent);
 
-/** 拖到某个位置（超过 dragThreshold 才算拖拽） */
-const drag = (controls: PlanetMapControls, x: number, y: number) =>
+/** 拖到某个位置（超过 dragThreshold 才算拖拽）；阻尼下拖拽只入队，需要 update() 才会落到相机状态 */
+const drag = (controls: PlanetMapControls, x: number, y: number) => {
     controls.onMouseMove({ clientX: x, clientY: y } as unknown as PointerEvent);
+    controls.update();
+};
 
 const noMods = { ctrlKey: false, shiftKey: false, altKey: false };
 

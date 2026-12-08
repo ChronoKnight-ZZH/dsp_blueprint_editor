@@ -27,6 +27,12 @@ enum STATE {
 const EPS = 0.000001;
 const DEG2RAD = Math.PI / 180;
 
+/**
+ * 待应用量低于此值直接清零。几何级数尾巴永远到不了 0，
+ * 不清零会让 update() 一直返回 true，库侧 cameraVersion 每帧递增。
+ */
+const DAMPING_EPS = 1e-5;
+
 /** 可选入场姿态：由外部通过 setHome() 给出；未设置时 reset() / N 键回到 2R 全局视角 */
 export interface CameraHome {
     /** 球面上的单位方向向量（锚点 / 当地法线） */
@@ -37,6 +43,35 @@ export interface CameraHome {
     tilt: number;
     /** 相机到锚点的距离 */
     distance: number;
+}
+
+/** 一组完整的控制参数：任意目标姿态（复位 / 聚焦 / 自定义）都用它表达 */
+interface CameraPose {
+    anchor: Vector3;
+    viewDir: Vector3;
+    tilt: number;
+    distance: number;
+}
+
+/**
+ * 姿态过渡动画的起止快照：位置走球面弧线，落点与 up 同步过渡。
+ * `pose` 是终点参数，动画结束后直接落位，下一帧 update() 无缝接续。
+ */
+interface ResetAnimation {
+    elapsed: number;
+    duration: number;
+    /** 起点方向 / 半径（位置弧线的两端） */
+    fromDir: Vector3;
+    fromRadius: number;
+    toDir: Vector3;
+    toRadius: number;
+    fromTarget: Vector3;
+    toTarget: Vector3;
+    fromUp: Vector3;
+    positionSwing: Quaternion;
+    upSwing: Quaternion;
+    /** 终点控制参数，动画结束直接落位，下一帧 update() 无缝接续 */
+    pose: CameraPose;
 }
 
 /**
@@ -55,6 +90,7 @@ export interface CameraHome {
  *   左键拖     → 沿球面平移锚点
  *   滚轮       → 改相机到锚点的距离（唯一的缩放入口，中键不承担任何操作）
  *   WASD       → 上下左右平移（与左键拖拽同一套换算）
+ *   Q / E      → 绕锚点左右转视角（只改方位，不改仰角）
  *   触屏       → 单指平移（同左键）；双指开合缩放 + 双指拖动旋转（同右键）
  *
  * **不再固定 N 极朝上**：相机的 up 取锚点处的球面法线，这样地平线永远是水平的、
@@ -117,8 +153,40 @@ export class PlanetMapControls extends EventDispatcher<{
     };
     keyPanSpeed = 240.0;
 
+    /**
+     * 键盘转向：Q/E 绕锚点左右转视角（弧度 / 秒）。
+     * 不走像素换算，键盘手感与画布高度 / FOV 无关；符号即加到方位角上的方向。
+     * 绕锚点正向转方位 = 视线向左摆（相机沿画面右侧绕行），所以 Q 取正、E 取负。
+     */
+    turnKeys: Record<string, number> = {
+        KeyQ: 1,
+        KeyE: -1,
+    };
+    keyTurnSpeed = 60 * DEG2RAD;
+
     /** 拖拽死区（css 像素）：位移小于它按点击处理，避免单击时抖一下视角 */
     dragThreshold = 3;
+
+    /** 姿态过渡时长（秒）：N 键复位、库侧 resetCamera / 加载聚焦共用；<= 0 时退回瞬移 */
+    resetAnimationDuration = 0.5;
+
+    /** 拖拽 / 滚轮 / 触摸增量跨帧衰减；键盘平移不走这里（本身就是逐帧连续输入） */
+    enableDamping = true;
+
+    /**
+     * 阻尼系数：60fps 下每帧消耗待应用量的比例，0 < f < 1。
+     * 0.08 ≈ 0.3s 收敛；调大更跟手，调小更「飘」。
+     */
+    dampingFactor = 0.08;
+
+    // 待应用量：与 OrbitControls 的 sphericalDelta 同义，只是按本控件的四个参数分别记账
+    private pendingAzimuth = 0; // 方位角（弧度）
+    private pendingTilt = 0; // 仰角（弧度）
+    private pendingPan = new Vector2(); // 屏幕像素（与 pan() 同单位）
+    private pendingDollyLog = 0; // 视距的对数增量：距离最终乘 exp(它)，>0 = 拉远
+
+    /** 上一帧间隔（秒）。由 updateTimeDelta 写入；构造 / reset / 测试直接调 update() 时按 60fps 计 */
+    private frameDelta = 1 / 60;
 
     /** 未注入 `bindings` 时的回退映射：左键平移、右键旋转、中键无操作（缩放只走滚轮） */
     mouseButtons = {
@@ -232,41 +300,107 @@ export class PlanetMapControls extends EventDispatcher<{
      * 由 `hypot(R + minHeight + sin·d, cos·d) = D` 解出：
      * `d = −sin·(R+minHeight) + √(D² − cos²·(R+minHeight)²)`
      */
-    private distanceForCameraRadius(cameraRadius: number) {
+    private distanceForCameraRadius(cameraRadius: number, tilt = this.tilt) {
         const R = this.planetRadius + this.minHeight;
-        const s = Math.sin(this.tilt);
-        const c = Math.cos(this.tilt);
+        const s = Math.sin(tilt);
+        const c = Math.cos(tilt);
         const inner = cameraRadius * cameraRadius - c * c * R * R;
         if (inner <= 0) return this.minDistance;
         return Math.max(this.minDistance, -s * R + Math.sqrt(inner));
     }
 
     /**
-     * 重置视角（编辑器与库共用同一支）：
-     *  - **未设置 `home`**：按 `distance`（相机到**球心**的距离）回到 +Z 正上方俯瞰。
-     *    编辑器首帧 / 加载蓝图 / N 键与库 `RenderCore.resetCamera()` 都传 `2R`，
-     *    三处镜头因此完全一致；
-     *  - **调用过 `setHome`**：回到保存的入场姿态（供宿主自定义，优先级更高）。
+     * reset() / N 键动画共用的目标姿态：home 优先，否则回到距球心 `distance` 的 +Z 俯瞰。
+     * 这里只负责算，不动当前状态，动画才能在「不破坏起点」的前提下拿到终点。
      */
-    reset(distance?: number) {
-        this.dragging = false;
-
+    private resolveResetPose(distance?: number): CameraPose | null {
         const home = this.home;
         if (home !== null) {
-            this.anchor.copy(home.anchor).normalize();
-            this.viewDir.copy(home.viewDir);
-            this.tilt = home.tilt;
-            this.distance = home.distance;
-            this.update();
-            return;
+            const anchor = home.anchor.clone().normalize();
+            const viewDir = home.viewDir.clone();
+            // 与 update() 相同的正交化：home 数据带噪声时，动画终点也不会偏离交还后的首帧
+            viewDir.addScaledVector(anchor, -viewDir.dot(anchor));
+            if (viewDir.lengthSq() < EPS) {
+                viewDir.set(0, 1, 0);
+                if (Math.abs(anchor.y) > 0.9) viewDir.set(1, 0, 0);
+                viewDir.addScaledVector(anchor, -viewDir.dot(anchor));
+            }
+            return {
+                anchor,
+                viewDir: viewDir.normalize(),
+                tilt: home.tilt,
+                distance: home.distance,
+            };
         }
 
-        if (distance === undefined) return;
+        if (distance === undefined) return null;
 
-        this.anchor.set(0, 0, 1);
-        this.viewDir.set(0, 1, 0);
-        this.tilt = this.maxTilt;
-        this.distance = this.distanceForCameraRadius(distance);
+        // 与旧版 reset() 一致：先按 maxTilt 把「到球心的距离」换算成视距
+        const tilt = this.maxTilt;
+        return {
+            anchor: new Vector3(0, 0, 1),
+            viewDir: new Vector3(0, 1, 0),
+            tilt,
+            distance: this.distanceForCameraRadius(distance, tilt),
+        };
+    }
+
+    /** 把一组目标参数直接写进控件状态（瞬移与动画终点共用） */
+    private applyPose(pose: CameraPose) {
+        this.anchor.copy(pose.anchor);
+        this.viewDir.copy(pose.viewDir);
+        this.tilt = pose.tilt;
+        this.distance = pose.distance;
+    }
+
+    /**
+     * 聚焦一个球面点的目标姿态（瞬移与动画共用）。
+     *
+     * 与 `update()` 一致的切平面正交化：目标点恰好在 ±Y 时，默认 viewDir 会与锚点
+     * 平行，不处理的话动画终点会和交还后的首帧差一次跳变。
+     */
+    private resolveFocusPose(point: Vector3, distance: number): CameraPose {
+        const dir = point.clone();
+        if (dir.lengthSq() < EPS) dir.set(0, 0, 1); // 目标点在球心：回落到 +Z
+        else dir.normalize();
+
+        const viewDir = new Vector3(0, 1, 0);
+        viewDir.addScaledVector(dir, -viewDir.dot(dir));
+        if (viewDir.lengthSq() < EPS) {
+            viewDir.set(1, 0, 0);
+            viewDir.addScaledVector(dir, -viewDir.dot(dir));
+        }
+        viewDir.normalize();
+
+        const tilt = this.maxTilt;
+        return {
+            anchor: dir,
+            viewDir,
+            tilt,
+            distance: this.distanceForCameraRadius(
+                point.length() + distance,
+                tilt
+            ),
+        };
+    }
+
+    /**
+     * 重置视角（瞬移；编辑器与库共用同一支）：
+     *  - **未设置 `home`**：按 `distance`（相机到**球心**的距离）回到 +Z 正上方俯瞰。
+     *    编辑器首帧 / 加载蓝图 / 库 `RenderCore.resetCamera()` 都传 `2R`；
+     *    N 键走 `resetAnimated()` 的同一终点，只是多了过渡动画；
+     *  - **调用过 `setHome`**：回到保存的入场姿态（供宿主自定义，优先级更高）；
+     *  - 会先取消进行中的复位动画（瞬移优先）。
+     */
+    reset(distance?: number) {
+        this.cancelResetAnimation(); // 瞬移优先：进行中的复位动画直接作废
+        this.dragging = false;
+        this.clearDamping(); // 瞬移要把惯性一起丢掉，否则按 N / 复位后还会继续漂
+
+        const pose = this.resolveResetPose(distance);
+        if (pose === null) return;
+
+        this.applyPose(pose);
         this.update();
     }
 
@@ -286,16 +420,23 @@ export class PlanetMapControls extends EventDispatcher<{
      *   这是「正上方 lookAt 会因 up 与视线平行而退化」的有意取舍。
      */
     focusSpherePoint(point: Vector3, distance: number) {
-        const dir = point.clone().normalize();
-        // 退化情形（目标点在球心）：回落到 +Z，避免零向量
-        if (dir.lengthSq() === 0) dir.set(0, 0, 1);
-
-        this.anchor.copy(dir);
-        this.viewDir.set(0, 1, 0);
-        this.tilt = this.maxTilt;
+        this.cancelResetAnimation(); // 聚焦是瞬移，进行中的姿态动画会跟它抢相机
+        this.clearDamping(); // 聚焦是瞬移，残余阻尼会让目标点飘走
         this.dragging = false;
-        this.distance = this.distanceForCameraRadius(point.length() + distance);
+        this.applyPose(this.resolveFocusPose(point, distance));
         this.update();
+    }
+
+    /**
+     * 与 `focusSpherePoint` 相同终点，但走过渡动画（库侧 `loadBlueprint` 自动取景用）。
+     * 动画期间禁用控件，结束后与瞬移版本落在完全相同的参数上。
+     */
+    focusSpherePointAnimated(
+        point: Vector3,
+        distance: number,
+        duration = this.resetAnimationDuration
+    ) {
+        this.animateToPose(this.resolveFocusPose(point, distance), duration);
     }
 
     //
@@ -414,6 +555,68 @@ export class PlanetMapControls extends EventDispatcher<{
         this.setTilt(this.tilt + deltaY * k);
     }
 
+    /** 把一次拖拽并入待应用量：只记账，不移动相机，真正取用在 update() */
+    private queueRotate(deltaX: number, deltaY: number) {
+        const k = this.anglePerPixel() * this.rotateSpeed;
+        this.pendingAzimuth -= deltaX * k;
+        this.pendingTilt += deltaY * k;
+    }
+
+    /** 平移按屏幕像素记账：worldPerPixel 随视距变化，取用时再换算更贴近当下画面 */
+    private queuePan(deltaX: number, deltaY: number) {
+        this.pendingPan.x += deltaX;
+        this.pendingPan.y += deltaY;
+    }
+
+    /** `dollyScale` 与 dollyOut 同义（>1 拉远）：先取对数，阻尼对拉近/拉远对称 */
+    private queueDolly(dollyScale: number) {
+        this.pendingDollyLog -= Math.log(dollyScale);
+    }
+
+    /** 瞬移类操作（reset / focusSpherePoint）必须清空待应用量，否则相机会继续漂 */
+    clearDamping() {
+        this.pendingAzimuth = 0;
+        this.pendingTilt = 0;
+        this.pendingPan.set(0, 0);
+        this.pendingDollyLog = 0;
+    }
+
+    /**
+     * 每帧消耗一段待应用量（等价于 OrbitControls 的 `sphericalDelta *= 1 - d`）。
+     * d 按真实帧间隔换算成「60fps 下的等效值」，144Hz / 60Hz 刹车手感一致。
+     */
+    private consumeDamping() {
+        const factor = Math.min(1, Math.max(0, this.dampingFactor));
+        const d = !this.enableDamping
+            ? 1
+            : 1 - Math.pow(1 - factor, this.frameDelta * 60);
+        const keep = 1 - d;
+
+        if (this.pendingAzimuth !== 0) {
+            this.rotateAzimuth(this.pendingAzimuth * d);
+            this.pendingAzimuth *= keep;
+            if (Math.abs(this.pendingAzimuth) < DAMPING_EPS)
+                this.pendingAzimuth = 0;
+        }
+        if (this.pendingTilt !== 0) {
+            this.setTilt(this.tilt + this.pendingTilt * d);
+            this.pendingTilt *= keep;
+            if (Math.abs(this.pendingTilt) < DAMPING_EPS) this.pendingTilt = 0;
+        }
+        if (this.pendingPan.x !== 0 || this.pendingPan.y !== 0) {
+            this.pan(this.pendingPan.x * d, this.pendingPan.y * d);
+            this.pendingPan.multiplyScalar(keep);
+            if (this.pendingPan.lengthSq() < DAMPING_EPS * DAMPING_EPS)
+                this.pendingPan.set(0, 0);
+        }
+        if (this.pendingDollyLog !== 0) {
+            this.setDistance(this.distance * Math.exp(this.pendingDollyLog * d));
+            this.pendingDollyLog *= keep;
+            if (Math.abs(this.pendingDollyLog) < DAMPING_EPS)
+                this.pendingDollyLog = 0;
+        }
+    }
+
     private basisForward = new Vector3();
     private basisUp = new Vector3();
     private basisRight = new Vector3();
@@ -475,7 +678,196 @@ export class PlanetMapControls extends EventDispatcher<{
     private lastPosition = new Vector3();
     private lastQuaternion = new Quaternion();
 
+    /** 复位动画状态；非 null 时 update() 接管相机、忽略输入 */
+    private resetAnim: ResetAnimation | null = null;
+    /** 动画开始前的 enabled，结束后原样交还 */
+    private resetAnimWasEnabled = true;
+    private resetAnimQuat = new Quaternion();
+    private resetAnimDir = new Vector3();
+    private resetAnimUp = new Vector3();
+    private resetAnimTarget = new Vector3();
+    private resetAnimIdentity = new Quaternion();
+    /** solvePose 的复用输出，避免每帧分配 */
+    private solvedPosition = new Vector3();
+    private solvedTarget = new Vector3();
+
+    /**
+     * 由控制参数解算相机位置与视线落点。
+     * update() 与复位动画共用同一支，保证动画终点 = 交还控制权后的首帧。
+     */
+    private solvePose(
+        anchor: Vector3,
+        viewDir: Vector3,
+        tilt: number,
+        distance: number,
+        outPosition: Vector3,
+        outTarget: Vector3
+    ) {
+        const t = Math.max(this.minTilt, Math.min(this.maxTilt, tilt));
+        // 与 update() / effectiveDistance 完全同序：先夹用户范围，再按地平线收缩
+        const clampedDistance = Math.max(
+            this.minDistance,
+            Math.min(this.maxDistance, distance)
+        );
+        const d = Math.min(clampedDistance, this.maxDistanceForTilt(t));
+        const R = this.planetRadius;
+        const height = this.minHeight + Math.sin(t) * d;
+        const horizontal = Math.cos(t) * d;
+        outPosition
+            .copy(anchor)
+            .multiplyScalar(R + height)
+            .addScaledVector(viewDir, horizontal);
+        outTarget.copy(anchor).multiplyScalar(R);
+    }
+
+    /**
+     * 带过渡的复位（N 键）：接管相机做一段弧线动画，期间禁用控件，结束后无缝交还。
+     * 终点与 reset() 完全一致（home 优先，否则距球心 2R 的 +Z 俯瞰）。
+     */
+    resetAnimated(distance?: number, duration = this.resetAnimationDuration) {
+        const pose = this.resolveResetPose(distance);
+        if (pose === null) return;
+        this.animateToPose(pose, duration);
+    }
+
+    /**
+     * 让相机平滑过渡到任意目标姿态（复位 / 聚焦 / 宿主自定义姿态共用）。
+     *
+     * 位置只插值「方向 + 半径」：大角度跳转时直线插值会从星球内部穿过去；
+     * `target` / `up` 同步插值，屏幕中心与地平线都不会中途跳变。
+     * `duration <= 0` 直接落位；重复调用会从当前相机位姿重新出发。
+     */
+    animateToPose(pose: CameraPose, duration = this.resetAnimationDuration) {
+        if (duration <= 0) {
+            this.cancelResetAnimation();
+            this.clearDamping();
+            this.dragging = false;
+            this.applyPose(pose);
+            this.update();
+            return;
+        }
+
+        // 允许重复触发：先作废上一段，再从当前相机位姿重新出发
+        this.cancelResetAnimation();
+
+        this.solvePose(
+            pose.anchor,
+            pose.viewDir,
+            pose.tilt,
+            pose.distance,
+            this.solvedPosition,
+            this.solvedTarget
+        );
+
+        const fromPosition = this.object.position.clone();
+        const fromDir = fromPosition.clone().normalize();
+        const toDir = this.solvedPosition.clone().normalize();
+        // 相机在球心（异常数据）时退化为纯半径变化，避免零向量
+        if (fromDir.lengthSq() < EPS) fromDir.copy(toDir);
+
+        const fromUp = this.object.up.clone();
+        if (fromUp.lengthSq() < EPS) fromUp.copy(fromDir);
+        fromUp.normalize();
+
+        this.resetAnim = {
+            elapsed: 0,
+            duration,
+            fromDir,
+            fromRadius: fromPosition.length(),
+            toDir,
+            toRadius: this.solvedPosition.length(),
+            fromTarget: this.anchor.clone().multiplyScalar(this.planetRadius),
+            toTarget: this.solvedTarget.clone(),
+            fromUp,
+            // 起止方向接近 180° 时 setFromUnitVectors 仍会给出稳定的转轴
+            positionSwing: new Quaternion().setFromUnitVectors(fromDir, toDir),
+            upSwing: new Quaternion().setFromUnitVectors(
+                fromUp,
+                pose.anchor
+            ),
+            pose,
+        };
+
+        // 接管：停输入、停阻尼，再把 controls 关掉（update() 仍由渲染循环驱动）
+        this.resetKeys();
+        this.dragging = false;
+        this.clearDamping();
+        this.resetAnimWasEnabled = this.enabled;
+        this.enabled = false;
+    }
+
+    /** 取消进行中的复位动画并交还控制权；瞬移类操作（reset / focus）前必须调用 */
+    cancelResetAnimation() {
+        if (this.resetAnim === null) return;
+        this.resetAnim = null;
+        this.enabled = this.resetAnimWasEnabled;
+    }
+
+    /** 复位动画逐帧推进：位置沿球面弧线、落点与 up 同步插值 */
+    private updateResetAnimation(): boolean {
+        const anim = this.resetAnim;
+        if (anim === null) return false;
+
+        anim.elapsed += this.frameDelta;
+        const linear =
+            anim.duration <= 0
+                ? 1
+                : Math.min(1, anim.elapsed / anim.duration);
+        // smoothstep：两端速度为 0，起停都不突兀
+        const t = linear * linear * (3 - 2 * linear);
+
+        // 位置只插值「方向 + 半径」：大角度复位时直线插值会从星球内部穿过去
+        this.resetAnimQuat.slerpQuaternions(
+            this.resetAnimIdentity,
+            anim.positionSwing,
+            t
+        );
+        this.resetAnimDir
+            .copy(anim.fromDir)
+            .applyQuaternion(this.resetAnimQuat)
+            .normalize();
+        this.object.position
+            .copy(this.resetAnimDir)
+            .multiplyScalar(
+                anim.fromRadius + (anim.toRadius - anim.fromRadius) * t
+            );
+
+        // 落点同步插值：屏幕中心始终跟着视线落点走
+        this.resetAnimTarget.lerpVectors(anim.fromTarget, anim.toTarget, t);
+
+        // up 即当地法线，单独做球面过渡，地平线不会在动画中途翻转
+        this.resetAnimQuat.slerpQuaternions(
+            this.resetAnimIdentity,
+            anim.upSwing,
+            t
+        );
+        this.resetAnimUp
+            .copy(anim.fromUp)
+            .applyQuaternion(this.resetAnimQuat)
+            .normalize();
+        this.object.up.copy(this.resetAnimUp);
+        this.object.lookAt(this.resetAnimTarget);
+
+        if (linear >= 1) this.finishResetAnimation();
+
+        return this.commitCameraFrame();
+    }
+
+    /** 动画结束：终点参数落位、恢复 enabled，后续帧回到正常的每帧解算 */
+    private finishResetAnimation() {
+        const anim = this.resetAnim;
+        if (anim === null) return;
+        this.resetAnim = null;
+
+        this.applyPose(anim.pose);
+
+        this.enabled = this.resetAnimWasEnabled;
+    }
+
     update() {
+        // 动画期间相机只由动画写：跳过参数解算与阻尼，避免两套逻辑打架
+        if (this.resetAnim !== null) return this.updateResetAnimation();
+
         this.anchor.normalize();
 
         // pan 之后 viewDir 会略微离开切平面，投影回去（等价于平行移动）
@@ -499,28 +891,32 @@ export class PlanetMapControls extends EventDispatcher<{
             Math.min(this.maxDistance, this.distance)
         );
 
-        const R = this.planetRadius;
-        const distance = this.effectiveDistance;
-        const height = this.minHeight + Math.sin(this.tilt) * distance;
-        const horizontal = Math.cos(this.tilt) * distance;
+        // 先在干净状态下推进阻尼：输入事件只记账，相机位置仍只由 update() 解算
+        this.consumeDamping();
 
-        const position = this.object.position;
-        position
-            .copy(this.anchor)
-            .multiplyScalar(R + height)
-            .addScaledVector(this.viewDir, horizontal);
+        this.solvePose(
+            this.anchor,
+            this.viewDir,
+            this.tilt,
+            this.distance,
+            this.solvedPosition,
+            this.solvedTarget
+        );
+        this.object.position.copy(this.solvedPosition);
 
         // up 取当地法线：地平线水平、建筑竖着（不再吸附正北）
         this.object.up.copy(this.anchor);
-        this.object.lookAt(
-            this.anchor.x * R,
-            this.anchor.y * R,
-            this.anchor.z * R
-        );
+        this.object.lookAt(this.solvedTarget);
 
-        // update condition is:
-        // min(camera displacement, camera rotation in radians)^2 > EPS
-        // using small-angle approximation cos(x/2) = 1 - x^2 / 8
+        return this.commitCameraFrame();
+    }
+
+    /**
+     * update condition is:
+     * min(camera displacement, camera rotation in radians)^2 > EPS
+     * using small-angle approximation cos(x/2) = 1 - x^2 / 8
+     */
+    private commitCameraFrame() {
         if (
             this.lastPosition.distanceToSquared(this.object.position) > EPS ||
             8 * (1 - this.lastQuaternion.dot(this.object.quaternion)) > EPS
@@ -615,7 +1011,7 @@ export class PlanetMapControls extends EventDispatcher<{
         this.rotateDelta.subVectors(this.rotateEnd, this.rotateStart);
         if (!this.passDragThreshold(this.rotateDelta)) return;
 
-        this.rotate(this.rotateDelta.x, this.rotateDelta.y);
+        this.queueRotate(this.rotateDelta.x, this.rotateDelta.y);
 
         this.rotateStart.copy(this.rotateEnd);
     }
@@ -625,7 +1021,7 @@ export class PlanetMapControls extends EventDispatcher<{
         this.panDelta.subVectors(this.panEnd, this.panStart);
         if (!this.passDragThreshold(this.panDelta)) return;
 
-        this.pan(this.panDelta.x, this.panDelta.y);
+        this.queuePan(this.panDelta.x, this.panDelta.y);
 
         this.panStart.copy(this.panEnd);
     }
@@ -639,20 +1035,23 @@ export class PlanetMapControls extends EventDispatcher<{
     }
 
     handleMouseWheel(event: WheelEvent) {
-        this.dollyOut(Math.pow(this.wheelDollyBase, event.deltaY));
+        this.queueDolly(Math.pow(this.wheelDollyBase, event.deltaY));
     }
 
     private downKeys = new Set<string>();
 
     protected handleKeyDown(event: KeyboardEvent) {
         if (event.code === "KeyN") {
-            // 与库侧 RenderCore.resetCamera() 同一入口：距球心 2R 的 +Z 俯瞰。
-            // 编辑器即使不设置 home，也能只靠控件自身完成复位。
-            this.reset(2 * this.planetRadius);
+            // 与库侧 RenderCore.resetCamera() 同一终点：距球心 2R 的 +Z 俯瞰。
+            // 这里走带过渡的版本：动画期间禁用控件，结束后再交还。
+            this.resetAnimated(2 * this.planetRadius);
             event.preventDefault();
             return;
         }
-        if (this.keys[event.code] !== undefined) {
+        if (
+            this.keys[event.code] !== undefined ||
+            this.turnKeys[event.code] !== undefined
+        ) {
             this.downKeys.add(event.code);
             event.preventDefault();
         }
@@ -664,13 +1063,30 @@ export class PlanetMapControls extends EventDispatcher<{
 
     private keyPan = new Vector2();
     updateTimeDelta(deltaTimeInSeconds: number) {
+        // 切回后台标签页时 rAF 会憋出好几秒的间隔，夹住它，避免一帧吃掉大半待应用量
+        this.frameDelta = Math.max(0, Math.min(0.1, deltaTimeInSeconds));
+
+        // 动画期间输入已被禁用，键盘平移也不能再改参数（否则和动画抢相机）
+        if (this.resetAnim !== null) return;
+
         for (const code of this.downKeys) {
             const act = this.keys[code];
-            if (act === undefined) continue;
-            this.keyPan
-                .copy(act.pan)
-                .multiplyScalar(this.keyPanSpeed * deltaTimeInSeconds);
-            this.pan(this.keyPan.x, this.keyPan.y);
+            if (act !== undefined) {
+                this.keyPan
+                    .copy(act.pan)
+                    .multiplyScalar(this.keyPanSpeed * deltaTimeInSeconds);
+                // 键盘平移保持立即执行：它本来就是逐帧推进，再阻尼只会变成输入延迟
+                this.pan(this.keyPan.x, this.keyPan.y);
+                continue;
+            }
+
+            const turn = this.turnKeys[code];
+            if (turn !== undefined && this.enableRotate) {
+                // 与平移同理：逐帧直接转，不经过阻尼队列
+                this.rotateAzimuth(
+                    turn * this.keyTurnSpeed * deltaTimeInSeconds
+                );
+            }
         }
     }
 
@@ -683,7 +1099,7 @@ export class PlanetMapControls extends EventDispatcher<{
         this.panDelta.subVectors(this.panEnd, this.panStart);
         if (!this.passDragThreshold(this.panDelta)) return;
 
-        this.pan(this.panDelta.x, this.panDelta.y);
+        this.queuePan(this.panDelta.x, this.panDelta.y);
 
         this.panStart.copy(this.panEnd);
     }
@@ -729,7 +1145,7 @@ export class PlanetMapControls extends EventDispatcher<{
         }
         this.rotateDelta.subVectors(this.rotateEnd, this.rotateStart);
 
-        this.rotate(this.rotateDelta.x, this.rotateDelta.y);
+        this.queueRotate(this.rotateDelta.x, this.rotateDelta.y);
 
         this.rotateStart.copy(this.rotateEnd);
     }
@@ -747,7 +1163,7 @@ export class PlanetMapControls extends EventDispatcher<{
             Math.pow(this.dollyEnd.y / this.dollyStart.y, this.dollySpeed)
         );
 
-        this.dollyOut(this.dollyDelta.y);
+        this.queueDolly(this.dollyDelta.y);
 
         this.dollyStart.copy(this.dollyEnd);
     }
