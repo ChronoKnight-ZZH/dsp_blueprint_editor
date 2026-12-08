@@ -1,0 +1,38 @@
+/**
+ * 工作台主题变量（单一来源）。
+ *
+ * 取色来自设计稿 `布局.html`：标题栏/侧栏 #252b35、tab 条与状态栏 #303947、
+ * 3D 视口 #14283a、分隔线 #47515e。组件里一律用 var()，不要另写十六进制，
+ * 后面的整体换肤只改这一处。
+ */
+
+:root {
+    --wb-bg: #1b1f27;
+    --wb-titlebar-bg: #252b35;
+    --wb-side-bg: #252b35;
+    --wb-bar-bg: #303947;
+    --wb-panel-bg: #252b35;
+    --wb-editor-bg: #14283a;
+
+    --wb-border: #47515e;
+    --wb-border-soft: rgba(255, 255, 255, 0.08);
+    --wb-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+
+    --wb-text: #e1e8f1;
+    --wb-text-dim: #b8c4d3;
+    --wb-text-muted: #8fa0b3;
+
+    --wb-accent: #8dbaff;
+    --wb-accent-strong: #64a0dc;
+    --wb-hover: rgba(141, 186, 255, 0.1);
+    --wb-active: rgba(141, 186, 255, 0.18);
+    --wb-input-bg: rgba(255, 255, 255, 0.08);
+
+    --wb-success: #7fd67f;
+    --wb-warning: #ffd479;
+    --wb-danger: #ff8a8a;
+
+    --wb-titlebar-height: 32px;
+    --wb-tabbar-height: 36px;
+    --wb-statusbar-height: 24px;
+}

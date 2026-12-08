@@ -1,36 +1,70 @@
 <template>
     <div class="container">
-        <BlueprintEditor
-            ref="renderer"
-            v-model:selectedBuildingIndex="selectedBuildingIndex"
-            @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)"
-            @click-empty="palette?.collapse()"
+        <!-- 置顶设置栏：品牌 + 文件 / 编辑 / 视图 / 工具 / 窗口 / 帮助 -->
+        <AppMenuBar
+            brand="Blueprint Studio"
+            :menus="workbenchMenus"
+            @command="onMenuCommand"
         />
-        <div class="sidebar" :class="{ expanded: sidebarExpanded }">
-            <!-- 吸顶：四个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
-            <div class="tab-bar">
+
+        <div class="wb-body">
+            <!-- 左侧栏固定为资源管理器；用 v-show 保留目录树、草稿与滚动位置 -->
+            <aside
+                v-show="layout.left.visible"
+                class="wb-side wb-side-left"
+                :style="{ width: layout.left.width + 'px' }"
+            >
+                <ResourceExplorer
+                    ref="resourceExplorer"
+                    :active="layout.left.visible"
+                    :get-blueprint-text="getBlueprintText"
+                    :has-blueprint="hasBlueprint"
+                    :blueprint-revision="blueprintRevision"
+                    @open-blueprint="onResourceBlueprintOpen"
+                />
                 <div
-                    class="info-tab tab"
-                    :class="{ active: activeTab === 'info' }"
-                    @click="activeTab = 'info'"
+                    class="wb-resizer wb-resizer-v"
+                    :title="t('拖动调整宽度')"
+                    @pointerdown="startResize('left', $event)"
+                    @dblclick="resetSize('left')"
                 ></div>
-                <div
-                    class="operations-tab tab"
-                    :class="{ active: activeTab === 'operations' }"
-                    @click="activeTab = 'operations'"
-                ></div>
-                <div
-                    class="stats-tab tab"
-                    :class="{ active: activeTab === 'stats' }"
-                    @click="activeTab = 'stats'"
-                ></div>
-                <div
-                    class="resource-tab tab"
-                    :class="{ active: activeTab === 'resource' }"
-                    :title="t('资源管理器')"
-                    @click="activeTab = 'resource'"
-                ></div>
+            </aside>
+
+            <!-- 中间：3D 编辑视口；建筑面板已移到下方工作面板，帮助按钮相对本区域定位 -->
+            <div class="wb-editor">
+                <BlueprintEditor
+                    ref="renderer"
+                    v-model:selectedBuildingIndex="selectedBuildingIndex"
+                    @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)"
+                    @click-empty="palette?.collapse()"
+                />
+                <ShortcutHint @open-tutorial="tutorialModal?.open()" />
             </div>
+
+            <aside
+                v-show="layout.right.visible"
+                class="sidebar wb-side wb-side-right"
+                :style="{ width: layout.right.width + 'px' }"
+            >
+                <!-- 吸顶：三个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
+                <div class="tab-bar">
+                    <div
+                        class="info-tab tab"
+                        :class="{ active: activeTab === 'info' }"
+                        @click="activeTab = 'info'"
+                    ></div>
+                    <div
+                        class="operations-tab tab"
+                        :class="{ active: activeTab === 'operations' }"
+                        @click="activeTab = 'operations'"
+                    ></div>
+                    <div
+                        class="stats-tab tab"
+                        :class="{ active: activeTab === 'stats' }"
+                        @click="activeTab = 'stats'"
+                    ></div>
+                </div>
+                <div class="sidebar-scroll">
             <div v-if="activeTab === 'info'">
                 <section style="display: flex; flex-direction: row; gap: 5px">
                     <div>
@@ -608,44 +642,77 @@
                 <ProductionStats v-if="data" />
                 <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
             </div>
-            <!-- 资源管理器用 v-show：切换 tab 时保留树/最近文件/文本框状态，
-                 懒初始化由 active 控制，首次激活才读缓存与额度 -->
-            <ResourceExplorer
-                v-show="activeTab === 'resource'"
-                :active="activeTab === 'resource'"
-                :get-blueprint-text="getBlueprintText"
-                :has-blueprint="hasBlueprint"
-                :blueprint-revision="blueprintRevision"
-                @open-blueprint="onResourceBlueprintOpen"
-            />
-            <footer>
-                {{ version }}
-                <SWStatus />
-                <span class="footer-links"><a href="https://github.com/ChronoKnight-ZZH/dsp_blueprint_editor" target="_blank">{{ t("GitHub") }}</a> · <a href="https://wj.qq.com/s2/27881383/xef3/" target="_blank">{{ t("反馈") }}</a></span>
-            </footer>
+            </div>
+            <div
+                class="wb-resizer wb-resizer-v wb-resizer-left"
+                :title="t('拖动调整宽度')"
+                @pointerdown="startResize('right', $event)"
+                @dblclick="resetSize('right')"
+            ></div>
+            </aside>
         </div>
-        <button
-            class="expand-btn"
-            :class="{ expanded: sidebarExpanded, pinned: pinned }"
-            @click="toggleSidebar"
-        ></button>
-        <button
-            class="expand-btn"
-            :class="{ expanded: sidebarExpanded }"
-            @click="toggleSidebar"
-        ></button>
-        <button
-            class="pin-btn"
-            :class="{ active: pinned }"
-            :title="pinned ? t('解除固定') : t('固定面板')"
-            @click="togglePin"
-        ></button>
-        <!-- 底部UI建筑面板 -->
-        <BuildingPalette
-            v-if="data && placement.appMode === 'edit'"
-            ref="palette"
-            @import-photo="photoInput?.click()"
-            @open-rgba="rgbaOpen = true"
+
+        <!-- 底部工作面板：整宽；编辑模式下承载建筑面板，其余情况为空 -->
+        <section
+            v-show="layout.bottom.visible"
+            class="wb-panel"
+            :style="{ height: layout.bottom.height + 'px' }"
+        >
+            <header class="wb-panel-head">
+                <span class="wb-panel-title">{{ t("底部工作面板") }}</span>
+                <span class="wb-panel-sub">{{
+                    data && placement.appMode === "edit"
+                        ? t("建筑面板")
+                        : t("暂无内容")
+                }}</span>
+                <button
+                    type="button"
+                    class="wb-panel-close"
+                    :title="t('隐藏底部面板')"
+                    @click="layout.bottom.visible = false"
+                >
+                    ×
+                </button>
+            </header>
+            <div class="wb-panel-body">
+                <BuildingPalette
+                    v-if="data && placement.appMode === 'edit'"
+                    ref="palette"
+                    @import-photo="photoInput?.click()"
+                    @open-rgba="rgbaOpen = true"
+                />
+                <div v-else class="wb-panel-empty">{{ t("暂无内容") }}</div>
+            </div>
+            <div
+                class="wb-resizer wb-resizer-h"
+                :title="t('拖动调整高度')"
+                @pointerdown="startResize('bottom', $event)"
+                @dblclick="resetSize('bottom')"
+            ></div>
+        </section>
+
+        <AppStatusBar
+            :left-visible="layout.left.visible"
+            :right-visible="layout.right.visible"
+            :bottom-visible="layout.bottom.visible"
+            :blueprint-name="blueprintName"
+            :building-count="buildingCount"
+            :file-name="currentFileName"
+            :version="version"
+            :github-url="GITHUB_URL"
+            :feedback-url="FEEDBACK_URL"
+            @toggle-left="togglePanel('left')"
+            @toggle-right="togglePanel('right')"
+            @toggle-bottom="togglePanel('bottom')"
+        />
+
+        <!-- 文件 > 打开：与首页「选择文件」共用 onBpFile（含 .txt 校验与缓存） -->
+        <input
+            ref="openBlueprintInput"
+            type="file"
+            accept=".txt,text/plain"
+            style="display: none"
+            @change="onBpFile"
         />
         <input
             ref="photoInput"
@@ -655,8 +722,13 @@
             @change="onPhotoFile"
         />
         <ReformColorDialog v-if="rgbaOpen" @close="rgbaOpen = false" />
-        <ShortcutHint @open-tutorial="tutorialModal?.open()" />
         <TutorialModal ref="tutorialModal" />
+        <AboutDialog
+            v-model:open="aboutOpen"
+            :version="version"
+            :github-url="GITHUB_URL"
+            :feedback-url="FEEDBACK_URL"
+        />
     </div>
 </template>
 
@@ -703,7 +775,6 @@ import { buildingCategories } from "./data/buildingCategories";
 import { isBelt } from "./data/items";
 
 import BuildingInfoPanel from "./components/BuildingInfoPanel.vue";
-import SWStatus from "@/swStatus.vue";
 import BlueprintIcon from "./components/BlueprintIcon.vue";
 import IconPickerModal from "./components/IconPickerModal.vue";
 import ReplaceModal from "./components/ReplaceModal.vue";
@@ -718,6 +789,19 @@ import BuildingPalette from "./components/BuildingPalette.vue";
 import ShortcutHint from "./components/ShortcutHint.vue";
 import TutorialModal from "./components/TutorialModal.vue";
 import ReformColorDialog from "./components/ReformColorDialog.vue";
+import AppMenuBar from "./components/workbench/AppMenuBar.vue";
+import AppStatusBar from "./components/workbench/AppStatusBar.vue";
+import AboutDialog from "./components/workbench/AboutDialog.vue";
+import type { MenuDefinition } from "./components/workbench/menuTypes";
+import {
+    layout,
+    WORKBENCH_LIMITS,
+    clampLayoutSize,
+    persistLayout,
+    resetLayout,
+    togglePanel,
+    type WorkbenchPanel,
+} from "./editor/workbenchLayout";
 import { photoToBlueprint } from "@/blueprint/reformImage";
 import { useLang } from "./i18n";
 import {
@@ -767,27 +851,102 @@ provide(rendererKey, renderer);
 
 const bpStr = ref("");
 const data = shallowRef(null as BlueprintData | null);
-const expandSidebar = ref(true);
-const pinned = ref(false);
-const sidebarExpanded = computed(() => expandSidebar.value || pinned.value);
 
-const toggleSidebar = () => {
-    if (pinned.value) {
-        // 固定状态下点击关闭：解除固定并收起
-        pinned.value = false;
-        expandSidebar.value = false;
-    } else {
-        expandSidebar.value = !expandSidebar.value;
-    }
-};
+/**
+ * 资源管理器对工作台暴露的文件命令。
+ *
+ * 侧栏用 v-show 隐藏时组件仍挂载，菜单与 Ctrl+S 因此照常可用；可用性直接
+ * 复用组件内部的 `saveButtons` 矩阵，避免菜单与面板各写一份判断。
+ */
+interface ResourceExplorerApi {
+    save(): void;
+    saveAs(): void;
+    download(): void;
+    closeFolder(): void;
+    clearCurrentFile(): void;
+    canSave: boolean;
+    canSaveAs: boolean;
+    canDownload: boolean;
+    hasFolder: boolean;
+    currentFileName: string;
+}
+const resourceExplorer = ref<ResourceExplorerApi | null>(null);
+/** 文件 > 打开用的隐藏 input：不依赖右侧栏当前 tab */
+const openBlueprintInput = ref<HTMLInputElement | null>(null);
+const aboutOpen = ref(false);
 
-const togglePin = () => {
-    pinned.value = !pinned.value;
-    if (pinned.value) {
-        expandSidebar.value = true;
+const GITHUB_URL = "https://github.com/ChronoKnight-ZZH/dsp_blueprint_editor";
+const FEEDBACK_URL = "https://wj.qq.com/s2/27881383/xef3/";
+
+// 布局改动立即落盘：三块区域的显隐与尺寸刷新后保持
+watch(layout, () => persistLayout(), { deep: true });
+
+const currentFileName = computed(
+    () => resourceExplorer.value?.currentFileName ?? ""
+);
+const blueprintName = computed(
+    () =>
+        data.value?.header.shortDesc?.trim() ||
+        currentFileName.value ||
+        t("未打开蓝图")
+);
+const buildingCount = computed(() => {
+    // 建筑增删只改 data.buildings 数组；借蓝图版本号触发重算
+    void blueprintRevision.value;
+    return data.value?.buildings.length ?? 0;
+});
+
+// ---------- 侧栏尺寸拖拽 ----------
+
+let resizePanel: WorkbenchPanel | null = null;
+let resizeOrigin = 0;
+let resizeStartSize = 0;
+
+function startResize(panel: WorkbenchPanel, event: PointerEvent) {
+    event.preventDefault();
+    resizePanel = panel;
+    resizeOrigin = panel === "bottom" ? event.clientY : event.clientX;
+    resizeStartSize =
+        panel === "bottom" ? layout.bottom.height : layout[panel].width;
+    window.addEventListener("pointermove", onResizeMove);
+    window.addEventListener("pointerup", stopResize, { once: true });
+    document.body.classList.add("wb-resizing");
+}
+
+function onResizeMove(event: PointerEvent) {
+    const panel = resizePanel;
+    if (!panel) return;
+    if (panel === "bottom") {
+        // 面板贴在底部：指针往上拖 = 变高
+        layout.bottom.height = clampLayoutSize(
+            "bottom",
+            resizeStartSize - (event.clientY - resizeOrigin),
+            window.innerHeight
+        );
+        return;
     }
-};
-const activeTab = ref<"info" | "operations" | "stats" | "resource">("info");
+    // 右侧栏在右边：指针往左拖 = 变宽
+    const delta =
+        panel === "right"
+            ? resizeOrigin - event.clientX
+            : event.clientX - resizeOrigin;
+    layout[panel].width = clampLayoutSize(panel, resizeStartSize + delta);
+}
+
+function stopResize() {
+    resizePanel = null;
+    window.removeEventListener("pointermove", onResizeMove);
+    document.body.classList.remove("wb-resizing");
+}
+
+function resetSize(panel: WorkbenchPanel) {
+    if (panel === "bottom") layout.bottom.height = WORKBENCH_LIMITS.bottom.default;
+    else layout[panel].width = WORKBENCH_LIMITS[panel].default;
+}
+
+onUnmounted(stopResize);
+
+const activeTab = ref<"info" | "operations" | "stats">("info");
 
 // ---------- 键鼠操作设置 ----------
 
@@ -1165,6 +1324,221 @@ const commandQueue = computed(() => {
 });
 provide(commandQueueKey, commandQueue);
 
+// ---------- 顶部菜单：命令与勾选状态 ----------
+
+/** 文件 > 打开：复用隐藏 input 的 change 处理器，.txt 校验与最近文件缓存不重复 */
+function openBlueprintFile() {
+    openBlueprintInput.value?.click();
+}
+
+/** 文件 > 新建：与「编辑」按钮创建空蓝图的路径一致，并解除当前文件绑定 */
+function newBlueprint() {
+    parseBp(toStr(createEmptyBlueprint()));
+    resourceExplorer.value?.clearCurrentFile();
+}
+
+function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen?.();
+    else void document.documentElement.requestFullscreen?.();
+}
+
+/**
+ * 菜单项按「当前蓝图 / 当前文件 / 撤销栈 / 侧栏状态」实时算可用性。
+ * 勾选状态（✓）用于窗口菜单的侧栏显隐和视图菜单的当前语言。
+ */
+const workbenchMenus = computed<MenuDefinition[]>(() => {
+    const explorer = resourceExplorer.value;
+    const queue = commandQueue.value;
+    return [
+        {
+            id: "file",
+            label: t("文件"),
+            items: [
+                {
+                    id: "file.save",
+                    label: t("保存"),
+                    shortcut: "Ctrl+S",
+                    disabled: !explorer?.canSave,
+                },
+                { id: "file.new", label: t("新建"), shortcut: "Ctrl+N" },
+                { id: "file.open", label: t("打开"), shortcut: "Ctrl+O" },
+                {
+                    id: "file.saveAs",
+                    label: t("另存为"),
+                    shortcut: "Ctrl+Shift+S",
+                    disabled: !explorer?.canSaveAs,
+                },
+                {
+                    id: "file.export",
+                    label: t("导出"),
+                    disabled: !explorer?.canDownload,
+                },
+                { separator: true },
+                {
+                    id: "file.closeFolder",
+                    label: t("关闭文件夹"),
+                    disabled: !explorer?.hasFolder,
+                },
+            ],
+        },
+        {
+            id: "edit",
+            label: t("编辑"),
+            items: [
+                {
+                    id: "edit.undo",
+                    label: t("撤销"),
+                    shortcut: "Ctrl+Z",
+                    disabled: !queue?.canUndo(),
+                },
+                {
+                    id: "edit.redo",
+                    label: t("重做"),
+                    shortcut: "Ctrl+Y",
+                    disabled: !queue?.canRedo(),
+                },
+            ],
+        },
+        {
+            id: "view",
+            label: t("视图"),
+            items: [
+                { id: "view.resetLayout", label: t("重置布局") },
+                { id: "view.fullscreen", label: t("切换全屏") },
+                { separator: true },
+                { header: true, label: t("语言") },
+                {
+                    id: "view.lang.auto",
+                    label: t("自动选择语言"),
+                    checked: lang.value === "auto",
+                },
+                {
+                    id: "view.lang.zh",
+                    label: "中文",
+                    checked: lang.value === "zh",
+                },
+                {
+                    id: "view.lang.en",
+                    label: "English",
+                    checked: lang.value === "en",
+                },
+            ],
+        },
+        {
+            id: "tools",
+            label: t("工具"),
+            items: [{ id: "tools.none", label: t("无"), disabled: true }],
+        },
+        {
+            id: "window",
+            label: t("窗口"),
+            items: [
+                {
+                    id: "window.left",
+                    label: t("左侧边栏"),
+                    shortcut: "Ctrl+B",
+                    checked: layout.left.visible,
+                },
+                {
+                    id: "window.right",
+                    label: t("右侧边栏"),
+                    shortcut: "Ctrl+Alt+B",
+                    checked: layout.right.visible,
+                },
+                {
+                    id: "window.bottom",
+                    label: t("底部面板"),
+                    shortcut: "Ctrl+J",
+                    checked: layout.bottom.visible,
+                },
+                { separator: true },
+                { id: "window.resetLayout", label: t("重置布局") },
+            ],
+        },
+        {
+            id: "help",
+            label: t("帮助"),
+            items: [
+                { id: "help.about", label: t("关于") },
+                { id: "help.version", label: t("版本") },
+                { id: "help.guide", label: t("帮助") },
+                { separator: true },
+                { id: "help.github", label: "GitHub" },
+                { id: "help.feedback", label: t("反馈") },
+            ],
+        },
+    ];
+});
+
+function onMenuCommand(id: string) {
+    switch (id) {
+        case "file.save":
+            resourceExplorer.value?.save();
+            break;
+        case "file.new":
+            newBlueprint();
+            break;
+        case "file.open":
+            openBlueprintFile();
+            break;
+        case "file.saveAs":
+            resourceExplorer.value?.saveAs();
+            break;
+        case "file.export":
+            resourceExplorer.value?.download();
+            break;
+        case "file.closeFolder":
+            resourceExplorer.value?.closeFolder();
+            break;
+        case "edit.undo":
+            commandQueue.value?.undo();
+            break;
+        case "edit.redo":
+            commandQueue.value?.redo();
+            break;
+        case "view.resetLayout":
+        case "window.resetLayout":
+            resetLayout();
+            break;
+        case "view.fullscreen":
+            toggleFullscreen();
+            break;
+        case "view.lang.auto":
+            lang.value = "auto";
+            break;
+        case "view.lang.zh":
+            lang.value = "zh";
+            break;
+        case "view.lang.en":
+            lang.value = "en";
+            break;
+        case "window.left":
+            togglePanel("left");
+            break;
+        case "window.right":
+            togglePanel("right");
+            break;
+        case "window.bottom":
+            togglePanel("bottom");
+            break;
+        case "help.about":
+        case "help.version":
+            aboutOpen.value = true;
+            break;
+        case "help.guide":
+            tutorialModal.value?.open();
+            break;
+        case "help.github":
+            window.open(GITHUB_URL, "_blank", "noopener,noreferrer");
+            break;
+        case "help.feedback":
+            window.open(FEEDBACK_URL, "_blank", "noopener,noreferrer");
+            break;
+        default:
+            break;
+    }
+}
+
 watchEffect((onCleanup) => {
     if (commandQueue.value) {
         // 非 silent 命令（几何/拓扑变更）与 silent 命令（纯数据变更）都应标记蓝图代码过期
@@ -1177,9 +1551,10 @@ watchEffect((onCleanup) => {
 });
 
 const buildingFocused = (selected: boolean) => {
-    // 固定状态下取消选择不会收起面板
-    if (selected || !pinned.value) expandSidebar.value = selected;
-    if (selected) activeTab.value = "info";
+    // 选中建筑时确保右侧属性栏可见；取消选择不主动收起（侧栏常驻）
+    if (!selected) return;
+    layout.right.visible = true;
+    activeTab.value = "info";
 };
 
 // 右键列表图标：一键剔除全部同 itemId 建筑（支持撤销/重做）
@@ -1609,10 +1984,50 @@ const paste = async () => {
 
 const placement = usePlacement();
 
+// 建筑面板已从视口浮层移入底部面板：进入编辑模式时自动展开，否则用户找不到建筑列表
+watch(
+    () => placement.appMode,
+    (mode) => {
+        if (mode === "edit") layout.bottom.visible = true;
+    }
+);
+
 const hotkey = (event: KeyboardEvent) => {
     const isEdit = placement.appMode === "edit";
 
     if (event.isComposing) return;
+
+    // 工作台快捷键：Ctrl+S / Ctrl+Shift+S / Ctrl+O / Ctrl+N / Ctrl+B / Ctrl+Alt+B / Ctrl+J。
+    // 必须放在下面的 Ctrl+Z/Y 分支与「输入框内不触发」判断之前：
+    // 保存/打开在文本域里也要生效，Ctrl+B / Ctrl+J 还要压掉浏览器默认行为。
+    if (event.ctrlKey || event.metaKey) {
+        if (event.code === "KeyS") {
+            event.preventDefault();
+            if (event.shiftKey) resourceExplorer.value?.saveAs();
+            else resourceExplorer.value?.save();
+            return;
+        }
+        if (event.code === "KeyO") {
+            event.preventDefault();
+            openBlueprintFile();
+            return;
+        }
+        if (event.code === "KeyN") {
+            event.preventDefault();
+            newBlueprint();
+            return;
+        }
+        if (event.code === "KeyJ") {
+            event.preventDefault();
+            togglePanel("bottom");
+            return;
+        }
+        if (event.code === "KeyB" && !event.shiftKey) {
+            event.preventDefault();
+            togglePanel(event.altKey ? "right" : "left");
+            return;
+        }
+    }
     // Track Shift for free placement
     // Shift：仅编辑模式
     if ((event.code === "ShiftLeft" || event.code === "ShiftRight") && isEdit) {
@@ -1661,10 +2076,11 @@ const hotkey = (event: KeyboardEvent) => {
         else rotateBuilding();
         return;
     }
-    // 1-9：切换分类并展开建筑列表
+    // 1-9：切换分类并展开建筑列表（面板收起时先拉起来，否则按键看起来没反应）
     if (event.code >= "Digit1" && event.code <= "Digit9" && isEdit) {
         const cat = parseInt(event.code.slice(5));
         placement.categoryIndex = cat;
+        layout.bottom.visible = true;
         palette.value?.expand();
         if (placement.mode === "deleting") resetToIdle();
         return;
@@ -1693,12 +2109,10 @@ const hotkey = (event: KeyboardEvent) => {
         renderer.value?.resetCamera();
         return;
     }
-    // O：快速打开蓝图面板（放置模式下不触发）
+    // O：快速开关右侧栏（保留原有肌肉记忆；放置模式下不触发）
     if (event.code === "KeyO") {
-        // if (placement.mode === 'placing') return;
-        if (pinned.value) return; // 固定状态时不响应快捷键
-        expandSidebar.value = !expandSidebar.value;
-        if (expandSidebar.value) activeTab.value = "info";
+        togglePanel("right");
+        if (layout.right.visible) activeTab.value = "info";
     }
 
     // Alt/Meta，无默认功能，不触发
@@ -1812,98 +2226,265 @@ const onModeButton = () => {
 <style lang="scss">
 body {
     margin: 0;
-    background: black;
+    background: var(--wb-bg);
     width: 100vw;
     height: 100vh;
     overflow: hidden;
+    color: var(--wb-text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
         Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+
+    /* 拖拽侧栏尺寸时锁住文本选择，光标跟随拖拽方向 */
+    &.wb-resizing {
+        cursor: col-resize;
+        user-select: none;
+    }
 }
 
 .container {
+    display: flex;
+    flex-direction: column;
     width: 100vw;
     height: 100vh;
+    overflow: hidden;
+    background: var(--wb-bg);
+}
+
+/* ---------- 工作台骨架：标题栏 / 三块可显隐区域 / 状态栏 ---------- */
+
+.wb-body {
     position: relative;
-}
-
-.expand-btn {
-    position: absolute;
-    right: 0;
-    top: 0;
-    height: 60px;
-    width: 60px;
-    background: url(@/assets/icons/menu.svg) center no-repeat, #00000060;
-    border: 0;
-    /* 右上角开关按钮：高于侧栏（20），侧栏展开时仍可点击 */
-    z-index: 21;
-
-    &.expanded {
-        background: url(@/assets/icons/close.svg) center no-repeat;
-    }
-}
-
-.pin-btn {
-    position: absolute;
-    right: 60px;
-    /* 位于关闭按钮左侧 */
-    top: 0;
-    height: 60px;
-    width: 60px;
-    border: 0;
-    /* 置顶按钮：与关闭按钮同层，高于侧栏（20） */
-    z-index: 21;
-    opacity: 0.55;
-    background: url(@/assets/icons/pin.svg) center / 24px no-repeat, #00000060;
-    transition: opacity 0.2s, background-color 0.2s, transform 0.2s;
-
-    &.active {
-        opacity: 1;
-        background-color: #64a0dc;
-        // transform: rotate(45deg);
-    }
-}
-
-/* 侧栏滚动时 tab 条固定在最上方；背景需不透明，避免滚动的列表从缝里透出来 */
-.tab-bar {
-    position: sticky;
-    top: 0;
-    z-index: 2;
     display: flex;
-    margin: 0 -10px;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.wb-side {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    min-height: 0;
+    /* 内联宽度来自拖拽结果，窄屏时用 max-width 兜底，保证中间视口不被挤没 */
+    max-width: 42vw;
+    background: var(--wb-side-bg);
+    color: var(--wb-text);
+}
+
+.wb-side-left {
+    border-right: 1px solid var(--wb-border);
+}
+
+.wb-side-right {
+    border-left: 1px solid var(--wb-border);
+}
+
+.wb-editor {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    background: var(--wb-editor-bg);
+    overflow: hidden;
+}
+
+/* 分隔条：4px 命中区，悬浮时才显出一条 1px 高亮线 */
+.wb-resizer {
+    position: absolute;
+    z-index: 5;
+    background: transparent;
+
+    &::after {
+        content: "";
+        position: absolute;
+        background: var(--wb-accent);
+        opacity: 0;
+        transition: opacity 0.15s;
+    }
+
+    &:hover::after {
+        opacity: 1;
+    }
+
+    &.wb-resizer-v {
+        top: 0;
+        bottom: 0;
+        right: 0;
+        width: 4px;
+        cursor: col-resize;
+
+        &::after {
+            top: 0;
+            bottom: 0;
+            left: 1px;
+            width: 1px;
+        }
+    }
+
+    /* 右侧栏的分隔条贴左边缘 */
+    &.wb-resizer-left {
+        right: auto;
+        left: 0;
+    }
+
+    &.wb-resizer-h {
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 4px;
+        cursor: row-resize;
+
+        &::after {
+            left: 0;
+            right: 0;
+            top: 1px;
+            height: 1px;
+        }
+    }
+}
+
+.wb-panel {
+    position: relative;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    /* 拖拽上限在 TS 里按 60% 视口算；滚动/窗口变化时再由 CSS 兜一层 */
+    max-height: 60vh;
+    background: var(--wb-panel-bg);
+    border-top: 1px solid var(--wb-border);
+    color: var(--wb-text);
+}
+
+.wb-panel-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--wb-tabbar-height);
     padding: 0 10px;
-    background: #0b0f14f2;
-    backdrop-filter: blur(6px);
+    background: var(--wb-bar-bg);
+    border-bottom: 1px solid var(--wb-border);
+    font-size: 12px;
+}
+
+.wb-panel-title {
+    color: var(--wb-text);
+    font-weight: 600;
+}
+
+.wb-panel-sub {
+    color: var(--wb-text-muted);
+}
+
+.wb-panel-close {
+    margin-left: auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--wb-text-dim);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--wb-hover);
+        color: var(--wb-text);
+    }
+}
+
+.wb-panel-body {
+    display: flex;
+    align-items: flex-start;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.wb-panel-empty {
+    margin: auto;
+    color: var(--wb-text-muted);
+    font-size: 12px;
+}
+
+/* 窄屏：左右侧栏改为浮层，不再挤压 3D 视口（宽度由内联样式给出，故用 !important） */
+@media screen and (max-width: 900px) {
+    .wb-side {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        z-index: 30;
+        width: min(80vw, 360px) !important;
+        /* 浮层模式下不再受 42vw 限制，否则会被压到装不下内容 */
+        max-width: none;
+        box-shadow: var(--wb-shadow);
+    }
+
+    .wb-side-left {
+        left: 0;
+    }
+
+    .wb-side-right {
+        right: 0;
+    }
+}
+
+/* 右侧栏顶部的视图切换条（信息 / 操作 / 统计） */
+.tab-bar {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    height: var(--wb-tabbar-height);
+    padding: 0 6px;
+    background: var(--wb-bar-bg);
+    border-bottom: 1px solid var(--wb-border);
 }
 
 .tab {
-    height: 60px;
-    width: 50px;
-    opacity: 0.5;
+    position: relative;
+    height: 100%;
+    width: 44px;
+    opacity: 0.55;
     display: inline-block;
+    cursor: pointer;
+
+    &:hover {
+        opacity: 0.9;
+        background: var(--wb-hover);
+    }
 
     &.active {
         opacity: 1;
+
+        &::after {
+            content: "";
+            position: absolute;
+            left: 6px;
+            right: 6px;
+            bottom: 0;
+            height: 2px;
+            background: var(--wb-accent);
+        }
     }
 }
 
 .info-tab {
-    background: url(@/assets/icons/menu.svg) center no-repeat;
+    background: url(@/assets/icons/menu.svg) center / 20px no-repeat;
 }
 
 .operations-tab {
-    background: url(@/assets/icons/settings.svg) center no-repeat;
+    background: url(@/assets/icons/settings.svg) center / 20px no-repeat;
 }
 
 .stats-tab {
-    background: url(@/assets/icons/stats-tab-icon.png) center / 32px no-repeat;
-}
-
-.resource-tab {
-    background: url(@/assets/icons/resources.svg) center / 32px no-repeat;
+    background: url(@/assets/icons/stats-tab-icon.png) center / 22px no-repeat;
 }
 
 .empty-hint {
-    color: gray;
+    color: var(--wb-text-muted);
     font-size: 0.85rem;
 }
 
@@ -1914,24 +2495,33 @@ body {
 }
 
 .sidebar {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: 420px;
-    overflow-y: auto;
+    /* 右侧栏：宽度由工作台布局状态以内联样式给出；内部滚动交给 .sidebar-scroll，
+       tab 条始终吸顶，不再随内容滚走 */
     box-sizing: border-box;
-    background: #000000b0;
-    color: white;
-    /* 侧栏展开时置于最上层：高于底部建筑面板（10）与 3D 覆盖层，避免被遮挡；
-       仍需低于弹窗（100），保证侧栏内打开的对话框正常覆盖 */
-    z-index: 20;
-    display: none;
-    padding-left: 10px;
-    padding-right: 10px;
+    padding: 0;
+    z-index: 1;
+    overflow: hidden;
 
-    @media screen and (max-width: 360px) {
-        width: 100%;
+    .sidebar-scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 8px 10px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(128, 124, 124, 0.4) rgba(255, 255, 255, 0.08);
+
+        &::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        &::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        &::-webkit-scrollbar-thumb {
+            border-radius: 999px;
+            background: rgba(100, 160, 220, 0.35);
+        }
     }
 
     section {
@@ -1961,19 +2551,8 @@ body {
         font-weight: 900;
     }
 
-    footer {
-        margin-top: auto;
-        margin-bottom: 5px;
-        color: gray;
-    }
-
-    &.expanded {
-        display: flex;
-        flex-direction: column;
-    }
-
     .error {
-        color: red;
+        color: var(--wb-danger);
     }
 
     button,
@@ -2208,12 +2787,10 @@ ul.operations {
 .operations-panel {
     display: flex;
     flex-direction: column;
-    /* 固定高度：预留顶部 tabs（60px）与底部 footer 的空间，剩余部分由面板自持。
-       内容超出时在面板内滚动，避免把最底部的 footer 顶出视口。 */
-    height: calc(100vh - 100px);
+    /* 高度交给侧栏滚动容器：内容超出时由 .sidebar-scroll 滚动，不再自己撑满视口 */
+    height: auto;
     flex: none;
     min-height: 0;
-    overflow-y: auto;
 
     /* 自定义细滚动条：与 TutorialModal / SWStatus 的深色主题保持一致 */
     scrollbar-width: thin;
@@ -2574,47 +3151,6 @@ ul.operations > li.input-settings-li {
         transform: translateX(290%);
     }
 }
-
-.footer-links {
-    display: inline-block;
-    margin-left: 10px;
-    font-size: 0.78rem;
-    color: gray;
-    white-space: nowrap;
-
-    a {
-        color: #64a0dc;
-        text-decoration: underline;
-        text-decoration-color: rgba(100, 160, 220, 0.35);
-        text-decoration-thickness: 1px;
-        text-underline-offset: 2px;
-        transition:
-            color 0.15s ease,
-            text-decoration-color 0.15s ease;
-
-        &::after {
-            content: "↗";
-            margin-left: 2px;
-            font-size: 0.9em;
-            opacity: 0.55;
-        }
-
-        &:hover {
-            color: #8fd6ff;
-            text-decoration-color: rgba(143, 214, 255, 0.7);
-
-            &::after {
-                opacity: 1;
-            }
-        }
-
-        &:focus-visible {
-            outline: 1px solid #64a0dc;
-            outline-offset: 2px;
-            border-radius: 2px;
-        }
-    }
-}
 </style>
 
 <i18n>
@@ -2632,11 +3168,11 @@ ul.operations > li.input-settings-li {
         "撤销": "撤销",
         "重做": "重做",
         "自动选择语言": "自动选择",
+        "语言": "语言",
         "新建属性": "新建属性",
         "新属性": "新属性",
         "属性内容": "属性内容",
         "删除属性": "删除属性",
-        "固定面板": "固定面板（固定后无法点击隐藏）",
         "右键点击剔除": "右键点击建筑可剔除",
         "仅支持 .txt 文件": "仅支持 .txt 文件",
         "拖拽文件到此处打开": "拖拽文件到此处打开",
@@ -2660,7 +3196,32 @@ ul.operations > li.input-settings-li {
         "当前素材包未提供该通道贴图": "当前素材包未提供该通道贴图",
         "GitHub": "GitHub",
         "反馈": "反馈",
-        "资源管理器": "资源管理器",
+
+        "文件": "文件",
+        "视图": "视图",
+        "工具": "工具",
+        "窗口": "窗口",
+        "帮助": "帮助",
+        "无": "无",
+        "新建": "新建",
+        "打开": "打开",
+        "另存为": "另存为",
+        "导出": "导出",
+        "关闭文件夹": "关闭文件夹",
+        "关于": "关于",
+        "版本": "版本",
+        "重置布局": "重置布局",
+        "切换全屏": "切换全屏",
+        "左侧边栏": "左侧边栏",
+        "右侧边栏": "右侧边栏",
+        "底部面板": "底部面板",
+        "底部工作面板": "底部工作面板",
+        "建筑面板": "建筑面板",
+        "暂无内容": "暂无内容",
+        "未打开蓝图": "未打开蓝图",
+        "拖动调整宽度": "拖动调整宽度",
+        "拖动调整高度": "拖动调整高度",
+        "隐藏底部面板": "隐藏底部面板",
 
         "离线模型包": "离线模型包",
         "下载全部模型": "下载全部模型",
@@ -2715,11 +3276,11 @@ ul.operations > li.input-settings-li {
         "撤销": "Undo",
         "重做": "Redo",
         "自动选择语言": "Auto Select",
+        "语言": "Language",
         "新建属性": "New Property",
         "新属性": "New Property",
         "属性内容": "Property Value",
         "删除属性": "Delete Property",
-        "固定面板": "Pin panel (cannot be hidden by clicking)",
         "右键点击剔除": "Right-click a building to remove it",
         "仅支持 .txt 文件": "Only .txt files are supported",
         "拖拽文件到此处打开": "Drop file here to open",
@@ -2743,7 +3304,32 @@ ul.operations > li.input-settings-li {
         "当前素材包未提供该通道贴图": "This texture channel is not available in the asset pack",
         "GitHub": "GitHub",
         "反馈": "Feedback",
-        "资源管理器": "Resource Explorer",
+
+        "文件": "File",
+        "视图": "View",
+        "工具": "Tools",
+        "窗口": "Window",
+        "帮助": "Help",
+        "无": "None",
+        "新建": "New",
+        "打开": "Open",
+        "另存为": "Save As",
+        "导出": "Export",
+        "关闭文件夹": "Close Folder",
+        "关于": "About",
+        "版本": "Version",
+        "重置布局": "Reset Layout",
+        "切换全屏": "Toggle Full Screen",
+        "左侧边栏": "Left Sidebar",
+        "右侧边栏": "Right Sidebar",
+        "底部面板": "Bottom Panel",
+        "底部工作面板": "Bottom Panel",
+        "建筑面板": "Building Palette",
+        "暂无内容": "No content",
+        "未打开蓝图": "No blueprint opened",
+        "拖动调整宽度": "Drag to resize",
+        "拖动调整高度": "Drag to resize",
+        "隐藏底部面板": "Hide bottom panel",
 
         "离线模型包": "Offline models",
         "下载全部模型": "Download all models",

@@ -178,10 +178,10 @@ const rows = computed<{ key: string; action: string }[]>(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid #2b3c55;
+    border: 1px solid var(--wb-border);
     border-radius: 12px;
-    background: #141d2b;
-    color: #c3d1e2;
+    background: var(--wb-panel-bg);
+    color: var(--wb-text-dim);
     cursor: pointer;
     user-select: none;
     transition:
@@ -204,9 +204,9 @@ const rows = computed<{ key: string; action: string }[]>(() => {
 
     &:hover,
     &:focus-visible {
-        border-color: #48688f;
-        background: #1c2a3e;
-        color: #ffffff;
+        border-color: var(--wb-accent);
+        background: var(--wb-hover);
+        color: var(--wb-text);
         outline: none;
     }
 }

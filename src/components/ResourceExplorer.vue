@@ -1933,16 +1933,77 @@ function deleteRepo(repo: RepoConfig) {
         status.value = { kind: "error", error: toResourceError(e) };
     }
 }
+
+// ---------- 对工作台暴露的命令与状态 ----------
+
+/**
+ * 状态栏显示的当前文件名；未打开文件时为空串。
+ * `defineExpose` 的 getter 会在每次读取时重新求值，App 侧的 computed 因而
+ * 能跟着 `currentFile` 自动更新，不需要额外抛事件。
+ */
+const currentFileName = computed(() => currentFile.value?.name ?? "");
+
+const buttonState = (action: SaveAction) =>
+    saveButtons.value.find((item) => item.action === action);
+
+/**
+ * 顶部菜单与 Ctrl+S 需要的文件命令。
+ *
+ * 这里只做转发：可用性直接复用 `saveButtons` 矩阵，菜单不必再理解
+ * 「目录权限 × 文件来源」的组合规则，也就不会和面板按钮的状态走岔。
+ * 侧栏隐藏时组件仍挂载（v-show），因此这些命令照常可用。
+ */
+defineExpose({
+    save: onSave,
+    saveAs: onSaveAs,
+    download: onDownload,
+    closeFolder: forgetLocalFolder,
+    clearCurrentFile,
+    get canSave() {
+        return !!buttonState("save")?.enabled;
+    },
+    get canSaveAs() {
+        return !!buttonState("saveAs")?.enabled;
+    },
+    get canDownload() {
+        return !!buttonState("download")?.enabled;
+    },
+    get hasFolder() {
+        return !!folder.value;
+    },
+    get currentFileName() {
+        return currentFileName.value;
+    },
+});
 </script>
 
 <style lang="scss" scoped>
 .resource-panel {
-    padding-bottom: 12px;
+    /* 左侧栏的整块内容：自己滚动，标题与操作区用 sticky 留在顶部。
+       高度由 .wb-side-left 的 flex 布局给出，min-height: 0 才允许内部滚动。 */
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 8px 10px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 160, 220, 0.35) transparent;
+
+    &::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(100, 160, 220, 0.35);
+    }
 
     h2 {
         /* 上间距交给 .panel-sticky 的 padding，避免外边距溢出在吸顶条上方留缝 */
         margin: 0 0 6px;
-        color: #d8dde3;
+        color: var(--wb-text);
         font-size: 0.95rem;
         font-weight: 600;
         letter-spacing: 0.02em;
@@ -1950,44 +2011,43 @@ function deleteRepo(repo: RepoConfig) {
 }
 
 .muted {
-    color: #ffffff99;
+    color: var(--wb-text-muted);
     margin: 2px 0;
 }
 
 .meta {
-    color: #ffffff88;
+    color: var(--wb-text-muted);
     font-size: 0.8rem;
 }
 
 .warn {
-    color: #ffd479;
+    color: var(--wb-warning);
     margin: 4px 0;
     font-size: 0.85rem;
 }
 
 .error {
-    color: #ff8a8a;
+    color: var(--wb-danger);
     margin: 4px 0;
     font-size: 0.85rem;
 }
 
 .notice {
-    color: #7fd67f;
+    color: var(--wb-success);
     margin: 4px 0;
     font-size: 0.85rem;
 }
 
-/* 吸顶区：top 与 App.vue 的 tab 条（60px）对齐；左右负边距铺满侧栏，
-   背景接近不透明，避免滚动中的列表从标题下方透出来 */
+/* 吸顶区：左侧栏没有 tab 条，直接贴顶；左右负边距铺满侧栏内边距，
+   背景用不透明侧栏色，避免滚动中的列表从标题下方透出来 */
 .panel-sticky {
     position: sticky;
-    top: 60px;
+    top: -8px;
     z-index: 1;
-    margin: 0 -10px;
+    margin: -8px -10px 0;
     padding: 8px 10px 4px;
-    border-bottom: 1px solid #ffffff14;
-    background: #0b0f14f2;
-    backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--wb-border-soft);
+    background: var(--wb-side-bg);
 }
 
 /* 缩进与列表左对齐：树行是 10px 内边距 + 12px 箭头 */
@@ -2032,7 +2092,7 @@ function deleteRepo(repo: RepoConfig) {
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: #d8dde3;
+    color: var(--wb-text);
     font-size: 0.82rem;
     font-weight: 600;
     letter-spacing: 0.02em;
@@ -2075,7 +2135,7 @@ function deleteRepo(repo: RepoConfig) {
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: #cfd6dd;
+    color: var(--wb-text-dim);
     font-size: 0.9rem;
     line-height: 1;
     cursor: pointer;
@@ -2132,7 +2192,7 @@ button.wide {
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: #8cc4ff;
+    color: var(--wb-accent);
     font-size: 0.8rem;
     cursor: pointer;
 
@@ -2188,7 +2248,7 @@ button.wide {
 .file-icon {
     flex: none;
     width: 14px;
-    color: #8fa3b8;
+    color: var(--wb-text-muted);
     font-size: 0.8rem;
     text-align: center;
 }
@@ -2200,7 +2260,7 @@ button.wide {
     overflow: hidden;
     border: 0;
     background: transparent;
-    color: #d8dde3;
+    color: var(--wb-text);
     font-size: 0.82rem;
     text-align: left;
     text-overflow: ellipsis;
@@ -2226,7 +2286,7 @@ button.wide {
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: #cfd6dd;
+    color: var(--wb-text-dim);
     font-size: 0.75rem;
     line-height: 16px;
     cursor: pointer;
@@ -2253,7 +2313,7 @@ button.wide {
 }
 
 .rate-text {
-    color: #d8dde3;
+    color: var(--wb-text);
     font-weight: 600;
 }
 
@@ -2289,7 +2349,7 @@ button.wide {
         border: 0;
         border-radius: 2px;
         background: transparent;
-        color: #cfd6dd;
+        color: var(--wb-text-dim);
         font-size: 0.7rem;
         line-height: 1;
         cursor: pointer;
@@ -2303,7 +2363,7 @@ button.wide {
         flex: 1;
         min-width: 0;
         overflow: hidden;
-        color: #d8dde3;
+        color: var(--wb-text);
         font-size: 0.82rem;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -2403,7 +2463,7 @@ button.wide {
     padding: 24px 28px;
     border: 1px solid #ffffff1f;
     border-radius: 6px;
-    background: #0b0f14f2;
+    background: var(--wb-bar-bg);
 }
 
 .loader-grid {
@@ -2417,14 +2477,14 @@ button.wide {
 .loader-block {
     width: 12px;
     height: 12px;
-    background: #d8dde3;
+    background: var(--wb-text);
     opacity: 0.3;
     animation: load-pulse 0.88s ease-in-out infinite alternate;
 }
 
 .load-text {
     margin: 0;
-    color: #d8dde3;
+    color: var(--wb-text);
     font-size: 14px;
     line-height: 1.4;
     text-align: center;

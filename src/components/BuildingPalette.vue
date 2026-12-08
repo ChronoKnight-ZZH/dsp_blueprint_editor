@@ -117,32 +117,35 @@ defineExpose({ collapse, expand });
 
 <style lang="scss" scoped>
 .building-palette {
-    position: absolute;
-    bottom: 0;
-    // 展开与折叠统一：内容宽 + 水平居中，展开时只是多一行建筑图标
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    width: max-content;
-    max-width: 100vw;
-    background: #000000c0;
-    color: white;
+    /* 位于底部工作面板内：不再是浮在视口底部的居中浮层 */
+    position: static;
+    width: 100%;
+    min-width: 0;
+    background: transparent;
+    color: var(--wb-text);
     user-select: none;
-    z-index: 10;
+
+    /* 折叠态只保留分类行；建筑按钮本身用 v-show 隐藏，外层留白一并去掉 */
+    &.collapsed .palette-buildings {
+        display: none;
+    }
 }
 
 .palette-buildings {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     gap: 2px;
-    padding: 4px 8px;
+    padding: 6px 8px;
     overflow-x: auto;
 }
 
 .palette-building {
     position: relative;
-    background: #1a1a2e;
+    flex: none;
+    background: rgba(255, 255, 255, 0.05);
     border: 2px solid transparent;
+    border-radius: 3px;
     padding: 2px;
     cursor: pointer;
     display: flex;
@@ -162,18 +165,18 @@ defineExpose({ collapse, expand });
 
     .fn-key {
         font-size: 0.65rem;
-        color: #888;
+        color: var(--wb-text-muted);
         line-height: 1;
     }
 
     &:hover {
-        background: #2a2a4e;
-        border-color: #4a8;
+        background: var(--wb-hover);
+        border-color: var(--wb-accent);
     }
 
     &.selected {
-        border-color: #4af;
-        background: #2a3a5e;
+        border-color: var(--wb-accent);
+        background: var(--wb-active);
     }
 
     &.disabled {
@@ -181,16 +184,16 @@ defineExpose({ collapse, expand });
         cursor: not-allowed;
         &:hover {
             border-color: transparent;
-            background: #1a1a2e;
+            background: rgba(255, 255, 255, 0.05);
         }
     }
 
     &.palette-action {
         margin-left: 6px;
-        border-color: #555;
+        border-color: var(--wb-border);
         &:hover {
-            border-color: #f90;
-            background: #2e2a22;
+            border-color: var(--wb-warning);
+            background: rgba(255, 207, 107, 0.12);
         }
     }
 
@@ -203,7 +206,7 @@ defineExpose({ collapse, expand });
         font-size: 0.68rem;
         font-weight: bold;
         letter-spacing: 0.5px;
-        color: #f90;
+        color: var(--wb-warning);
         line-height: 1;
     }
 }
@@ -211,14 +214,18 @@ defineExpose({ collapse, expand });
 .palette-categories {
     display: flex;
     flex-direction: row;
-    gap: 1px;
-    padding: 0 8px 4px;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 0 8px 6px;
+    border-top: 1px solid var(--wb-border-soft);
+    padding-top: 6px;
 }
 
 .palette-category {
-    background: #222;
-    border: 0;
-    color: #aaa;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: var(--wb-text-dim);
     padding: 3px 8px;
     font-size: 0.8rem;
     cursor: pointer;
@@ -227,18 +234,19 @@ defineExpose({ collapse, expand });
     gap: 3px;
 
     .cat-num {
-        color: #64a0dc;
+        color: var(--wb-accent);
         font-weight: bold;
     }
 
     &:hover {
-        background: #333;
-        color: #fff;
+        background: var(--wb-hover);
+        color: var(--wb-text);
     }
 
     &.active {
-        background: #2a3a5e;
-        color: #fff;
+        background: var(--wb-active);
+        border-color: var(--wb-accent);
+        color: var(--wb-text);
     }
 }
 </style>
