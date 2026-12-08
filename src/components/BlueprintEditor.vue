@@ -170,6 +170,7 @@ import { RemoveBuildingCommand } from "@/blueprint/removeBuilding";
 import { commandQueueKey } from "@/define";
 import { findPosForAreas } from "@/planet/planet";
 import { onBuildingModelsChanged } from "@/models/buildingModel";
+import { hasPendingModelLoads } from "@/models/glbLoader";
 import { PlanetMapControls } from "@/planet/PlanetMapControls";
 import { createSkyGradient } from "@/planet/skyGradient";
 import { attachCamera, attachRenderer } from "@/utils";
@@ -181,7 +182,7 @@ import { setTextureMaxAnisotropy } from "@/models/textureMaps";
 import { setKtx2Renderer } from "@/models/ktx2";
 import { getAppliedRenderSettings } from "@/render/renderSettings";
 import { configureRenderer } from "@/render/rendererConfig";
-import { precompileScene } from "@/render/precompile";
+import { precompileScene, warmupTextures } from "@/render/precompile";
 import { inputSettingsSnapshot } from "@/render/inputSettings";
 import { setSettingsProvider } from "@/models/glbLoader";
 import { IconTexture } from "@/icon/iconTexture";
@@ -478,6 +479,9 @@ watch(b, async (next) => {
     if (next.shaderEpoch !== lastCompiledEpoch) {
         // 编译期间旧场景继续渲染；`targetScene` 必须是真实 scene（灯光/环境参与 cacheKey）
         await precompileScene(renderer, next.buildings, camera, scene);
+        // 贴图（KTX2）上传同样挪到换场前：分小批 + 让出主线程，
+        // 否则会堆在换场后第一帧，实测那是 369–781ms 的主要来源
+        await warmupTextures(renderer, next.buildings);
     }
 
     if (gen !== bundleGen || editorUnmounted) {
@@ -2925,14 +2929,28 @@ onMounted(() => {
     }
     requestAnimationFrame(animate);
 
-    // 外部 GLB 模型到达：合并成一次重建，避免几十个模型各触发一次整场景重建
+    // 外部 GLB 模型到达：合并成一次重建，避免几十个模型各触发一次整场景重建。
+    // 只按 150ms 防抖只能合并同批到达；并发上限 10 会让模型分两波结束（实测两波），
+    // 因此再等「所有在途请求 settle」再建，封顶 1.5s（超时先用已到达的部分）。
+    const MODEL_WAVE_STEP_MS = 150;
+    const MODEL_WAVE_MAX_WAIT_MS = 1500;
     let modelRefreshTimer: number | null = null;
-    const offModelsChanged = onBuildingModelsChanged(() => {
-        if (modelRefreshTimer !== null) return;
+    const scheduleModelRefresh = (waited: number): void => {
         modelRefreshTimer = window.setTimeout(() => {
             modelRefreshTimer = null;
+            if (
+                hasPendingModelLoads() &&
+                waited < MODEL_WAVE_MAX_WAIT_MS
+            ) {
+                scheduleModelRefresh(waited + MODEL_WAVE_STEP_MS);
+                return;
+            }
             modelVersion.value++;
-        }, 150);
+        }, MODEL_WAVE_STEP_MS);
+    };
+    const offModelsChanged = onBuildingModelsChanged(() => {
+        if (modelRefreshTimer !== null) return;
+        scheduleModelRefresh(0);
     });
     onUnmounted(() => {
         offModelsChanged();

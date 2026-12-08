@@ -1,7 +1,17 @@
-import { Group, PerspectiveCamera, Scene } from "three";
+import {
+    BoxGeometry,
+    Group,
+    Mesh,
+    MeshStandardMaterial,
+    PerspectiveCamera,
+    Scene,
+    ShaderMaterial,
+    Texture,
+} from "three";
 import {
     canPrecompile,
     precompileScene,
+    warmupTextures,
 } from "@/render/precompile";
 
 /** 只需要 compileAsync / extensions 的最小 stub（真实 WebGLRenderer 结构上满足） */
@@ -86,5 +96,92 @@ describe("precompile", () => {
         await expect(
             precompileScene(renderer, root, camera, scene, 10)
         ).resolves.toBe(false);
+    });
+});
+
+describe("warmupTextures", () => {
+    const geometry = new BoxGeometry(1, 1, 1);
+    const makeRenderer = () => {
+        const uploaded: unknown[] = [];
+        return {
+            uploaded,
+            initTexture: (texture: unknown) => {
+                uploaded.push(texture);
+            },
+        };
+    };
+
+    it("没有 initTexture 时直接返回 0", async () => {
+        const group = new Group();
+        const map = new Texture();
+        group.add(
+            new Mesh(geometry, new MeshStandardMaterial({ map }))
+        );
+
+        await expect(
+            warmupTextures({ initTexture: undefined }, group)
+        ).resolves.toBe(0);
+    });
+
+    it("跨网格/材质去重，每张只上传一次", async () => {
+        const renderer = makeRenderer();
+        const shared = new Texture();
+        const onlyOne = new Texture();
+        const group = new Group();
+        group.add(
+            new Mesh(
+                geometry,
+                new MeshStandardMaterial({ map: shared, normalMap: onlyOne })
+            )
+        );
+        group.add(new Mesh(geometry, new MeshStandardMaterial({ map: shared })));
+
+        await expect(
+            warmupTextures(renderer, group, { perBatch: 100 })
+        ).resolves.toBe(2);
+        expect(renderer.uploaded).toHaveLength(2);
+        expect(new Set(renderer.uploaded)).toEqual(new Set([shared, onlyOne]));
+    });
+
+    it("自定义 Shader 的 uniforms 贴图也会被收集", async () => {
+        const renderer = makeRenderer();
+        const uniformTexture = new Texture();
+        const group = new Group();
+        group.add(
+            new Mesh(
+                geometry,
+                new ShaderMaterial({
+                    uniforms: { icon: { value: uniformTexture } },
+                })
+            )
+        );
+
+        await expect(
+            warmupTextures(renderer, group, { perBatch: 100 })
+        ).resolves.toBe(1);
+        expect(renderer.uploaded).toEqual([uniformTexture]);
+    });
+
+    it("单张贴图上传失败不影响其余贴图", async () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const bad = new Texture();
+        const good = new Texture();
+        const uploaded: unknown[] = [];
+        const renderer = {
+            initTexture: (texture: unknown) => {
+                if (texture === bad) throw new Error("not ready");
+                uploaded.push(texture);
+            },
+        };
+        const group = new Group();
+        group.add(
+            new Mesh(geometry, new MeshStandardMaterial({ map: bad, normalMap: good }))
+        );
+
+        await expect(
+            warmupTextures(renderer, group, { perBatch: 100 })
+        ).resolves.toBe(1);
+        expect(uploaded).toEqual([good]);
+        warn.mockRestore();
     });
 });

@@ -17,6 +17,7 @@ import { PlanetMapControls } from "@/planet/PlanetMapControls";
 import type { BlueprintData } from "@/blueprint/parser";
 import { onBuildingModelsChanged } from "@/models/buildingModel";
 import {
+    hasPendingModelLoads,
     reapplyLoadedModelMaterials,
     setSettingsProvider,
 } from "@/models/glbLoader";
@@ -24,7 +25,7 @@ import { disposeKtx2Loader, setKtx2Renderer } from "@/models/ktx2";
 import { IconTexture } from "@/icon/iconTexture";
 import type { TextureSink } from "@/icon/iconTexture";
 import { configureRenderer } from "@/render/rendererConfig";
-import { precompileScene } from "@/render/precompile";
+import { precompileScene, warmupTextures } from "@/render/precompile";
 import { createSkyGradient } from "@/planet/skyGradient";
 import type { SkyGradient } from "@/planet/skyGradient";
 import type {
@@ -1005,27 +1006,45 @@ export class RenderCore {
 
     private scheduleModelRebuild(): void {
         if (this.disposed || this.modelTimer !== null) return;
-        this.modelTimer = window.setTimeout(() => {
-            this.modelTimer = null;
-            if (this.disposed) return;
-            if (this.data !== null) {
-                try {
-                    this.rebuildScene("models");
-                } catch (e) {
-                    // 定时器里的异常不能外抛，否则会变成未处理错误；保留旧场景即可
-                    console.warn("[core] 模型到达后的重建失败（保留旧场景）", e);
+        const STEP_MS = 150;
+        /** 等待在途模型的封顶时间：超时就用已到达的部分先建，后续波次照常重建 */
+        const MAX_WAIT_MS = 1500;
+        const schedule = (waited: number): void => {
+            this.modelTimer = window.setTimeout(() => {
+                this.modelTimer = null;
+                if (this.disposed) return;
+                // 并发上限 10 会让模型分两波结束；只按 150ms 防抖会建两次。
+                // 这里等所有在途请求 settle 再重建一次（封顶见 MAX_WAIT_MS）。
+                if (hasPendingModelLoads() && waited < MAX_WAIT_MS) {
+                    schedule(waited + STEP_MS);
+                    return;
                 }
-            }
-            // 预览层里的"盒占位"也要换成真模型（GLB 是异步到达的）。
-            // 注意：纯预览阶段 `data === null`，这里也必须执行。
-            if (this.preview !== null) {
-                try {
-                    this.preview.resyncModels();
-                } catch (e) {
-                    console.warn("[core] 预览层模型同步失败（已忽略）", e);
+                if (this.data !== null) {
+                    try {
+                        this.rebuildScene("models");
+                    } catch (e) {
+                        // 定时器里的异常不能外抛，否则会变成未处理错误；保留旧场景即可
+                        console.warn(
+                            "[core] 模型到达后的重建失败（保留旧场景）",
+                            e
+                        );
+                    }
                 }
-            }
-        }, 150);
+                // 预览层里的"盒占位"也要换成真模型（GLB 是异步到达的）。
+                // 注意：纯预览阶段 `data === null`，这里也必须执行。
+                if (this.preview !== null) {
+                    try {
+                        this.preview.resyncModels();
+                    } catch (e) {
+                        console.warn(
+                            "[core] 预览层模型同步失败（已忽略）",
+                            e
+                        );
+                    }
+                }
+            }, STEP_MS);
+        };
+        schedule(0);
     }
 
     /**
@@ -1122,6 +1141,12 @@ export class RenderCore {
         }
     ): Promise<void> {
         await precompileScene(this.renderer, next.buildings, this._camera, this.scene);
+        if (this.disposed || generation !== this.rebuildGeneration) {
+            next.buildings.dispose();
+            return;
+        }
+        // 贴图上传同样放在换场前：分帧进行，避免首帧一次性上传造成长任务
+        await warmupTextures(this.renderer, next.buildings);
         if (this.disposed || generation !== this.rebuildGeneration) {
             next.buildings.dispose();
             return;

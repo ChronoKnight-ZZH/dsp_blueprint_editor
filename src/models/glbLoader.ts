@@ -20,6 +20,7 @@ import {
 import { getKtx2Loader } from "./ktx2";
 import { applyModelMaterialTextures } from "./materialTextures";
 import type { TextureSettings } from "@/render/renderSettingsTypes";
+import { createParseQueue } from "./parseQueue";
 
 /** 已加载完成的 GLB 模型（`scene` 作为实例化渲染的原型，不要直接加进场景） */
 export interface LoadedGlbModel {
@@ -39,12 +40,20 @@ export interface LoadGlbOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 30000;
-const MAX_CONCURRENT_LOADS = 10;
+/**
+ * 同时下载/解析的模型数上限。
+ *
+ * 解析是主线程同步的（见 `parseQueue.ts`），上限过高会让多个模型在同段时间里
+ * 接连阻塞主线程；6 是「并发下载不吃满带宽、解析尖峰可控」的折中。
+ */
+const MAX_CONCURRENT_LOADS = 6;
 
 const loaded = new Map<string, LoadedGlbModel>();
 const pending = new Map<string, Promise<LoadedGlbModel | null>>();
 const failed = new Set<string>();
 const listeners = new Set<(model: LoadedGlbModel) => void>();
+/** 解析串行队列：同一时刻只解析一个模型，且每次解析前让出主线程（见 parseQueue.ts） */
+const enqueueParse = createParseQueue();
 
 /**
  * 贴图设置提供者。
@@ -106,6 +115,15 @@ export function getLoadedGlbModel(name: string): LoadedGlbModel | null {
 
 export function isGlbModelLoaded(name: string): boolean {
     return loaded.has(name);
+}
+
+/** 是否还有模型在下载/解析（负缓存里的失败项不算）。
+ *
+ * 渲染层用它合并「模型到达波次」：一波十几个模型并发到达时，等它们全部 settle
+ * 再重建一次，而不是每个 150ms 窗口都全量重建一遍（实测会触发两轮）。
+ */
+export function hasPendingModelLoads(): boolean {
+    return pending.size > 0;
 }
 
 /** 加载失败的模型名集合（负缓存，供诊断/报告使用） */
@@ -249,7 +267,21 @@ async function runLoad(
         const baseUrl = url.slice(0, url.lastIndexOf("/") + 1);
         let gltf: GltfLike;
         try {
-            gltf = await parseGlb(buffer, baseUrl);
+            // 串行 + 每次解析前让出主线程：解析是同步的，并发完成会叠成一个大长任务
+            gltf = await enqueueParse(() => {
+                const started = performance.now();
+                return parseGlb(buffer, baseUrl).then((result) => {
+                    const elapsed = performance.now() - started;
+                    if (
+                        process.env.NODE_ENV !== "production" &&
+                        elapsed > 33
+                    )
+                        console.debug(
+                            `[glb] 解析 ${name} ${Math.round(elapsed)}ms`
+                        );
+                    return result;
+                });
+            });
         } catch (e) {
             // 本地副本坏了（写入时截断 / 磁盘损坏）：删掉它，下次重新下载，
             // 否则坏数据会一直命中，用户看到的就是「这个模型永远是白模」
