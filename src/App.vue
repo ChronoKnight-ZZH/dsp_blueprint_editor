@@ -281,16 +281,6 @@
                         }}</span>
                     </div>
                 </section>
-                <section>
-                    <BuildingInfoPanel
-                        v-if="selectedBuilding !== null"
-                        :building="selectedBuilding"
-                    />
-                    <BuildingOverview
-                        v-else-if="data"
-                        @remove-by-item="removeBuildingsByItem"
-                    />
-                </section>
             </div>
             <div
                 class="operations-panel"
@@ -652,7 +642,7 @@
             </aside>
         </div>
 
-        <!-- 底部工作面板：整宽；编辑模式下承载建筑面板，其余情况为空 -->
+        <!-- 底部工作面板：整宽；左侧建筑面板（编辑模式），右侧建筑信息 / 设施概览 -->
         <section
             v-show="layout.bottom.visible"
             class="wb-panel"
@@ -661,8 +651,10 @@
             <header class="wb-panel-head">
                 <span class="wb-panel-title">{{ t("底部工作面板") }}</span>
                 <span class="wb-panel-sub">{{
-                    data && placement.appMode === "edit"
-                        ? t("建筑面板")
+                    data
+                        ? placement.appMode === "edit"
+                            ? t("建筑面板")
+                            : t("建筑信息")
                         : t("暂无内容")
                 }}</span>
                 <button
@@ -675,13 +667,25 @@
                 </button>
             </header>
             <div class="wb-panel-body">
-                <BuildingPalette
-                    v-if="data && placement.appMode === 'edit'"
-                    ref="palette"
-                    @import-photo="photoInput?.click()"
-                    @open-rgba="rgbaOpen = true"
-                />
-                <div v-else class="wb-panel-empty">{{ t("暂无内容") }}</div>
+                <div class="wb-panel-main">
+                    <BuildingPalette
+                        v-if="data && placement.appMode === 'edit'"
+                        ref="palette"
+                        @import-photo="photoInput?.click()"
+                        @open-rgba="rgbaOpen = true"
+                    />
+                    <div v-else class="wb-panel-empty">{{ t("暂无内容") }}</div>
+                </div>
+                <aside v-if="data" class="wb-panel-inspector">
+                    <BuildingInfoPanel
+                        v-if="selectedBuilding !== null"
+                        :building="selectedBuilding"
+                    />
+                    <BuildingOverview
+                        v-else
+                        @remove-by-item="removeBuildingsByItem"
+                    />
+                </aside>
             </div>
             <div
                 class="wb-resizer wb-resizer-h"
@@ -1551,10 +1555,9 @@ watchEffect((onCleanup) => {
 });
 
 const buildingFocused = (selected: boolean) => {
-    // 选中建筑时确保右侧属性栏可见；取消选择不主动收起（侧栏常驻）
+    // 选中建筑时展开底部工作面板（建筑信息已移到这里）；取消选择不主动收起
     if (!selected) return;
-    layout.right.visible = true;
-    activeTab.value = "info";
+    layout.bottom.visible = true;
 };
 
 // 右键列表图标：一键剔除全部同 itemId 建筑（支持撤销/重做）
@@ -2400,10 +2403,67 @@ body {
 
 .wb-panel-body {
     display: flex;
-    align-items: flex-start;
+    align-items: stretch;
     flex: 1 1 auto;
     min-height: 0;
+    overflow: hidden;
+}
+
+/* 左侧：建筑面板 / 空状态，占满剩余宽度 */
+.wb-panel-main {
+    display: flex;
+    align-items: flex-start;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
     overflow: auto;
+}
+
+/* 右侧：选中建筑详情或设施概览；固定宽度、独立滚动，避免撑高底部面板 */
+.wb-panel-inspector {
+    flex: none;
+    width: 320px;
+    max-width: 45%;
+    min-height: 0;
+    padding: 8px 10px;
+    overflow-y: auto;
+    border-left: 1px solid var(--wb-border);
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(128, 124, 124, 0.4) rgba(255, 255, 255, 0.08);
+
+    &::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(100, 160, 220, 0.35);
+    }
+
+    /* 建筑信息面板原先依赖右侧栏的通用表单样式，移入底部面板后在此补回 */
+    h2 {
+        margin: 0 0 6px;
+        font-size: 1.1rem;
+    }
+
+    select,
+    input[type="text"],
+    textarea {
+        background: #ffffff40;
+        border: 0;
+        font-size: 0.9rem;
+        box-sizing: border-box;
+        color: inherit;
+
+        &:focus {
+            background: #4f6671;
+        }
+    }
 }
 
 .wb-panel-empty {
@@ -3219,6 +3279,7 @@ ul.operations > li.input-settings-li {
         "底部面板": "底部面板",
         "底部工作面板": "底部工作面板",
         "建筑面板": "建筑面板",
+        "建筑信息": "建筑信息",
         "暂无内容": "暂无内容",
         "未打开蓝图": "未打开蓝图",
         "拖动调整宽度": "拖动调整宽度",
@@ -3327,6 +3388,7 @@ ul.operations > li.input-settings-li {
         "底部面板": "Bottom Panel",
         "底部工作面板": "Bottom Panel",
         "建筑面板": "Building Palette",
+        "建筑信息": "Building Info",
         "暂无内容": "No content",
         "未打开蓝图": "No blueprint opened",
         "拖动调整宽度": "Drag to resize",
