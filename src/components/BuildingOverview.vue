@@ -1,27 +1,35 @@
 <template>
-    <h2 class="overview-header">
-        {{ t("包含设施") }}
-    </h2>
-    <div class="overview-hint">{{ t("右键点击剔除") }}</div>
-    <p>{{ t("共{total}个", { total }) }}</p>
-    <div class="overview-icons">
-        <span
-            v-for="[itemId, count] in buildingCounter"
-            :key="itemId"
-            class="overview-icon-item"
-            :title="
-                itemId === FOUNDATION_ITEM_ID
-                    ? t('地基不可在此剔除')
-                    : t('右键删除全部此类建筑')
-            "
-            @contextmenu.prevent="onIconContextMenu(itemId)"
-        >
-            <BuildingIcon
-                :icon-id="itemIconId(itemId)"
-                :alt="itemName(itemId)"
-                :count="count"
-            />
-        </span>
+    <div class="overview" :class="`overview-${variant}`">
+        <h2 class="overview-header">
+            <span class="overview-title">{{ t("包含设施") }}</span>
+            <!-- 侧栏变体：标题与设施数并排一行，和游戏内蓝图信息面板一致 -->
+            <span v-if="variant === 'sidebar'" class="overview-total">
+                {{ t("{total} 个设施", { total: totalText }) }}
+            </span>
+        </h2>
+        <div v-if="variant !== 'sidebar'" class="overview-hint">
+            {{ t("右键点击剔除") }}
+        </div>
+        <p v-if="variant !== 'sidebar'">{{ t("共{total}个", { total }) }}</p>
+        <div class="overview-icons">
+            <span
+                v-for="[itemId, count] in buildingCounter"
+                :key="itemId"
+                class="overview-icon-item"
+                :title="
+                    itemId === FOUNDATION_ITEM_ID
+                        ? t('地基不可在此剔除')
+                        : t('右键删除全部此类建筑')
+                "
+                @contextmenu.prevent="onIconContextMenu(itemId)"
+            >
+                <BuildingIcon
+                    :icon-id="itemIconId(itemId)"
+                    :alt="itemName(itemId)"
+                    :count="count"
+                />
+            </span>
+        </div>
     </div>
 </template>
 
@@ -40,6 +48,19 @@ const { t } = useI18n();
 const emit = defineEmits<{
     (e: "remove-by-item", itemId: number): void;
 }>();
+
+/**
+ * 展示变体：
+ * - `panel`（默认）：底部工作面板用的旧版式，标题右侧是操作提示、下面单列总数；
+ * - `sidebar`：右侧信息页版式，标题与设施数并排一行，省掉提示行（提示挂在图标 title 上）。
+ */
+const props = withDefaults(
+    defineProps<{
+        variant?: "panel" | "sidebar";
+    }>(),
+    { variant: "panel" }
+);
+const variant = computed(() => props.variant);
 
 const commandQueueRef = inject(commandQueueKey)!;
 
@@ -121,6 +142,9 @@ const total = computed(() => {
     return queue.data.buildings.length + foundationTiles.value;
 });
 
+/** 带千分位的设施总数（侧栏显示用） */
+const totalText = computed(() => total.value.toLocaleString());
+
 const buildingCounter = computed(() => {
     const counter = new Map<number, number>();
     const buildings = currentQueue()?.data.buildings;
@@ -147,6 +171,25 @@ const buildingCounter = computed(() => {
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
+}
+
+/* 侧栏变体：标题与设施数靠左并排，不要把设施数顶到最右边 */
+.overview-sidebar .overview-header {
+    justify-content: flex-start;
+    gap: 12px;
+}
+
+/* 标题不参与压缩：提示文案很长时会把标题挤成竖排 */
+.overview-title {
+    flex: none;
+    white-space: nowrap;
+}
+
+.overview-total {
+    font-size: 0.85rem;
+    font-weight: normal;
+    color: rgba(255, 255, 255, 0.75);
+    white-space: nowrap;
 }
 
 .overview-hint {
@@ -177,18 +220,21 @@ const buildingCounter = computed(() => {
 {
     "zh": {
         "共{total}个": "共{total}个",
+        "{total} 个设施": "{total} 个设施",
         "右键点击剔除": "右键点击建筑可剔除；右键图标删除全部同类",
         "右键删除全部此类建筑": "右键一键删除全部此类建筑（可撤销）",
         "地基不可在此剔除": "地基（地形改造），按瓦片计数，不可在此剔除",
     },
     "en": {
         "共{total}个": "{total} in total",
+        "{total} 个设施": "{total} facilities",
         "右键点击剔除": "Right-click a building to remove it; right-click an icon to remove all of that type",
         "右键删除全部此类建筑": "Right-click to remove all buildings of this type (undoable)",
         "地基不可在此剔除": "Foundation (terrain reform), counted by tile; cannot be removed here",
     },
     "fr": {
         "共{total}个": "{total} au total",
+        "{total} 个设施": "{total} installations",
         "右键点击剔除": "Clic droit sur un bâtiment pour le retirer ; clic droit sur une icône pour tout retirer du même type",
         "右键删除全部此类建筑": "Clic droit pour retirer tous les bâtiments de ce type (annulable)",
         "地基不可在此剔除": "Fondation (terrain), comptée par tuile ; suppression impossible ici",

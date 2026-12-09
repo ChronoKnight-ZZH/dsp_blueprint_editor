@@ -65,41 +65,90 @@
                     ></div>
                 </div>
                 <div class="sidebar-scroll">
-            <div v-if="activeTab === 'info'">
-                <section style="display: flex; flex-direction: row; gap: 5px">
-                    <div>
-                        <label for="iconLayout">{{ t("图标布局") }}</label>
-                        <select
-                            id="iconLayout"
-                            :disabled="!data"
-                            v-model="iconLayout"
-                        >
-                            <option
-                                v-for="[id, s] of allIconLayouts"
-                                :key="id"
-                                :value="id"
+            <div v-if="activeTab === 'info'" class="info-panel">
+                <!-- 顶部：左侧字段区（缩略图文字 / 图标布局 / 作者 / 版本）+ 右侧缩略图卡片 -->
+                <section class="info-head">
+                    <div class="info-fields">
+                        <div class="info-field-row">
+                            <div class="info-field">
+                                <label for="shortDesc">{{
+                                    t("缩略图文字")
+                                }}</label>
+                                <input
+                                    type="text"
+                                    id="shortDesc"
+                                    :disabled="!data"
+                                    :value="data?.header.shortDesc"
+                                    @input="e => data!.header.shortDesc = (e.target as HTMLInputElement).value"
+                                />
+                            </div>
+                            <div class="info-field info-field-narrow">
+                                <label for="iconLayout">{{
+                                    t("图标布局")
+                                }}</label>
+                                <select
+                                    id="iconLayout"
+                                    :disabled="!data"
+                                    v-model="iconLayout"
+                                >
+                                    <option
+                                        v-for="[id, s] of allIconLayouts"
+                                        :key="id"
+                                        :value="id"
+                                    >
+                                        {{ s }}
+                                    </option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="info-field-row">
+                            <div class="info-field">
+                                <label for="author">{{ t("作者") }}</label>
+                                <input
+                                    type="text"
+                                    id="author"
+                                    :disabled="!data"
+                                    :value="data?.header.author"
+                                    @input="e => data!.header.author = (e.target as HTMLInputElement).value"
+                                />
+                            </div>
+                            <div class="info-field info-field-narrow">
+                                <label for="bpVersion">{{ t("版本") }}</label>
+                                <input
+                                    type="text"
+                                    id="bpVersion"
+                                    :disabled="!data"
+                                    :value="data?.header.blueprintVersion"
+                                    @input="e => data!.header.blueprintVersion = (e.target as HTMLInputElement).value"
+                                />
+                            </div>
+                            <button
+                                type="button"
+                                class="prop-add"
+                                :title="t('新建属性')"
+                                :disabled="!data"
+                                @click="addProperty"
                             >
-                                {{ s }}
-                            </option>
-                        </select>
-                        <label for="shortDesc">{{ t("缩略图文字") }}</label>
-                        <input
-                            type="text"
-                            id="shortDesc"
-                            :disabled="!data"
-                            :value="data?.header.shortDesc"
-                            @input="e => data!.header.shortDesc = (e.target as HTMLInputElement).value"
-                        />
+                                {{ t("新建属性") }}
+                            </button>
+                        </div>
                     </div>
-                    <div class="icon-caption-wrap">
-                        <BlueprintIcon
-                            style="height: 90px; flex: none"
-                            :layout-id="iconLayout"
-                            :icons="data?.header.icons"
-                            editable
-                            @edit="editHeaderIcon"
-                        />
-                        <div class="icon-caption" :title="data?.header.shortDesc">
+                    <!-- 缩略图卡片：底图是游戏里的蓝图网格，图标叠在中间 -->
+                    <div class="info-thumb-col">
+                        <div class="info-thumb">
+                            <BlueprintIcon
+                                bare
+                                class="info-thumb-icon"
+                                :layout-id="iconLayout"
+                                :icons="data?.header.icons"
+                                editable
+                                @edit="editHeaderIcon"
+                            />
+                        </div>
+                        <div
+                            class="info-thumb-caption"
+                            :title="data?.header.shortDesc"
+                        >
                             {{ data?.header.shortDesc }}
                         </div>
                     </div>
@@ -108,35 +157,7 @@
                         @select="setHeaderIcon"
                     />
                 </section>
-                <section v-if="data">
-                    <div class="row props-header">
-                        <div style="flex: 1">
-                            <label for="author">{{ t("作者") }}</label>
-                            <input
-                                type="text"
-                                id="author"
-                                :value="data.header.author"
-                                @input="e => data!.header.author = (e.target as HTMLInputElement).value"
-                            />
-                        </div>
-                        <div style="flex: 1">
-                            <label for="bpVersion">{{ t("蓝图版本") }}</label>
-                            <input
-                                type="text"
-                                id="bpVersion"
-                                :value="data.header.blueprintVersion"
-                                @input="e => data!.header.blueprintVersion = (e.target as HTMLInputElement).value"
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            class="prop-add"
-                            :title="t('新建属性')"
-                            @click="addProperty"
-                        >
-                            {{ t("新建属性") }}
-                        </button>
-                    </div>
+                <section v-if="data" class="info-props">
                     <div class="properties-list">
                         <div
                             v-for="(p, i) in propertyPairs"
@@ -172,9 +193,14 @@
                         </div>
                     </div>
                 </section>
-                <section>
-                    <label for="desc">{{ t("蓝图介绍") }}</label>
+                <section class="info-section">
+                    <div class="info-section-head">
+                        <span class="info-section-title">{{
+                            t("蓝图介绍")
+                        }}</span>
+                    </div>
                     <textarea
+                        class="info-desc"
                         rows="2"
                         id="desc"
                         :disabled="!data"
@@ -182,35 +208,29 @@
                         @input="e => data!.header.desc = (e.target as HTMLInputElement).value"
                     ></textarea>
                 </section>
-                <section>
-                    <div class="row">
-                        <label for="bp-str" style="margin-right: auto">{{
-                            t("蓝图代码")
-                        }}</label>
+                <section v-if="data" class="info-section">
+                    <BuildingOverview
+                        variant="sidebar"
+                        @remove-by-item="removeBuildingsByItem"
+                    />
+                </section>
+                <section class="info-section info-code">
+                    <div class="info-section-head">
+                        <span class="info-section-title">{{
+                            t("代码分享")
+                        }}</span>
+                        <span class="info-section-meta">{{
+                            t("{count} 字节", {
+                                count: codeByteCountText,
+                            })
+                        }}</span>
                         <button
-                            style="margin-left: 4px"
-                            @click="onModeButton"
-                            :disabled="working"
-                        >
-                            {{
-                                placement.appMode === "edit"
-                                    ? t("保存")
-                                    : t("编辑")
-                            }}
-                        </button>
-                        <button
-                            style="margin-left: 4px"
+                            type="button"
+                            class="info-copy"
                             @click="copy"
                             :disabled="working || !bpStr"
                         >
                             {{ t("复制") }}
-                        </button>
-                        <button
-                            style="margin-left: 4px"
-                            @click="paste"
-                            :disabled="working"
-                        >
-                            {{ t("粘贴") }}
                         </button>
                     </div>
                     <textarea
@@ -230,14 +250,30 @@
                         @drop.prevent="onDrop"
                     >
                     </textarea>
-                    <div
-                        class="row"
-                        style="align-items: stretch; column-gap: 4px"
-                    >
+                    <div class="info-code-actions">
                         <button
+                            type="button"
+                            @click="onModeButton"
+                            :disabled="working"
+                        >
+                            {{
+                                placement.appMode === "edit"
+                                    ? t("保存")
+                                    : t("编辑")
+                            }}
+                        </button>
+                        <button
+                            type="button"
+                            @click="paste"
+                            :disabled="working"
+                        >
+                            {{ t("粘贴") }}
+                        </button>
+                        <button
+                            type="button"
+                            class="info-file-btn"
                             @click="parseBp('')"
                             :disabled="working"
-                            style="position: relative; flex: auto; width: 50px"
                         >
                             {{ bpStr ? t("清空") : t("选择文件") }}
                             <input
@@ -247,7 +283,6 @@
                                 type="file"
                                 accept=".txt,text/plain"
                                 id="blueprint-file"
-                                style="position: absolute; inset: 0; opacity: 0"
                             />
                         </button>
                         <a
@@ -256,25 +291,26 @@
                             @click="prepareSave"
                             :href="bpUrl"
                             :download="data.header.shortDesc + '.txt'"
-                            style="flex: auto; width: 50px"
                         >
                             {{ t("保存文件") }}
                         </a>
                     </div>
                     <div class="error">{{ parseErrorMessage }}</div>
                 </section>
-                <section>
-                    <div class="row">
-                        <span style="margin-right: auto">{{
+                <section class="info-section info-meta">
+                    <div class="info-meta-item">
+                        <span class="info-meta-label">{{
                             t("创建版本号")
                         }}</span>
-                        <span>{{ data?.header.gameVersion }}</span>
+                        <span class="info-meta-value">{{
+                            data?.header.gameVersion
+                        }}</span>
                     </div>
-                    <div class="row">
-                        <span style="margin-right: auto">{{
+                    <div class="info-meta-item">
+                        <span class="info-meta-label">{{
                             t("创建时间")
                         }}</span>
-                        <span>{{
+                        <span class="info-meta-value">{{
                             data?.header.time.toLocaleString([], {
                                 timeZone: "UTC",
                             })
@@ -1695,6 +1731,82 @@ watchEffect(() => {
     bpStrInput.value = bpStrDisplay();
 });
 
+/**
+ * 「代码分享」显示的代码字节数。
+ *
+ * 蓝图代码是 gzip + base64，长度只能靠序列化测出来。这里单独序列化一次量长度，
+ * **不写回 bpStr / codeExpired** —— 那两个是代码框的显示状态，顺手改掉会让
+ * 「过期占位」提前消失、正在编辑的输入被冲掉。
+ *
+ * 序列化要跑一遍整张蓝图（gzip），所以放在 400ms 防抖里，
+ * 且只在右侧信息页可见时才做。
+ */
+const codeByteCount = ref(0);
+const codeByteCountText = computed(() => codeByteCount.value.toLocaleString());
+let codeSizeTimer: number | null = null;
+
+/**
+ * 量一次当前分享出去的代码长度。
+ *
+ * 代码没过期时分享出去的就是 `bpStr` 原文（导入进来时游戏给的那串），
+ * 直接量它即可；过期后（编辑过）要按当前数据重新序列化才是真实长度。
+ * 判断放在防抖回调里做：此时所有 watcher 都已经跑完，`codeExpired` 才是最新值。
+ */
+const measureCodeSize = () => {
+    const bp = data.value;
+    if (!bp) {
+        codeByteCount.value = 0;
+        return;
+    }
+    if (!codeExpired.value) {
+        codeByteCount.value = bpStr.value.length;
+        return;
+    }
+    try {
+        codeByteCount.value = toStr(bp).length;
+    } catch {
+        // 序列化失败（数据异常）时保留上一次的长度，不打断界面
+    }
+};
+
+const scheduleCodeSize = () => {
+    // 不在信息页时没人看这个数字，省掉一次序列化；切回来时会补测
+    if (activeTab.value !== "info") return;
+    if (codeSizeTimer !== null) window.clearTimeout(codeSizeTimer);
+    codeSizeTimer = window.setTimeout(() => {
+        codeSizeTimer = null;
+        measureCodeSize();
+    }, 400);
+};
+
+onUnmounted(() => {
+    if (codeSizeTimer !== null) {
+        window.clearTimeout(codeSizeTimer);
+        codeSizeTimer = null;
+    }
+});
+
+// 蓝图内容变了（载入新蓝图 / 任意命令 / 撤销重做）就重新算长度
+watch(
+    [
+        () => commandQueue.value,
+        () => commandQueue.value?.stateVersion.value,
+    ],
+    () => {
+        if (!data.value) {
+            codeByteCount.value = 0;
+            return;
+        }
+        scheduleCodeSize();
+    },
+    { immediate: true }
+);
+
+// 切到信息页时补测一次：编辑期间可能停在别的标签页，测量被跳过
+watch(activeTab, (tab) => {
+    if (tab === "info" && codeExpired.value) scheduleCodeSize();
+});
+
 const bpUrl = ref("");
 watchEffect(() => {
     if (codeExpired.value && bpUrl.value) {
@@ -2597,29 +2709,6 @@ body {
         margin: 5px 0;
     }
 
-    /* 缩略图正下方的缩略图文字：单行居中，超长省略 */
-    .icon-caption-wrap {
-        flex: none;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        width: 90px;
-    }
-
-    .icon-caption {
-        max-width: 90px;
-        font-size: 0.8rem;
-        line-height: 1.2;
-        text-align: center;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        color: #d0d0d0;
-        transform: translateY(-20px);
-        text-shadow: 0 0 2px #00000060;
-        font-weight: 900;
-    }
-
     .error {
         color: var(--wb-danger);
     }
@@ -2661,11 +2750,6 @@ body {
     }
 
     /* ---------- 蓝图属性：游戏内样式（切角标签 + 整行内容 + 新建按钮） ---------- */
-    .props-header {
-        align-items: flex-end;
-        column-gap: 5px;
-    }
-
     .prop-add {
         flex: none;
         align-self: flex-end;
@@ -2783,6 +2867,234 @@ body {
             background: #1e2a33;
             border-color: #64a0dc;
         }
+    }
+}
+
+/* ---------- 右侧信息页：游戏内「蓝图信息」面板版式 ---------- */
+.info-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+
+    /* 顶部：左侧字段区 + 右侧缩略图卡片 */
+    .info-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+    }
+
+    .info-fields {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    /* 窄侧栏放不下三件东西时，「新建属性」换行独占一行（右对齐） */
+    .info-field-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 6px;
+    }
+
+    .info-field {
+        /* basis 归零，宽列按 grow 比例吃掉剩余空间，
+           否则宽列会按内容宽度独占一行、窄列被挤到下一行 */
+        flex: 1 1 0;
+        min-width: 40px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    /* 右列（图标布局 / 版本）比左列窄，对应游戏里一宽一窄的两列排版 */
+    .info-field-narrow {
+        flex: 0.55 1 0;
+        max-width: 110px;
+    }
+
+    /* 「新建属性」跟作者/版本同排，窄侧栏里要收紧字号与内边距；
+       放不下换行独占一行时靠右对齐 */
+    .prop-add {
+        margin-left: auto;
+        font-size: 0.8rem;
+        padding: 2px 6px;
+    }
+
+    label {
+        font-size: 0.78rem;
+        line-height: 1.2;
+        color: var(--wb-text-dim);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* 缩略图卡片：底图是 220×220 的蓝图网格，随侧栏宽度缩放（最大 220） */
+    .info-thumb-col {
+        flex: none;
+        width: clamp(88px, 30%, 220px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .info-thumb {
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        background: url(@/assets/icons/ui-blueprint-file-220px.png) center / 100%
+            100% no-repeat;
+    }
+
+    .info-thumb-icon {
+        width: 78%;
+        height: 78%;
+        display: block;
+    }
+
+    /* 缩略图正下方的缩略图文字：单行居中，超长省略 */
+    .info-thumb-caption {
+        max-width: 100%;
+        font-size: 0.8rem;
+        line-height: 1.2;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #d0d0d0;
+        text-shadow: 0 0 2px #00000060;
+        font-weight: 900;
+    }
+
+    /* 分区：标题行 + 内容，之间用细线隔开（对应游戏里的分区线） */
+    .info-section {
+        margin: 0;
+        padding-top: 8px;
+        border-top: 1px solid var(--wb-border-soft);
+    }
+
+    .info-section-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
+    }
+
+    .info-section-title {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--wb-text);
+    }
+
+    .info-section-meta {
+        font-size: 0.78rem;
+        color: var(--wb-text-dim);
+    }
+
+    /* 复制按钮顶到标题行最右 */
+    .info-copy {
+        margin-left: auto;
+        padding: 2px 12px;
+        white-space: nowrap;
+    }
+
+    .info-desc {
+        min-height: 3.2em;
+        max-height: 12em;
+        resize: vertical;
+        line-height: 1.4;
+    }
+
+    /* 代码分享：游戏里是「一段等宽文本」，这里保留可编辑但去掉输入框外观 */
+    .info-code .bp-code {
+        background: transparent;
+        border: 0;
+        border-left: 2px solid var(--wb-border);
+        border-radius: 0;
+        padding: 2px 6px;
+        font-size: 0.72rem;
+        line-height: 1.35;
+        color: var(--wb-text-dim);
+        resize: vertical;
+        min-height: 4.4em;
+        max-height: 30vh;
+
+        &:focus {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: var(--wb-accent);
+        }
+
+        &.drag-over {
+            background: #24384d;
+            border-color: #64a0dc;
+        }
+    }
+
+    .info-code-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: 4px;
+        margin-top: 6px;
+    }
+
+    /* 「选择文件」把 file input 铺满按钮当点击热区 */
+    .info-file-btn {
+        position: relative;
+        overflow: hidden;
+
+        input[type="file"] {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            cursor: pointer;
+        }
+    }
+
+    /* 复用底部面板的设施概览组件：标题字号跟其它分区标题对齐 */
+    .overview-header {
+        margin: 0 0 4px;
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--wb-text);
+    }
+
+    /* 创建版本号 / 创建时间：两列并排，窄了自动换行 */
+    .info-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+    }
+
+    .info-meta-item {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .info-meta-label {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--wb-text);
+        white-space: nowrap;
+    }
+
+    .info-meta-value {
+        font-size: 0.85rem;
+        color: var(--wb-text-dim);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 }
 
@@ -3242,6 +3554,8 @@ ul.operations > li.input-settings-li {
         "新属性": "新属性",
         "属性内容": "属性内容",
         "删除属性": "删除属性",
+        "代码分享": "代码分享",
+        "{count} 字节": "{count} 字节",
         "右键点击剔除": "右键点击建筑可剔除",
         "仅支持 .txt 文件": "仅支持 .txt 文件",
         "拖拽文件到此处打开": "拖拽文件到此处打开",
@@ -3352,6 +3666,8 @@ ul.operations > li.input-settings-li {
         "新属性": "New Property",
         "属性内容": "Property Value",
         "删除属性": "Delete Property",
+        "代码分享": "Share Code",
+        "{count} 字节": "{count} bytes",
         "右键点击剔除": "Right-click a building to remove it",
         "仅支持 .txt 文件": "Only .txt files are supported",
         "拖拽文件到此处打开": "Drop file here to open",

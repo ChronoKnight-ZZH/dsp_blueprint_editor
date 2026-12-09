@@ -1,7 +1,7 @@
 <template>
     <svg
         class="bp-icon"
-        :class="{ editable: props.editable }"
+        :class="{ editable: props.editable, bare: props.bare }"
         viewBox="-50 -50 100 100"
         xmlns="http://www.w3.org/2000/svg"
     >
@@ -188,6 +188,11 @@ const props = defineProps<{
     layoutId: number;
     icons?: number[];
     editable?: boolean;
+    /**
+     * 去掉图标自带的渐变底色，底图交给外层容器提供。
+     * 信息页的缩略图卡片要把游戏里的蓝图网格底图垫在图标下面，用的就是这个。
+     */
+    bare?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -210,6 +215,11 @@ watchEffect(async () => {
 <style>
 .bp-icon {
     background: linear-gradient(to right bottom, #5f9dfa, #547acf);
+
+    /* 底色交给外层容器时自身必须透明，否则会盖住容器背景 */
+    &.bare {
+        background: transparent;
+    }
 
     &.editable .icon-slot {
         cursor: pointer;
