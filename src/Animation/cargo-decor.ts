@@ -18,9 +18,16 @@ import {
 import { cargoArrowUrl } from "@/data/icons";
 
 import {
+    addCargoMotionAttributes,
     CARGO_MOTION_GLSL,
-    shareCargoMotionAttributes,
+    CARGO_TRACK_ATTRIBUTE,
+    copyCargoMotionAttributes,
+    enableCargoMotionLut,
+    markCargoMotionAttributesDirty,
 } from "./cargo-motion";
+
+import type { BufferAttribute } from "three";
+import type { CargoLutUniforms } from "./cargo-motion";
 
 /** 箭头着色：贴图是白色字形，颜色在这里相乘得到暖色箭头 */
 export const CARGO_ARROW_COLOR = 0xffa34a;
@@ -41,6 +48,8 @@ interface CargoDecorOptions {
     size: number;
     /** 与货物本体共享的 cargoMove uniform */
     cargoMoveUniform: { value: number };
+    /** 与货物本体共享的轨迹 LUT uniform */
+    cargoLutUniforms: CargoLutUniforms;
 }
 
 /**
@@ -60,26 +69,19 @@ function createEmptyTexture(): Texture {
     return texture;
 }
 
-/** 逐实例装饰数据：图标槽位（0 = 不显示） */
-function createIconGeometry(
-    source: BufferGeometry,
-    count: number
-): BufferGeometry {
+/** 图标装饰几何：顶面四边形 + 逐实例槽位 / 运动属性 */
+function createIconGeometry(count: number): BufferGeometry {
     const geometry = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     geometry.setAttribute(
         "aCargoIconSlot",
         new InstancedBufferAttribute(new Float32Array(count), 1)
     );
-    shareCargoMotionAttributes(source, geometry);
+    addCargoMotionAttributes(geometry, count);
     return geometry;
 }
 
-/** 逐实例装饰数据：每侧箭头数量（0..3，0 = 不显示） */
-function createArrowGeometry(
-    source: BufferGeometry,
-    count: number,
-    size: number
-): BufferGeometry {
+/** 箭头装饰几何：左右两侧各一个四边形 + 逐实例数量 / 运动属性 */
+function createArrowGeometry(count: number, size: number): BufferGeometry {
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
@@ -110,18 +112,65 @@ function createArrowGeometry(
         "aCargoArrows",
         new InstancedBufferAttribute(new Float32Array(count), 1)
     );
-    shareCargoMotionAttributes(source, geometry);
+    addCargoMotionAttributes(geometry, count);
     return geometry;
+}
+
+/**
+ * 把第 d 个可见装饰实例对齐到原始轨迹 `tracks[d]`。
+ *
+ * Stage 4 的压缩点：只有真正会显示的图标 / 箭头才进入装饰 InstancedMesh，
+ * 隐藏实例不再占用顶点着色器；同时把该轨迹的运动属性、实例矩阵复制过来，
+ * 装饰仍与货物本体逐帧完全一致（`cargoMove` 是共享 uniform）。
+ */
+function syncDecorInstances(
+    mesh: InstancedMesh,
+    sourceGeometry: BufferGeometry,
+    sourceMatrix: BufferAttribute,
+    tracks: readonly number[],
+    values: ArrayLike<number>,
+    valueAttribute: string
+): void {
+    mesh.count = tracks.length;
+
+    const targetMatrix = mesh.instanceMatrix.array as Float32Array;
+    const sourceArray = sourceMatrix.array as Float32Array;
+    const trackAttribute = mesh.geometry.getAttribute(
+        CARGO_TRACK_ATTRIBUTE
+    ) as InstancedBufferAttribute;
+    const trackArray = trackAttribute.array as Float32Array;
+    const valueAttributeRef = mesh.geometry.getAttribute(
+        valueAttribute
+    ) as InstancedBufferAttribute;
+    const valueArray = valueAttributeRef.array as Float32Array;
+
+    for (let d = 0; d < tracks.length; d++) {
+        const source = tracks[d];
+        const targetMatrixOffset = d * 16;
+        const sourceMatrixOffset = source * 16;
+        for (let k = 0; k < 16; k++) {
+            targetMatrix[targetMatrixOffset + k] =
+                sourceArray[sourceMatrixOffset + k];
+        }
+        trackArray[d] = source;
+        valueArray[d] = values[source];
+        copyCargoMotionAttributes(sourceGeometry, mesh.geometry, d, source);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+    trackAttribute.needsUpdate = true;
+    valueAttributeRef.needsUpdate = true;
+    markCargoMotionAttributesDirty(mesh.geometry);
 }
 
 /** 图标材质：MeshBasicMaterial + 共享运动 GLSL + 图集 UV 偏移 */
 class CargoIconMaterial extends MeshBasicMaterial {
     onBeforeCompile(
         parameters: WebGLProgramParametersWithUniforms,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         renderer: WebGLRenderer
     ) {
         const { layerHeight } = this.options;
+        enableCargoMotionLut(parameters, renderer);
 
         parameters.vertexShader = parameters.vertexShader
             .replace(
@@ -129,6 +178,7 @@ class CargoIconMaterial extends MeshBasicMaterial {
                 `#include <common>
 ${CARGO_MOTION_GLSL}
 attribute float aCargoIconSlot;
+attribute float aCargoTrack;
 uniform vec2 iCargoMapSize;
 varying float vCargoDecorVisible;`
             )
@@ -150,7 +200,7 @@ vCargoDecorVisible = step(0.5, aCargoIconSlot);
 
 mat3 cargoDecorPose;
 vec3 cargoDecorOffset;
-cargoMotionFrame(cargoMove, cargoDecorPose, cargoDecorOffset);
+cargoMotionFrame(cargoMove, aCargoTrack, cargoDecorPose, cargoDecorOffset);
 
 vec3 cargoDecorLocal = position * ${this.iconSize.toFixed(6)};
 // 顶层顶面高度 =（层数 - 0.5）× 层高：第 0 层中心在 0，向上累加。
@@ -178,6 +228,9 @@ if (vCargoDecorVisible < 0.5) discard;`
 
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
         parameters.uniforms.iCargoMapSize = this.mapSizeUniform;
+        parameters.uniforms.uCargoLut = this.cargoLutUniforms.texture;
+        parameters.uniforms.uCargoLutSize = this.cargoLutUniforms.size;
+        parameters.uniforms.uCargoLutReady = this.cargoLutUniforms.ready;
     }
 
     private readonly iconSize: number;
@@ -185,10 +238,7 @@ if (vCargoDecorVisible < 0.5) discard;`
         value: new Vector2(24, 24),
     };
 
-    constructor(
-        options: CargoDecorOptions,
-        private readonly cargoMoveUniform: { value: number }
-    ) {
+    constructor(options: CargoDecorOptions) {
         super({
             map: createEmptyTexture(),
             alphaTest: 0.5,
@@ -198,11 +248,15 @@ if (vCargoDecorVisible < 0.5) discard;`
             toneMapped: false,
         });
         this.options = options;
+        this.cargoMoveUniform = options.cargoMoveUniform;
+        this.cargoLutUniforms = options.cargoLutUniforms;
         this.iconSize =
             options.size * CARGO_ICON_SCALE;
     }
 
     private readonly options: CargoDecorOptions;
+    private readonly cargoMoveUniform: { value: number };
+    private readonly cargoLutUniforms: CargoLutUniforms;
 
     setIconMap(texture: Texture, width: number, height: number) {
         this.map = texture;
@@ -215,10 +269,10 @@ if (vCargoDecorVisible < 0.5) discard;`
 class CargoArrowMaterial extends MeshBasicMaterial {
     onBeforeCompile(
         parameters: WebGLProgramParametersWithUniforms,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         renderer: WebGLRenderer
     ) {
         const { layerHeight } = this.options;
+        enableCargoMotionLut(parameters, renderer);
 
         parameters.vertexShader = parameters.vertexShader
             .replace(
@@ -226,6 +280,7 @@ class CargoArrowMaterial extends MeshBasicMaterial {
                 `#include <common>
 ${CARGO_MOTION_GLSL}
 attribute float aCargoArrows;
+attribute float aCargoTrack;
 varying float vCargoArrowCount;
 varying float vCargoDecorVisible;`
             )
@@ -239,7 +294,7 @@ vCargoDecorVisible = step(0.5, aCargoArrows);
 float cargoSide = aCargoPath.w * ${layerHeight.toFixed(6)};
 mat3 cargoDecorPose;
 vec3 cargoDecorOffset;
-cargoMotionFrame(cargoMove, cargoDecorPose, cargoDecorOffset);
+cargoMotionFrame(cargoMove, aCargoTrack, cargoDecorPose, cargoDecorOffset);
 
 vec3 cargoDecorLocal = position;
 cargoDecorLocal.yz *= cargoSide;
@@ -281,12 +336,14 @@ diffuseColor *= cargoArrowSample;`
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
         parameters.uniforms.uCargoArrow2 = { value: this.textures[1] };
         parameters.uniforms.uCargoArrow3 = { value: this.textures[2] };
+        parameters.uniforms.uCargoLut = this.cargoLutUniforms.texture;
+        parameters.uniforms.uCargoLutSize = this.cargoLutUniforms.size;
+        parameters.uniforms.uCargoLutReady = this.cargoLutUniforms.ready;
     }
 
     constructor(
         private readonly textures: Texture[],
-        options: CargoDecorOptions,
-        private readonly cargoMoveUniform: { value: number }
+        options: CargoDecorOptions
     ) {
         super({
             map: textures[0],
@@ -298,9 +355,13 @@ diffuseColor *= cargoArrowSample;`
             toneMapped: false,
         });
         this.options = options;
+        this.cargoMoveUniform = options.cargoMoveUniform;
+        this.cargoLutUniforms = options.cargoLutUniforms;
     }
 
     private readonly options: CargoDecorOptions;
+    private readonly cargoMoveUniform: { value: number };
+    private readonly cargoLutUniforms: CargoLutUniforms;
 }
 
 /** 三张 inc-N 箭头贴图；全场景共享，避免每次重建蓝图都重新下载 */
@@ -372,24 +433,13 @@ export function disposeCargoArrowTextures(): void {
 /** 图标装饰网格：顶面贴图集图标，跟随货物姿态与堆叠高度 */
 export class CargoIconMesh extends InstancedMesh {
     readonly material: CargoIconMaterial;
-    private readonly slots: InstancedBufferAttribute;
 
-    constructor(
-        count: number,
-        source: BufferGeometry,
-        options: CargoDecorOptions
-    ) {
-        const geometry = createIconGeometry(source, count);
-        const material = new CargoIconMaterial(
-            options,
-            options.cargoMoveUniform
-        );
+    constructor(count: number, options: CargoDecorOptions) {
+        const geometry = createIconGeometry(count);
+        const material = new CargoIconMaterial(options);
         super(geometry, material, count);
 
         this.material = material;
-        this.slots = geometry.getAttribute(
-            "aCargoIconSlot"
-        ) as InstancedBufferAttribute;
         this.frustumCulled = false;
         this.count = 0;
     }
@@ -398,54 +448,55 @@ export class CargoIconMesh extends InstancedMesh {
         this.material.setIconMap(texture, width, height);
     }
 
-    setIconSlotAt(index: number, slot: number) {
-        (this.slots.array as Float32Array)[index] = slot;
-    }
-
-    getIconSlotAt(index: number): number {
-        return (this.slots.array as Float32Array)[index];
-    }
-
-    markDirty() {
-        this.slots.needsUpdate = true;
+    /** 按「仅可见图标」压缩后的顺序，同步运动属性 / 实例矩阵 / 图集槽位。 */
+    syncInstances(
+        sourceGeometry: BufferGeometry,
+        sourceMatrix: BufferAttribute,
+        tracks: readonly number[],
+        slots: ArrayLike<number>
+    ) {
+        syncDecorInstances(
+            this,
+            sourceGeometry,
+            sourceMatrix,
+            tracks,
+            slots,
+            "aCargoIconSlot"
+        );
     }
 }
 
 /** 箭头装饰网格：左右两侧各一张 inc-N 图片 */
 export class CargoArrowMesh extends InstancedMesh {
     readonly material: CargoArrowMaterial;
-    private readonly arrows: InstancedBufferAttribute;
 
-    constructor(
-        count: number,
-        source: BufferGeometry,
-        options: CargoDecorOptions
-    ) {
-        const geometry = createArrowGeometry(source, count, options.size);
+    constructor(count: number, options: CargoDecorOptions) {
+        const geometry = createArrowGeometry(count, options.size);
         const material = new CargoArrowMaterial(
             getCargoArrowTextures().textures,
-            options,
-            options.cargoMoveUniform
+            options
         );
         super(geometry, material, count);
 
         this.material = material;
-        this.arrows = geometry.getAttribute(
-            "aCargoArrows"
-        ) as InstancedBufferAttribute;
         this.frustumCulled = false;
         this.count = 0;
     }
 
-    setArrowsAt(index: number, arrows: number) {
-        (this.arrows.array as Float32Array)[index] = arrows;
-    }
-
-    getArrowsAt(index: number): number {
-        return (this.arrows.array as Float32Array)[index];
-    }
-
-    markDirty() {
-        this.arrows.needsUpdate = true;
+    /** 按「仅可见箭头」压缩后的顺序，同步运动属性 / 实例矩阵 / 每侧数量。 */
+    syncInstances(
+        sourceGeometry: BufferGeometry,
+        sourceMatrix: BufferAttribute,
+        tracks: readonly number[],
+        arrows: ArrayLike<number>
+    ) {
+        syncDecorInstances(
+            this,
+            sourceGeometry,
+            sourceMatrix,
+            tracks,
+            arrows,
+            "aCargoArrows"
+        );
     }
 }

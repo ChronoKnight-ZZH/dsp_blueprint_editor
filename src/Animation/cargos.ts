@@ -20,6 +20,9 @@ import {
 import {
     CARGO_MOTION_GLSL,
     CARGO_VERTICAL_TIP,
+    createCargoLutUniforms,
+    enableCargoMotionLut,
+    updateCargoLutTexture,
 } from "./cargo-motion";
 import { CargoArrowMesh, CargoIconMesh } from "./cargo-decor";
 import { INSERTER_BEAM_WIDTH } from "./inserter";
@@ -253,14 +256,15 @@ class CargoGeometry extends BufferGeometry {
 
 class CargoMaterial extends MeshLambertMaterial {
     cargoMoveUniform = { value: 0 };
+    readonly cargoLutUniforms = createCargoLutUniforms();
 
     // this overrides base class method
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     onBeforeCompile(
         parameters: WebGLProgramParametersWithUniforms,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         renderer: WebGLRenderer
     ) {
+        enableCargoMotionLut(parameters, renderer);
+
         parameters.vertexShader = parameters.vertexShader
             .replace(
                 "#include <common>",
@@ -276,9 +280,15 @@ varying float vCargoLayerV; // 层内归一化高度：0 = 层底，1 = 层顶`
                 `#include <beginnormal_vertex>
 // 统一运动采样：法线与顶点位置共用同一份姿态 / 路径偏移，
 // 每个主体顶点只执行一次曲线参数、切线与运输法线计算。
+// LUT 路径用实例下标取烘焙行；解析兜底用不到这个行号。
+#ifdef USE_CARGO_LUT
+float cargoLutRow = float(gl_InstanceID);
+#else
+float cargoLutRow = 0.0;
+#endif
 mat3 cargoPoseMatrix;
 vec3 cargoPathOffset;
-cargoMotionFrame(cargoMove, cargoPoseMatrix, cargoPathOffset);
+cargoMotionFrame(cargoMove, cargoLutRow, cargoPoseMatrix, cargoPathOffset);
 
 // 姿态旋转也要作用到法线：否则立方体倾斜了、光照还停在弦向上
 objectNormal = cargoPoseMatrix * objectNormal;`
@@ -341,6 +351,9 @@ if (vCargoLayerVisible < 0.5) {
             );
 
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
+        parameters.uniforms.uCargoLut = this.cargoLutUniforms.texture;
+        parameters.uniforms.uCargoLutSize = this.cargoLutUniforms.size;
+        parameters.uniforms.uCargoLutReady = this.cargoLutUniforms.ready;
     }
 }
 
@@ -429,7 +442,16 @@ export class Cargos extends InstancedMesh {
     /** 逐实例图标 ID（`finish()` 时统一换成图集槽位） */
     private readonly iconIds: Int32Array;
 
-    /** 顶面图标 / 左右箭头；与货物本体共享运动属性 */
+    /** 逐实例图集槽位（0 = 不显示）；按**轨迹下标**保存，供测试 / 调试读取 */
+    private readonly iconSlots: Int32Array;
+
+    /** 逐实例每侧箭头数量（0 = 不显示）；按**轨迹下标**保存 */
+    private readonly arrows: Uint8Array;
+
+    /**
+     * 顶面图标 / 左右箭头。`finish()` 会把不可见实例压缩掉，
+     * 因此装饰拥有自己的实例矩阵与运动属性，不再和本体共享整条缓冲。
+     */
     private readonly iconMesh: CargoIconMesh;
     private readonly arrowMesh: CargoArrowMesh;
 
@@ -452,25 +474,19 @@ export class Cargos extends InstancedMesh {
         super(new CargoGeometry(count), new CargoMaterial(), count);
         this.capacity = count;
         this.iconIds = new Int32Array(count);
+        this.iconSlots = new Int32Array(count);
+        this.arrows = new Uint8Array(count);
 
         const decorOptions = {
             layerHeight: CARGO_LAYER_HEIGHT,
             size: CARGO_SIZE,
             cargoMoveUniform: this.material.cargoMoveUniform,
+            cargoLutUniforms: this.material.cargoLutUniforms,
         };
-        this.iconMesh = new CargoIconMesh(
-            count,
-            this.geometry,
-            decorOptions
-        );
-        this.arrowMesh = new CargoArrowMesh(
-            count,
-            this.geometry,
-            decorOptions
-        );
-        // 三个 InstancedMesh 共用同一份实例矩阵与运动属性，装饰物不会慢一帧。
-        this.iconMesh.instanceMatrix = this.instanceMatrix;
-        this.arrowMesh.instanceMatrix = this.instanceMatrix;
+        this.iconMesh = new CargoIconMesh(count, decorOptions);
+        this.arrowMesh = new CargoArrowMesh(count, decorOptions);
+        // 装饰实例在 `finish()` 里按「只保留可见项」压缩，
+        // 实例矩阵与运动属性由各自动拷贝，不再整条共享。
         this.add(this.iconMesh, this.arrowMesh);
 
         // 顶点位置由顶点着色器根据 aCargoPath 决定，几何自带的 boundingSphere
@@ -563,12 +579,12 @@ export class Cargos extends InstancedMesh {
 
     /** 第 i 个货物在图集中的图标槽位（0 = 不显示；`finish()` 后有效） */
     getCargoIconSlotAt(i: number): number {
-        return this.iconMesh.getIconSlotAt(i);
+        return this.iconSlots[i];
     }
 
     /** 第 i 个货物每侧的箭头数量（0..MAX_CARGO_ARROWS_PER_SIDE） */
     getCargoArrowsAt(i: number): number {
-        return this.arrowMesh.getArrowsAt(i);
+        return this.arrows[i];
     }
 
     /**
@@ -746,7 +762,7 @@ export class Cargos extends InstancedMesh {
 
         // 图标只在 finish() 时统一换成图集槽位（此时图集已确定）
         this.iconIds[i] = appearance.icon;
-        this.arrowMesh.setArrowsAt(i, appearance.arrows);
+        this.arrows[i] = appearance.arrows;
 
         this.setCargoDistanceAt(i, track.distance);
         this.setCargoFadeAt(i, track.fadeIn ?? 0, track.fadeOut ?? 0);
@@ -810,21 +826,47 @@ export class Cargos extends InstancedMesh {
         this.geometry.cargoCurveControl2.needsUpdate = true;
         this.geometry.cargoCurveEnd.needsUpdate = true;
 
-        // 装饰网格与货物本体共用实例矩阵 / 运动属性，这里只裁 count 并上传
-        // 各自新增的逐实例属性（图标槽位、箭头数量）。
+        // Stage 4：装饰实例压缩。先把每条轨迹的图集槽位 / 箭头数量算好，
+        // 只把真正可见的轨迹收进装饰 InstancedMesh —— 隐藏实例不再进入
+        // 顶点着色器，也就不会为它们跑运动采样。
+        const iconTracks: number[] = [];
+        const arrowTracks: number[] = [];
         for (let i = 0; i < this.trackCount; i++) {
             const iconId = this.iconIds[i];
-            this.iconMesh.setIconSlotAt(
-                i,
+            const slot =
                 this.iconTexture !== undefined && iconId > 0
                     ? this.iconTexture.requestIcon(iconId)
-                    : 0
-            );
+                    : 0;
+            this.iconSlots[i] = slot;
+            if (slot > 0) iconTracks.push(i);
+            if (this.arrows[i] > 0) arrowTracks.push(i);
         }
-        this.iconMesh.count = this.trackCount;
-        this.arrowMesh.count = this.trackCount;
-        this.iconMesh.markDirty();
-        this.arrowMesh.markDirty();
+        this.iconMesh.syncInstances(
+            this.geometry,
+            this.instanceMatrix,
+            iconTracks,
+            this.iconSlots
+        );
+        this.arrowMesh.syncInstances(
+            this.geometry,
+            this.instanceMatrix,
+            arrowTracks,
+            this.arrows
+        );
+
+        // Stage 5：把逐顶点解析结果烘焙进纹理。WebGL2 下着色器改为查表，
+        // 轨迹过多 / WebGL1 时 `ready = 0`，自动回退到解析路径。
+        updateCargoLutTexture(this.material.cargoLutUniforms, {
+            count: this.trackCount,
+            path: this.geometry.cargoPath.array as Float32Array,
+            upStart: this.geometry.cargoUpStart.array as Float32Array,
+            upEnd: this.geometry.cargoUpEnd.array as Float32Array,
+            control1: this.geometry.cargoCurveControl1
+                .array as Float32Array,
+            control2: this.geometry.cargoCurveControl2
+                .array as Float32Array,
+            end: this.geometry.cargoCurveEnd.array as Float32Array,
+        });
     }
 
     /** 实际货物数量（`finish()` 之后的 `count` 同值，供 stats 使用） */
@@ -844,6 +886,9 @@ export class Cargos extends InstancedMesh {
         this.iconMesh.material.dispose();
         this.arrowMesh.geometry.dispose();
         this.arrowMesh.material.dispose();
+        // LUT 纹理由 Cargos 自己构建，也必须由它释放。
+        this.material.cargoLutUniforms.texture.value?.dispose();
+        this.material.cargoLutUniforms.texture.value = null;
         super.dispose();
     }
 

@@ -1,4 +1,18 @@
-import type { BufferGeometry } from "three";
+import {
+    ClampToEdgeWrapping,
+    DataTexture,
+    FloatType,
+    InstancedBufferAttribute,
+    NearestFilter,
+    RGBAFormat,
+    Vector2,
+    Vector3,
+} from "three";
+import type {
+    BufferGeometry,
+    WebGLProgramParametersWithUniforms,
+    WebGLRenderer,
+} from "three";
 
 /**
  * 单格竖直段两端「翻面」的交接点（`cargoMove` 单位，0..1）。
@@ -12,6 +26,37 @@ import type { BufferGeometry } from "three";
 export const CARGO_VERTICAL_TIP = 0.5;
 
 /**
+ * 曲线弧长采样段数。GLSL 与下方的 CPU 烘焙必须严格一致，
+ * 否则 LUT 与逐顶点解析两条路径会给出不同的轨迹。
+ */
+const CARGO_ARC_STEPS = 24;
+
+/** 运输标架采样段数。GLSL 与 CPU 烘焙必须一致。 */
+const CARGO_FRAME_STEPS = 12;
+
+/**
+ * 每条轨迹烘焙的采样区间数；采样点 = 区间数 + 1。
+ *
+ * 采样点越密，LUT 与逐顶点解析的差异越小；16 段足以让插值误差远低于
+ * 一个像素，同时把纹理显存控制在可接受范围。
+ */
+export const CARGO_LUT_SAMPLES = 16;
+
+/** 每个采样点占用的 RGBA texel 数：side / up / pathOffset 各一个。 */
+const CARGO_LUT_TEXELS_PER_SAMPLE = 3;
+
+/**
+ * LUT 纹理宽度上限。
+ *
+ * 总 texel 数 = 轨迹数 × 51，按 512 宽折行；高度上限 2048 覆盖 WebGL2
+ * 的保底纹理尺寸，避免在低端设备上创建失败。
+ */
+const CARGO_LUT_WIDTH = 512;
+
+/** LUT 元素上限（512 × 2048）。超过后退回逐顶点解析，不冒险申请超大纹理。 */
+const CARGO_LUT_MAX_TEXELS = CARGO_LUT_WIDTH * 2048;
+
+/**
  * 货物运动 GLSL：轨迹属性 + 位置 / 切线 / 姿态函数。
  *
  * `cargos.ts` 的货物本体、`cargo-decor.ts` 的图标与箭头都必须使用这一份，
@@ -19,6 +64,11 @@ export const CARGO_VERTICAL_TIP = 0.5;
  * `#include <common>` 之后，再按各自的几何偏移调用统一入口
  * `cargoMotionFrame()`：一次采样同时拿到姿态矩阵与路径偏移，避免上层
  * 各自重复反解曲线参数 / 运输法线。
+ *
+ * WebGL2 下可以由 `enableCargoMotionLut()` 打开 `USE_CARGO_LUT`：此时
+ * 姿态 / 路径偏移从 `Cargos` 构建期烘焙好的纹理里取，逐顶点不再跑
+ * 弧长反解与运输标架循环；纹理不可用（WebGL1 / 轨迹过多）时自动回退到
+ * 原来的逐顶点解析，两条路径的公式完全同源。
  */
 export const CARGO_MOTION_GLSL = `
 attribute vec4 aCargoPath;   // (段长, 抬升, 曲线开关, 堆叠层数)
@@ -30,9 +80,18 @@ attribute vec3 aCargoCurveEnd;
 attribute vec2 aCargoFade;
 uniform float cargoMove;
 
+#ifdef USE_CARGO_LUT
+uniform sampler2D uCargoLut;
+uniform vec2 uCargoLutSize;   // (width, height)
+uniform float uCargoLutReady; // 1 = 纹理可用
+#define CARGO_LUT_SAMPLES ${CARGO_LUT_SAMPLES.toFixed(1)}
+#define CARGO_LUT_SAMPLES_PER_TRACK ${(CARGO_LUT_SAMPLES + 1).toFixed(1)}
+#define CARGO_LUT_TEXELS_PER_SAMPLE ${CARGO_LUT_TEXELS_PER_SAMPLE.toFixed(1)}
+#endif
+
 // 不增加逐实例 Attribute：在着色器中采样弧长并反解 Bézier 参数。
-#define CARGO_ARC_STEPS 24
-#define CARGO_FRAME_STEPS 12
+#define CARGO_ARC_STEPS ${CARGO_ARC_STEPS}
+#define CARGO_FRAME_STEPS ${CARGO_FRAME_STEPS}
 
 vec3 cargoCurvePositionAt(float t) {
     float u = 1.0 - t;
@@ -208,9 +267,8 @@ vec3 cargoUpAt(float distanceProgress) {
     return cargoUpAtParameter(progress, cargoPathParameter(progress));
 }
 
-// 统一运动采样：一次求出曲线参数、切线、运输法线与姿态矩阵，
-// 并用同一姿态法线计算路径位置补偿。主体 / 图标 / 箭头都只调用这一个入口。
-void cargoMotionFrame(
+// 逐顶点解析版本：公式与改造前完全一致，作为 LUT 不可用时的兜底。
+void cargoMotionFrameAnalytic(
     float distanceProgress,
     out mat3 pose,
     out vec3 pathOffset
@@ -238,11 +296,76 @@ void cargoMotionFrame(
         : vec3(0.0, 0.0, -distanceProgress * aCargoPath.x);
 }
 
+#ifdef USE_CARGO_LUT
+// 线性索引 → 纹素。采样点按 track-major 连续排列，允许跨纹理行。
+vec4 cargoLutTexel(float index) {
+    float u = (mod(index, uCargoLutSize.x) + 0.5) / uCargoLutSize.x;
+    float v = (floor(index / uCargoLutSize.x) + 0.5) / uCargoLutSize.y;
+    return texture2D(uCargoLut, vec2(u, v));
+}
+
+// 纹理版本：两个相邻采样点插值，再正交化，得到与逐顶点解析同源的姿态。
+void cargoMotionFrameLut(
+    float distanceProgress,
+    float lutRow,
+    out mat3 pose,
+    out vec3 pathOffset
+) {
+    // sample 是 GLSL ES 3.00 保留字，不能做变量名。
+    float sampleAt = clamp(distanceProgress, 0.0, 1.0) * CARGO_LUT_SAMPLES;
+    float sample0 = floor(sampleAt);
+    float blend = sampleAt - sample0;
+    float sample1 = min(sample0 + 1.0, CARGO_LUT_SAMPLES);
+
+    float base0 = (lutRow * CARGO_LUT_SAMPLES_PER_TRACK + sample0)
+        * CARGO_LUT_TEXELS_PER_SAMPLE;
+    float base1 = (lutRow * CARGO_LUT_SAMPLES_PER_TRACK + sample1)
+        * CARGO_LUT_TEXELS_PER_SAMPLE;
+
+    vec3 side0 = cargoLutTexel(base0).xyz;
+    vec3 up0 = cargoLutTexel(base0 + 1.0).xyz;
+    vec3 offset0 = cargoLutTexel(base0 + 2.0).xyz;
+    vec3 side1 = cargoLutTexel(base1).xyz;
+    vec3 up1 = cargoLutTexel(base1 + 1.0).xyz;
+    vec3 offset1 = cargoLutTexel(base1 + 2.0).xyz;
+
+    vec3 side = normalize(mix(side0, side1, blend));
+    vec3 up = mix(up0, up1, blend);
+    up -= side * dot(up, side);
+    up = normalize(up);
+    vec3 forward = cross(up, side);
+    pose = mat3(side, up, -forward);
+    pathOffset = mix(offset0, offset1, blend);
+}
+#endif
+
+// 统一运动采样：一次求出曲线参数、切线、运输法线与姿态矩阵，
+// 并用同一姿态法线计算路径位置补偿。主体 / 图标 / 箭头都只调用这一个入口。
+// lutRow 只在 LUT 路径使用（主体 = gl_InstanceID，装饰 = aCargoTrack）。
+void cargoMotionFrame(
+    float distanceProgress,
+    float lutRow,
+    out mat3 pose,
+    out vec3 pathOffset
+) {
+#ifdef USE_CARGO_LUT
+    if (uCargoLutReady > 0.5) {
+        cargoMotionFrameLut(distanceProgress, lutRow, pose, pathOffset);
+        return;
+    }
+#endif
+    cargoMotionFrameAnalytic(distanceProgress, pose, pathOffset);
+}
+
 // 兼容旧调用：只取姿态矩阵时可直接复用统一入口。
 mat3 cargoPose(float distanceProgress) {
     mat3 pose;
     vec3 pathOffset;
-    cargoMotionFrame(distanceProgress, pose, pathOffset);
+#ifdef USE_CARGO_LUT
+    cargoMotionFrame(distanceProgress, float(gl_InstanceID), pose, pathOffset);
+#else
+    cargoMotionFrame(distanceProgress, 0.0, pose, pathOffset);
+#endif
     return pose;
 }
 
@@ -259,9 +382,9 @@ float cargoSizeScale() {
 /**
  * 货物运动相关的逐实例属性名。
  *
- * 图标 / 箭头使用独立 InstancedMesh，但直接**共享**货物本体的属性对象：
- * 同一条 BufferAttribute 只上传一次 GPU，`finish()` / 运行时写入也只需改
- * 一处，装饰物不会出现「慢一帧」的同步问题。
+ * 图标 / 箭头使用独立 InstancedMesh，`finish()` 时把可见实例对应的
+ * 运动属性复制到装饰几何上：装饰不再共享整条 BufferAttribute，
+ * 不可见实例（无图标 / 无箭头）也不会再跑顶点着色器。
  */
 export const CARGO_MOTION_ATTRIBUTES = [
     "aCargoPath",
@@ -273,20 +396,526 @@ export const CARGO_MOTION_ATTRIBUTES = [
     "aCargoFade",
 ] as const;
 
-/**
- * 把货物本体的运动属性挂到装饰几何上（共享同一个 BufferAttribute）。
- *
- * `instanceMatrix` 不在几何上：InstancedMesh 把它挂在**对象**上，
- * 装饰网格创建后由 `Cargos` 直接指向同一个 `instanceMatrix` 属性。
- */
+type CargoMotionAttributeName = (typeof CARGO_MOTION_ATTRIBUTES)[number];
 
-/** 把货物本体的运动属性挂到装饰几何上（共享同一个 BufferAttribute）。 */
-export function shareCargoMotionAttributes(
-    source: BufferGeometry,
-    target: BufferGeometry
+/** 每个运动属性的分量数（与 `CargoGeometry` 的构造保持一致）。 */
+const CARGO_MOTION_ATTRIBUTE_SIZES: Record<
+    CargoMotionAttributeName,
+    number
+> = {
+    aCargoPath: 4,
+    aCargoUpStart: 3,
+    aCargoUpEnd: 3,
+    aCargoCurveControl1: 3,
+    aCargoCurveControl2: 3,
+    aCargoCurveEnd: 3,
+    aCargoFade: 2,
+};
+
+/** 装饰实例 → 原始货物轨迹下标的映射属性（LUT 行号也复用它）。 */
+export const CARGO_TRACK_ATTRIBUTE = "aCargoTrack";
+
+/** 给装饰几何补一套独立的运动属性（容量 = 轨迹容量，实际绘制数由 count 裁）。 */
+export function addCargoMotionAttributes(
+    geometry: BufferGeometry,
+    count: number
 ): void {
     for (const name of CARGO_MOTION_ATTRIBUTES) {
-        const attribute = source.getAttribute(name);
-        if (attribute !== undefined) target.setAttribute(name, attribute);
+        const size = CARGO_MOTION_ATTRIBUTE_SIZES[name];
+        geometry.setAttribute(
+            name,
+            new InstancedBufferAttribute(new Float32Array(count * size), size)
+        );
     }
+    geometry.setAttribute(
+        CARGO_TRACK_ATTRIBUTE,
+        new InstancedBufferAttribute(new Float32Array(count), 1)
+    );
+}
+
+/** 把第 `sourceIndex` 条轨迹的运动属性复制到装饰几何的第 `targetIndex` 个实例。 */
+export function copyCargoMotionAttributes(
+    source: BufferGeometry,
+    target: BufferGeometry,
+    targetIndex: number,
+    sourceIndex: number
+): void {
+    for (const name of CARGO_MOTION_ATTRIBUTES) {
+        const from = source.getAttribute(name);
+        const to = target.getAttribute(name);
+        if (from === undefined || to === undefined) continue;
+        const size = to.itemSize;
+        const dst = targetIndex * size;
+        const src = sourceIndex * size;
+        for (let k = 0; k < size; k++) {
+            to.array[dst + k] = from.array[src + k];
+        }
+    }
+}
+
+/** 标记装饰几何上的运动属性需要重传。 */
+export function markCargoMotionAttributesDirty(
+    geometry: BufferGeometry
+): void {
+    for (const name of CARGO_MOTION_ATTRIBUTES) {
+        const attribute = geometry.getAttribute(name);
+        if (attribute !== undefined) attribute.needsUpdate = true;
+    }
+}
+
+/**
+ * 轨迹 LUT 的共享 uniform。
+ *
+ * 主体、图标、箭头三个材质都指向同一组 uniform 对象，`Cargos.finish()`
+ * 只重建一次纹理，三者天然同步。
+ */
+export interface CargoLutUniforms {
+    texture: { value: DataTexture | null };
+    size: { value: Vector2 };
+    ready: { value: number };
+}
+
+export function createCargoLutUniforms(): CargoLutUniforms {
+    return {
+        texture: { value: null },
+        size: { value: new Vector2(1, 1) },
+        ready: { value: 0 },
+    };
+}
+
+/**
+ * 只有 WebGL2 才启用 LUT：`gl_InstanceID` 是 GLSL 3.00 的内置变量，
+ * WebGL1 下没有等价物；`vertexTextures` 为 0 的设备也直接走解析路径。
+ */
+export function enableCargoMotionLut(
+    parameters: WebGLProgramParametersWithUniforms,
+    renderer: WebGLRenderer
+): void {
+    if (!renderer.capabilities.isWebGL2) return;
+    if (!renderer.capabilities.vertexTextures) return;
+    parameters.defines = {
+        ...parameters.defines,
+        USE_CARGO_LUT: "",
+    };
+}
+
+/** `updateCargoLutTexture()` 读取的轨迹源数据（全部是 `CargoGeometry` 的数组）。 */
+export interface CargoLutSource {
+    count: number;
+    /** stride 4：(段长, 抬升, 曲线模式, 堆叠层数) */
+    path: Float32Array;
+    upStart: Float32Array;
+    upEnd: Float32Array;
+    control1: Float32Array;
+    control2: Float32Array;
+    end: Float32Array;
+}
+
+const clamp01 = (value: number): number =>
+    value < 0 ? 0 : value > 1 ? 1 : value;
+
+const WORLD_UP = new Vector3(0, 1, 0);
+const WORLD_X = new Vector3(1, 0, 0);
+
+function copyArray3(target: Vector3, source: Float32Array, offset: number) {
+    target.set(source[offset], source[offset + 1], source[offset + 2]);
+}
+
+/**
+ * 逐顶点解析 GLSL 的 CPU 版本，只用于构建期烘焙 LUT。
+ *
+ * 这里的每个公式都必须与 `CARGO_MOTION_GLSL` 中的同名函数逐式对应：
+ * 一旦 GLSL 侧调整轨迹算法，这里要同步，否则 LUT 与兜底路径会分叉。
+ */
+class CargoTrackBake {
+    private readonly c1 = new Vector3();
+    private readonly c2 = new Vector3();
+    private readonly end = new Vector3();
+    private readonly d1 = new Vector3();
+    private readonly d2 = new Vector3();
+    private readonly upStart = new Vector3();
+    private readonly upEnd = new Vector3();
+
+    private readonly endTangent = new Vector3();
+    private readonly transportedEnd = new Vector3();
+    private readonly targetEnd = new Vector3();
+    private readonly tangent = new Vector3();
+    private readonly deriv = new Vector3();
+    private readonly prevTangent = new Vector3();
+    private readonly curTangent = new Vector3();
+    private readonly axis = new Vector3();
+    private readonly axisRot = new Vector3();
+    private readonly rollCross = new Vector3();
+    private readonly slerpA = new Vector3();
+    private readonly slerpB = new Vector3();
+    private readonly curvePosition = new Vector3();
+    private readonly chordPoint = new Vector3();
+    private readonly offset = new Vector3();
+    private readonly forward = new Vector3();
+    private readonly side = new Vector3();
+    private readonly up = new Vector3();
+
+    private readonly arcPositions = new Float64Array(
+        (CARGO_ARC_STEPS + 1) * 3
+    );
+    private readonly arcSegments = new Float64Array(CARGO_ARC_STEPS);
+    private arcLength = 0;
+    private cursorSegment = 1;
+    private cursorTravelled = 0;
+
+    private distance = 0;
+    private curve = false;
+    private vertical = false;
+
+    setTrack(source: CargoLutSource, index: number) {
+        copyArray3(this.c1, source.control1, index * 3);
+        copyArray3(this.c2, source.control2, index * 3);
+        copyArray3(this.end, source.end, index * 3);
+        copyArray3(this.upStart, source.upStart, index * 3);
+        copyArray3(this.upEnd, source.upEnd, index * 3);
+        if (this.upStart.lengthSq() > 0) this.upStart.normalize();
+        if (this.upEnd.lengthSq() > 0) this.upEnd.normalize();
+
+        this.d1.subVectors(this.c2, this.c1);
+        this.d2.subVectors(this.end, this.c2);
+
+        const path = index * 4;
+        this.distance = source.path[path];
+        const mode = source.path[path + 2];
+        this.curve = mode >= 0.5;
+        this.vertical = mode > 1.5;
+
+        this.cursorSegment = 1;
+        this.cursorTravelled = 0;
+        if (this.curve) {
+            this.buildArc();
+            if (!this.vertical) {
+                this.curveDerivativeAt(1, this.endTangent).normalize();
+                this.transportUp(1, this.transportedEnd);
+            }
+        }
+    }
+
+    sample(distanceProgress: number, out: Float32Array, offset: number) {
+        const progress = clamp01(distanceProgress);
+        const parameter = this.curve
+            ? this.parameterAtCursor(distanceProgress)
+            : 0;
+
+        if (this.curve) {
+            this.curveDerivativeAt(parameter, this.tangent).normalize();
+        } else {
+            this.tangent.set(0, 0, -1);
+        }
+        this.upAt(progress, parameter, this.up);
+
+        this.forward
+            .copy(this.tangent)
+            .addScaledVector(this.up, -this.tangent.dot(this.up));
+        if (this.forward.lengthSq() > 1e-8) this.forward.normalize();
+        else this.forward.set(0, 0, -1);
+
+        this.side.crossVectors(this.forward, this.up);
+        if (this.side.lengthSq() > 0) this.side.normalize();
+        this.up.crossVectors(this.side, this.forward);
+        if (this.up.lengthSq() > 0) this.up.normalize();
+
+        if (this.curve) {
+            // p + up * max(0, -dot(p - chord * along, up))
+            this.curvePositionAt(parameter, this.curvePosition);
+            const chordLen2 = Math.max(this.end.lengthSq(), 1e-8);
+            const along = this.curvePosition.dot(this.end) / chordLen2;
+            this.chordPoint.copy(this.end).multiplyScalar(along);
+            this.offset.copy(this.curvePosition).sub(this.chordPoint);
+            this.curvePosition.addScaledVector(
+                this.up,
+                Math.max(0, -this.offset.dot(this.up))
+            );
+        } else {
+            this.curvePosition.set(0, 0, -progress * this.distance);
+        }
+
+        out[offset] = this.side.x;
+        out[offset + 1] = this.side.y;
+        out[offset + 2] = this.side.z;
+        out[offset + 3] = this.up.x;
+        out[offset + 4] = this.up.y;
+        out[offset + 5] = this.up.z;
+        out[offset + 6] = this.curvePosition.x;
+        out[offset + 7] = this.curvePosition.y;
+        out[offset + 8] = this.curvePosition.z;
+    }
+
+    private buildArc() {
+        const positions = this.arcPositions;
+        this.curvePositionAt(0, this.curvePosition);
+        positions[0] = this.curvePosition.x;
+        positions[1] = this.curvePosition.y;
+        positions[2] = this.curvePosition.z;
+
+        let total = 0;
+        for (let i = 1; i <= CARGO_ARC_STEPS; i++) {
+            this.curvePositionAt(
+                i / CARGO_ARC_STEPS,
+                this.curvePosition
+            );
+            const current = i * 3;
+            const previous = current - 3;
+            const dx = this.curvePosition.x - positions[previous];
+            const dy = this.curvePosition.y - positions[previous + 1];
+            const dz = this.curvePosition.z - positions[previous + 2];
+            const segment = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            this.arcSegments[i - 1] = segment;
+            total += segment;
+            positions[current] = this.curvePosition.x;
+            positions[current + 1] = this.curvePosition.y;
+            positions[current + 2] = this.curvePosition.z;
+        }
+        this.arcLength = total;
+    }
+
+    /**
+     * 采样点按进度递增烘焙，游标只前进不后退：
+     * 把「每点从头扫 24 段」压成整条轨迹一次 O(24 + K)。
+     */
+    private parameterAtCursor(distanceProgress: number): number {
+        const target = clamp01(distanceProgress) * this.arcLength;
+        while (this.cursorSegment < CARGO_ARC_STEPS) {
+            const segment = this.arcSegments[this.cursorSegment - 1];
+            if (this.cursorTravelled + segment >= target) break;
+            this.cursorTravelled += segment;
+            this.cursorSegment += 1;
+        }
+        const segment = this.arcSegments[this.cursorSegment - 1];
+        const localT =
+            (target - this.cursorTravelled) / Math.max(segment, 1e-6);
+        const t0 = (this.cursorSegment - 1) / CARGO_ARC_STEPS;
+        const t1 = this.cursorSegment / CARGO_ARC_STEPS;
+        return t0 + (t1 - t0) * clamp01(localT);
+    }
+
+    private curvePositionAt(t: number, out: Vector3) {
+        const u = 1 - t;
+        return out
+            .copy(this.c1)
+            .multiplyScalar(3 * u * u * t)
+            .addScaledVector(this.c2, 3 * u * t * t)
+            .addScaledVector(this.end, t * t * t);
+    }
+
+    private curveDerivativeAt(t: number, out: Vector3) {
+        const u = 1 - t;
+        return out
+            .copy(this.c1)
+            .multiplyScalar(3 * u * u)
+            .addScaledVector(this.d1, 6 * u * t)
+            .addScaledVector(this.d2, 3 * t * t);
+    }
+
+    private upAt(progress: number, parameter: number, out: Vector3) {
+        if (this.vertical) {
+            const start = this.upStart;
+            const end = this.upEnd;
+            if (start.dot(end) > 0.9999) {
+                if (start.dot(WORLD_UP) > 0.9999) {
+                    out.copy(WORLD_UP);
+                } else if (progress < CARGO_VERTICAL_TIP) {
+                    this.slerp(
+                        start,
+                        WORLD_UP,
+                        progress / CARGO_VERTICAL_TIP,
+                        out
+                    );
+                } else {
+                    this.slerp(
+                        WORLD_UP,
+                        end,
+                        (progress - CARGO_VERTICAL_TIP) /
+                            (1 - CARGO_VERTICAL_TIP),
+                        out
+                    );
+                }
+            } else {
+                this.slerp(start, end, progress, out);
+            }
+        } else if (this.curve) {
+            this.transportFrameUp(progress, parameter, out);
+        } else {
+            out.copy(this.upStart);
+        }
+    }
+
+    private transportUp(targetT: number, out: Vector3) {
+        this.curveDerivativeAt(0, this.deriv).normalize();
+        this.prevTangent.copy(this.deriv);
+
+        out.copy(this.upStart);
+        out.addScaledVector(this.prevTangent, -out.dot(this.prevTangent));
+        if (out.lengthSq() < 1e-10) {
+            const fallback =
+                Math.abs(this.prevTangent.y) < 0.9 ? WORLD_UP : WORLD_X;
+            out.copy(fallback).addScaledVector(
+                this.prevTangent,
+                -fallback.dot(this.prevTangent)
+            );
+        }
+        out.normalize();
+
+        for (let i = 1; i <= CARGO_FRAME_STEPS; i++) {
+            const stepT = (targetT * i) / CARGO_FRAME_STEPS;
+            this.curveDerivativeAt(stepT, this.deriv).normalize();
+            this.curTangent.copy(this.deriv);
+
+            this.axis.crossVectors(this.prevTangent, this.curTangent);
+            const axisLength = this.axis.length();
+            const cosine = Math.min(
+                1,
+                Math.max(-1, this.prevTangent.dot(this.curTangent))
+            );
+            if (axisLength > 1e-5) {
+                this.axis.multiplyScalar(1 / axisLength);
+                this.rotateAroundAxis(
+                    out,
+                    this.axis,
+                    Math.atan2(axisLength, cosine)
+                );
+            }
+            out.addScaledVector(
+                this.curTangent,
+                -out.dot(this.curTangent)
+            );
+            out.normalize();
+            this.prevTangent.copy(this.curTangent);
+        }
+    }
+
+    private transportFrameUp(
+        progress: number,
+        parameter: number,
+        out: Vector3
+    ) {
+        // 这里复用的 tangent 必须在 transportUp 之前算好，后者会用其它临时向量。
+        this.curveDerivativeAt(parameter, this.tangent).normalize();
+        this.transportUp(parameter, out);
+
+        this.targetEnd
+            .copy(this.upEnd)
+            .addScaledVector(this.endTangent, -this.upEnd.dot(this.endTangent));
+        this.targetEnd.normalize();
+
+        this.rollCross.crossVectors(this.transportedEnd, this.targetEnd);
+        const roll = Math.atan2(
+            this.rollCross.dot(this.endTangent),
+            Math.min(
+                1,
+                Math.max(-1, this.transportedEnd.dot(this.targetEnd))
+            )
+        );
+        this.rotateAroundAxis(out, this.tangent, roll * progress);
+        out.addScaledVector(this.tangent, -out.dot(this.tangent));
+        out.normalize();
+    }
+
+    private slerp(a: Vector3, b: Vector3, t: number, out: Vector3) {
+        const dot = Math.min(1, Math.max(-1, a.dot(b)));
+        const angle = Math.acos(dot);
+        const sinAngle = Math.sin(angle);
+        if (sinAngle < 1e-5) {
+            out.copy(a).lerp(b, t);
+            if (out.lengthSq() > 0) out.normalize();
+            return;
+        }
+        this.slerpA.copy(a).multiplyScalar(Math.sin((1 - t) * angle));
+        this.slerpB.copy(b).multiplyScalar(Math.sin(t * angle));
+        out.copy(this.slerpA)
+            .add(this.slerpB)
+            .multiplyScalar(1 / sinAngle);
+        if (out.lengthSq() > 0) out.normalize();
+    }
+
+    private rotateAroundAxis(v: Vector3, axis: Vector3, angle: number) {
+        this.axisRot.crossVectors(axis, v);
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        const dot = axis.dot(v);
+        v.multiplyScalar(c)
+            .addScaledVector(this.axisRot, s)
+            .addScaledVector(axis, dot * (1 - c));
+    }
+}
+
+/** 烘焙时的复用缓冲，避免逐采样点分配。 */
+const LUT_SAMPLE = new Float32Array(9);
+const LUT_BAKE = new CargoTrackBake();
+
+/**
+ * 用当前轨迹属性重建 LUT 纹理。
+ *
+ * 轨迹数超过上限时把 `ready` 置 0：着色器会回退到逐顶点解析，
+ * 旧的纹理立即释放，不会在编辑过程中留下显存泄漏。
+ */
+export function updateCargoLutTexture(
+    uniforms: CargoLutUniforms,
+    source: CargoLutSource
+): void {
+    const texelsPerTrack =
+        (CARGO_LUT_SAMPLES + 1) * CARGO_LUT_TEXELS_PER_SAMPLE;
+    const totalTexels = source.count * texelsPerTrack;
+    const previous = uniforms.texture.value;
+
+    if (source.count <= 0 || totalTexels > CARGO_LUT_MAX_TEXELS) {
+        uniforms.ready.value = 0;
+        if (previous !== null) {
+            uniforms.texture.value = null;
+            previous.dispose();
+        }
+        return;
+    }
+
+    const width = Math.min(CARGO_LUT_WIDTH, totalTexels);
+    const height = Math.ceil(totalTexels / width);
+    const data = new Float32Array(width * height * 4);
+
+    for (let track = 0; track < source.count; track++) {
+        LUT_BAKE.setTrack(source, track);
+        let texel = track * texelsPerTrack;
+        for (let sample = 0; sample <= CARGO_LUT_SAMPLES; sample++) {
+            LUT_BAKE.sample(
+                sample / CARGO_LUT_SAMPLES,
+                LUT_SAMPLE,
+                0
+            );
+            const base = texel * 4;
+            data[base] = LUT_SAMPLE[0];
+            data[base + 1] = LUT_SAMPLE[1];
+            data[base + 2] = LUT_SAMPLE[2];
+            data[base + 4] = LUT_SAMPLE[3];
+            data[base + 5] = LUT_SAMPLE[4];
+            data[base + 6] = LUT_SAMPLE[5];
+            data[base + 8] = LUT_SAMPLE[6];
+            data[base + 9] = LUT_SAMPLE[7];
+            data[base + 10] = LUT_SAMPLE[8];
+            texel += CARGO_LUT_TEXELS_PER_SAMPLE;
+        }
+    }
+
+    const texture = new DataTexture(
+        data,
+        width,
+        height,
+        RGBAFormat,
+        FloatType
+    );
+    texture.minFilter = NearestFilter;
+    texture.magFilter = NearestFilter;
+    texture.wrapS = ClampToEdgeWrapping;
+    texture.wrapT = ClampToEdgeWrapping;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+
+    uniforms.texture.value = texture;
+    uniforms.size.value.set(width, height);
+    uniforms.ready.value = 1;
+
+    if (previous !== null) previous.dispose();
 }
