@@ -42,23 +42,11 @@
                 ></div>
             </div>
             <div v-if="activeTab === 'info'" class="info-panel">
-                <!-- 顶部：左侧字段区（缩略图文字 / 图标布局 / 作者 / 版本）+ 右侧缩略图卡片 -->
+                <!-- 顶部：左侧字段区（图标布局 / 缩略图文字）+ 右侧缩略图卡片 + 下方作者 / 版本 / 新建属性 -->
                 <section class="info-head">
                     <div class="info-fields">
                         <div class="info-field-row">
                             <div class="info-field">
-                                <label for="shortDesc">{{
-                                    t("缩略图文字")
-                                }}</label>
-                                <input
-                                    type="text"
-                                    id="shortDesc"
-                                    :disabled="!data"
-                                    :value="data?.header.shortDesc"
-                                    @input="e => data!.header.shortDesc = (e.target as HTMLInputElement).value"
-                                />
-                            </div>
-                            <div class="info-field info-field-narrow">
                                 <label for="iconLayout">{{
                                     t("图标布局")
                                 }}</label>
@@ -79,37 +67,20 @@
                         </div>
                         <div class="info-field-row">
                             <div class="info-field">
-                                <label for="author">{{ t("作者") }}</label>
+                                <label for="shortDesc">{{
+                                    t("缩略图文字")
+                                }}</label>
                                 <input
                                     type="text"
-                                    id="author"
+                                    id="shortDesc"
                                     :disabled="!data"
-                                    :value="data?.header.author"
-                                    @input="e => data!.header.author = (e.target as HTMLInputElement).value"
+                                    :value="data?.header.shortDesc"
+                                    @input="e => data!.header.shortDesc = (e.target as HTMLInputElement).value"
                                 />
                             </div>
-                            <div class="info-field info-field-narrow">
-                                <label for="bpVersion">{{ t("版本") }}</label>
-                                <input
-                                    type="text"
-                                    id="bpVersion"
-                                    :disabled="!data"
-                                    :value="data?.header.blueprintVersion"
-                                    @input="e => data!.header.blueprintVersion = (e.target as HTMLInputElement).value"
-                                />
-                            </div>
-                            <button
-                                type="button"
-                                class="prop-add"
-                                :title="t('新建属性')"
-                                :disabled="!data"
-                                @click="addProperty"
-                            >
-                                {{ t("新建属性") }}
-                            </button>
                         </div>
                     </div>
-                    <!-- 缩略图卡片：底图是游戏里的蓝图网格，图标叠在中间 -->
+                    <!-- 缩略图卡片：底图是游戏里的蓝图网格，图标叠在中间，文字压在底部 -->
                     <div class="info-thumb-col">
                         <div class="info-thumb">
                             <BlueprintIcon
@@ -120,13 +91,44 @@
                                 editable
                                 @edit="editHeaderIcon"
                             />
+                            <div
+                                class="info-thumb-caption"
+                                :title="data?.header.shortDesc"
+                            >
+                                {{ data?.header.shortDesc }}
+                            </div>
                         </div>
-                        <div
-                            class="info-thumb-caption"
-                            :title="data?.header.shortDesc"
+                    </div>
+                    <div class="info-meta-row">
+                        <div class="info-field">
+                            <label for="author">{{ t("作者") }}</label>
+                            <input
+                                type="text"
+                                id="author"
+                                :disabled="!data"
+                                :value="data?.header.author"
+                                @input="e => data!.header.author = (e.target as HTMLInputElement).value"
+                            />
+                        </div>
+                        <div class="info-field">
+                            <label for="bpVersion">{{ t("版本") }}</label>
+                            <input
+                                type="text"
+                                id="bpVersion"
+                                :disabled="!data"
+                                :value="data?.header.blueprintVersion"
+                                @input="e => data!.header.blueprintVersion = (e.target as HTMLInputElement).value"
+                            />
+                        </div>
+                        <button
+                            type="button"
+                            class="prop-add"
+                            :title="t('新建属性')"
+                            :disabled="!data"
+                            @click="addProperty"
                         >
-                            {{ data?.header.shortDesc }}
-                        </div>
+                            {{ t("新建属性") }}
+                        </button>
                     </div>
                     <IconPickerModal
                         ref="iconPickerModal"
@@ -2254,51 +2256,61 @@ body {
     flex-direction: column;
     gap: 10px;
 
-    /* 顶部：左侧字段区 + 右侧缩略图卡片 */
+    /* 顶部：左侧字段区 + 右侧缩略图；作者 / 版本 / 新建属性在下方同一行 */
     .info-head {
-        display: flex;
-        align-items: flex-start;
-        gap: 10px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(88px, 18%, 120px);
+        grid-template-areas:
+            "fields thumb"
+            "meta meta";
+        align-items: start;
+        gap: 8px 12px;
     }
 
     .info-fields {
-        flex: 1 1 auto;
+        grid-area: fields;
         min-width: 0;
         display: flex;
         flex-direction: column;
         gap: 8px;
     }
 
-    /* 窄侧栏放不下三件东西时，「新建属性」换行独占一行（右对齐） */
     .info-field-row {
         display: flex;
-        flex-wrap: wrap;
         align-items: flex-end;
         gap: 6px;
     }
 
     .info-field {
-        /* basis 归零，宽列按 grow 比例吃掉剩余空间，
-           否则宽列会按内容宽度独占一行、窄列被挤到下一行 */
         flex: 1 1 0;
-        min-width: 40px;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         gap: 3px;
     }
 
-    /* 右列（图标布局 / 版本）比左列窄，对应游戏里一宽一窄的两列排版 */
-    .info-field-narrow {
-        flex: 0.55 1 0;
-        max-width: 110px;
+    /* 作者 / 版本 / 新建属性同一行，按钮宽度与缩略图列一致，落在缩略图下方 */
+    .info-meta-row {
+        grid-area: meta;
+        display: grid;
+        grid-template-columns:
+            minmax(0, 1.4fr) minmax(0, 1fr)
+            clamp(88px, 18%, 120px);
+        align-items: end;
+        gap: 8px;
+        min-width: 0;
     }
 
-    /* 「新建属性」跟作者/版本同排，窄侧栏里要收紧字号与内边距；
-       放不下换行独占一行时靠右对齐 */
+    .info-meta-row .info-field {
+        min-width: 0;
+    }
+
     .prop-add {
-        margin-left: auto;
-        font-size: 0.8rem;
-        padding: 2px 6px;
+        white-space: nowrap;
+    }
+
+    .info-meta-row .prop-add {
+        width: 100%;
     }
 
     label {
@@ -2310,17 +2322,17 @@ body {
         text-overflow: ellipsis;
     }
 
-    /* 缩略图卡片：底图是 220×220 的蓝图网格，随侧栏宽度缩放（最大 220） */
+    /* 缩略图卡片：底图是 220×220 的蓝图网格，随侧栏宽度缩放（最大 120） */
     .info-thumb-col {
-        flex: none;
-        width: clamp(88px, 30%, 220px);
+        grid-area: thumb;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 4px;
     }
 
     .info-thumb {
+        position: relative;
         width: 100%;
         aspect-ratio: 1 / 1;
         display: flex;
@@ -2337,18 +2349,23 @@ body {
         display: block;
     }
 
-    /* 缩略图正下方的缩略图文字：单行居中，超长省略 */
+    /* 缩略图文字压在缩略图底部居中，不再占独立一行 */
     .info-thumb-caption {
-        max-width: 100%;
+        position: absolute;
+        bottom: 6%;
+        left: 50%;
+        max-width: 86%;
         font-size: 0.8rem;
         line-height: 1.2;
         text-align: center;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        color: #d0d0d0;
-        text-shadow: 0 0 2px #00000060;
+        color: #e8e8e8;
+        text-shadow: 0 1px 3px #000000b0;
         font-weight: 900;
+        transform: translateX(-50%);
+        pointer-events: none;
     }
 
     /* 分区：标题行 + 内容，之间用细线隔开（对应游戏里的分区线） */
