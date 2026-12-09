@@ -39,6 +39,18 @@ export const GLOBAL_CARGO_STACK = 4;
 export const GLOBAL_CARGO_ARROWS = 3;
 
 /**
+ * 货物外观主开关关闭时的兜底外观：单层、无侧边箭头。
+ *
+ * 主开关是 `config/persistence.config.js` 的 `cargoAppearance`（web / lib 各一份），
+ * 关闭后 `buildBuildings` 不再查材质表，并把本配置作为所有货物的外观，
+ * 因此堆叠层数与侧边箭头也随主开关一起关闭；颜色 / 图标 / 材质仍走默认值。
+ */
+export const PLAIN_CARGO_APPEARANCE: CargoAppearanceConfig = {
+    stack: 1,
+    arrows: 0,
+};
+
+/**
  * 默认货物颜色。
  *
  * 与 `cargos.ts` 导出的 `CARGO_COLOR` 保持同值（0xf5e6c8）。

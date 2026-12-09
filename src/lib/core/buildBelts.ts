@@ -38,7 +38,12 @@ export function buildBelts(
     belts: BlueprintBuilding[],
     cargosMesh: Cargos,
     modelRef: BuildingModelRef[],
-    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>
+    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>,
+    /**
+     * 外观主开关关闭时的兜底外观（`PLAIN_CARGO_APPEARANCE`）：
+     * 主开关一并关掉堆叠与侧边箭头，由这里传给每条轨迹。
+     */
+    fallbackAppearance?: CargoAppearanceConfig
 ): Object3D[] {
     const objects: Object3D[] = [];
 
@@ -524,8 +529,9 @@ export function buildBelts(
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
                     fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
                     lift: BELT_CARGO_LIFT,
-                    // 外观：映射命中才传，未命中为 undefined → addTrack 回退默认
-                    appearance: appearanceMap?.get(edge.source),
+                    // 外观：映射命中优先，主开关关闭时用兜底（单层、无箭头）
+                    appearance:
+                        appearanceMap?.get(edge.source) ?? fallbackAppearance,
                 });
             }
 

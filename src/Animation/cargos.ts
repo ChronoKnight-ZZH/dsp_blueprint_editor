@@ -59,6 +59,14 @@ export const CARGO_FADE = 0.06;
 export const CARGO_GAP = 0.02;
 
 /**
+ * 视锥包围球的额外余量（世界单位）。
+ *
+ * 覆盖曲线弧度、垂直抬升、堆叠高度等零星外扩，避免球体算得过紧后
+ * 在画面边缘把整批货物错误剔除。
+ */
+const CARGO_BOUNDS_MARGIN = CARGO_SIZE * 0.5;
+
+/**
  * 货物中心相对「承托面顶面」的抬升（世界单位）= 单层半高 + 视觉间隙。
  *
  * 第 0 层几何中心在实例原点，所以这里只按一层的高度计算；堆叠层数增加时
@@ -404,6 +412,9 @@ export class Cargos extends InstancedMesh {
     /** 构造时给的容量上限；`addTrack` 超出直接报错，避免静默丢货物 */
     private readonly capacity: number;
 
+    /** 所有轨迹里最长的滑行距离（`addTrack.distance` 的最大值），`finish()` 用它扩包围球 */
+    private maxTrackLength = 0;
+
     /** 已写入的轨迹数（`finish()` 用它裁 `count`） */
     private trackCount = 0;
 
@@ -457,10 +468,10 @@ export class Cargos extends InstancedMesh {
         this.arrowMesh.instanceMatrix = this.instanceMatrix;
         this.add(this.iconMesh, this.arrowMesh);
 
-        // 顶点位置由顶点着色器根据 aCargoPath 决定，Three.js 的默认视锥剔除
-        // 只认几何 boundingSphere，会误判。整批货物要么全画要么全不画，
-        // 场景规模由调用方控制（容量按建筑数预留），这里统一关掉剔除。
-        this.frustumCulled = false;
+        // 顶点位置由顶点着色器根据 aCargoPath 决定，几何自带的 boundingSphere
+        // 只覆盖实例原点附近的静态盒体。这里保持剔除开启，由 `finish()`
+        // 按「所有实例的静态包围球 + 最大运动范围」手动算一个 per-mesh 包围球。
+        this.frustumCulled = true;
     }
 
     /**
@@ -735,6 +746,9 @@ export class Cargos extends InstancedMesh {
         this.setCargoDistanceAt(i, track.distance);
         this.setCargoFadeAt(i, track.fadeIn ?? 0, track.fadeOut ?? 0);
         this.setCargoLiftAt(i, track.lift ?? 0);
+        if (track.distance > this.maxTrackLength) {
+            this.maxTrackLength = track.distance;
+        }
 
         this.trackCount += 1;
     }
@@ -757,6 +771,7 @@ export class Cargos extends InstancedMesh {
      */
     beginBuild(): void {
         this.trackCount = 0;
+        this.maxTrackLength = 0;
     }
 
     /**
@@ -766,6 +781,20 @@ export class Cargos extends InstancedMesh {
      */
     finish(): void {
         this.count = this.trackCount;
+
+        // 视锥剔除用的 per-mesh 包围球（不是 per-instance）：
+        // 先并集所有实例的静态盒体（含实例矩阵给出的世界位置），
+        // 再把半径扩到「最大轨迹长度 + 货物尺寸 + 余量」。
+        // 货物位移发生在顶点着色器里，geometry.boundingSphere 感知不到，
+        // 不扩就会在画面边缘把整批货物错误剔除。
+        if (this.trackCount > 0) {
+            this.computeBoundingSphere();
+            if (this.boundingSphere !== null) {
+                this.boundingSphere.radius +=
+                    this.maxTrackLength + CARGO_SIZE + CARGO_BOUNDS_MARGIN;
+            }
+        }
+
         this.instanceMatrix.needsUpdate = true;
         if (this.instanceColor !== null) this.instanceColor.needsUpdate = true;
         this.geometry.cargoPath.needsUpdate = true;

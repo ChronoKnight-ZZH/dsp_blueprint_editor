@@ -23,6 +23,9 @@ module.exports = {
      * 货物外观：Web 端与发布库都默认**开启**。
      * 传送带起点有 `iconId` 且材质表命中时，货物按物品配色 / 材质 / 图标渲染；
      * 未命中或关闭开关时回退默认外观。
+     *
+     * 关闭时**同时关闭**堆叠与两侧箭头（货物退化为单层、无侧边箭头），
+     * 对应 `PLAIN_CARGO_APPEARANCE`（见 `src/Animation/cargo-config.ts`）。
      */
     cargoAppearance: {
         web: true,

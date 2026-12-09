@@ -35,7 +35,12 @@ export function buildInserters(
     inserters: BlueprintBuilding[],
     cargosMesh: Cargos,
     modelRef: BuildingModelRef[],
-    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>
+    appearanceMap?: ReadonlyMap<number, CargoAppearanceConfig>,
+    /**
+     * 外观主开关关闭时的兜底外观（`PLAIN_CARGO_APPEARANCE`）：
+     * 主开关一并关掉堆叠与侧边箭头，由这里传给每条轨迹。
+     */
+    fallbackAppearance?: CargoAppearanceConfig
 ): [Inserters, InserterSupports, InstancedMesh] {
     // 横梁抬升 / 臂端外延与内缩取自 `@/Animation/inserter`，
     // 编辑器幽灵预览复用同一组常量（改一处两边同步）
@@ -129,10 +134,8 @@ export function buildInserters(
             // 分拣器是单件抓放：抓取点淡入、投放点淡出
             fadeIn: INSERTER_CARGO_FADE,
             fadeOut: INSERTER_CARGO_FADE,
-            // 外观：映射命中才传，未命中为 undefined → addTrack 回退默认
-            // 当前 buildCargoAppearanceMap 只遍历 belts，inserters 的 index
-            // 不会命中，行为等价于未开启；为分拣器也走外观系统预留了口子
-            appearance: appearanceMap?.get(b.index),
+            // 外观：映射命中优先，主开关关闭时用兜底（单层、无箭头）
+            appearance: appearanceMap?.get(b.index) ?? fallbackAppearance,
         });
 
         // ② 横梁：抬高 + 沿局部 Z 缩放 + 前推半梁长

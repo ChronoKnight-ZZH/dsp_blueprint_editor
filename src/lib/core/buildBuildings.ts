@@ -14,6 +14,7 @@ import { IconSubscript } from "@/icon/iconSubscript";
 import type { TextStyle } from "@/icon/iconSubscript";
 import { Cargos } from "@/Animation/cargos";
 import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
+import { PLAIN_CARGO_APPEARANCE } from "@/Animation/cargo-config";
 import { CARGO_MATERIAL_MAP } from "@/data/cargoMaterialsData";
 import type { CargoMaterialData } from "@/data/types";
 import { buildingMeta, noIconBuildings } from "@/data/building";
@@ -720,7 +721,7 @@ export function buildBuildings(
     cargosMesh.setIconTexture(iconTexture);
 
     // 外观映射：开关关闭时显式 undefined，buildBelts / buildInserters
-    // 收到 undefined 后不会往 addTrack 传 appearance → 全部走默认外观。
+    // 收到 undefined 后改传兜底外观（单层、无侧边箭头），而不是回退默认堆叠。
     // 优先级：调用方选项 > 构建期全局开关 > 默认开启；用 ?? 兜底，
     // 避免显式 false 被 || 吃掉（经验 100005918）。
     const enableCargoAppearance =
@@ -728,6 +729,10 @@ export function buildBuildings(
     const cargoAppearanceMap = enableCargoAppearance
         ? buildCargoAppearanceMap(resolveCargoTypes(buildings))
         : undefined;
+    // 主开关一并控制堆叠与侧边箭头：关闭时所有货物退化为单层、无箭头。
+    const cargoAppearanceFallback = enableCargoAppearance
+        ? undefined
+        : PLAIN_CARGO_APPEARANCE;
 
     // 其他建筑（元数据盒或 GLB）
     const buildBoxes = (boxes: BlueprintBuilding[]) => {
@@ -971,7 +976,8 @@ export function buildBuildings(
             belts,
             cargosMesh,
             modelRef,
-            cargoAppearanceMap
+            cargoAppearanceMap,
+            cargoAppearanceFallback
         );
         transportObjects.push(...beltObjects);
         meshes.push(...beltObjects);
@@ -986,7 +992,8 @@ export function buildBuildings(
             inserters,
             cargosMesh,
             modelRef,
-            cargoAppearanceMap
+            cargoAppearanceMap,
+            cargoAppearanceFallback
         );
         insertersMesh = beam;
         transportObjects.push(beam, ...parts);
@@ -1253,6 +1260,10 @@ function rebuildTransportLayer(
     const cargoAppearanceMap = layers.enableCargoAppearance
         ? buildCargoAppearanceMap(resolveCargoTypes(buildings))
         : undefined;
+    // 与首次构建同源：主开关关闭时堆叠 / 箭头一并关闭
+    const cargoAppearanceFallback = layers.enableCargoAppearance
+        ? undefined
+        : PLAIN_CARGO_APPEARANCE;
 
     // 传送带层自己的 modelRef 直接按新下标重写，不依赖盒层引用
     const modelRef = new Array<BuildingModelRef>(buildings.length);
@@ -1264,7 +1275,8 @@ function rebuildTransportLayer(
                 belts,
                 cargos,
                 modelRef,
-                cargoAppearanceMap
+                cargoAppearanceMap,
+                cargoAppearanceFallback
             )
         );
     }
@@ -1276,7 +1288,8 @@ function rebuildTransportLayer(
             inserters,
             cargos,
             modelRef,
-            cargoAppearanceMap
+            cargoAppearanceMap,
+            cargoAppearanceFallback
         );
         insertersMesh = beam;
         objects.push(beam, ...parts);
