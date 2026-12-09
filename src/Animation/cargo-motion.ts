@@ -16,8 +16,9 @@ export const CARGO_VERTICAL_TIP = 0.5;
  *
  * `cargos.ts` 的货物本体、`cargo-decor.ts` 的图标与箭头都必须使用这一份，
  * 保证三者的位置、朝向、淡入淡出严格同步。使用方只需把它插到
- * `#include <common>` 之后，再按各自的几何偏移调用 `cargoPose()` /
- * `cargoPathPosition()`。
+ * `#include <common>` 之后，再按各自的几何偏移调用统一入口
+ * `cargoMotionFrame()`：一次采样同时拿到姿态矩阵与路径偏移，避免上层
+ * 各自重复反解曲线参数 / 运输法线。
  */
 export const CARGO_MOTION_GLSL = `
 attribute vec4 aCargoPath;   // (段长, 抬升, 曲线开关, 堆叠层数)
@@ -84,21 +85,31 @@ float cargoPathParameter(float distanceProgress) {
     return aCargoPath.z < 0.5 ? distanceProgress : cargoCurveParameter(distanceProgress);
 }
 
-vec3 cargoPathTangent(float distanceProgress) {
-    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -1.0);
-    vec3 tangent = cargoCurveDerivativeAt(cargoPathParameter(distanceProgress));
+// 由已反解出的 Bézier 参数求单位切线，供统一入口复用，避免重复反解。
+vec3 cargoTangentAtParameter(float parameter) {
+    vec3 tangent = cargoCurveDerivativeAt(parameter);
     float tangentLength = length(tangent);
     return tangentLength > 1e-5 ? tangent / tangentLength : normalize(aCargoCurveEnd);
 }
 
+vec3 cargoPathTangent(float distanceProgress) {
+    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -1.0);
+    return cargoTangentAtParameter(cargoPathParameter(distanceProgress));
+}
+
 // 曲线中心位置；只保留小幅单侧补偿，修正轻微穿面误差。
-vec3 cargoPathPosition(float distanceProgress, vec3 up) {
-    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -distanceProgress * aCargoPath.x);
-    vec3 p = cargoCurvePositionAt(cargoPathParameter(distanceProgress));
+// 参数版本供统一入口复用，避免再次反解弧长。
+vec3 cargoCurvePathPositionAt(float parameter, vec3 up) {
+    vec3 p = cargoCurvePositionAt(parameter);
     vec3 chord = aCargoCurveEnd;
     float chordLen2 = max(dot(chord, chord), 1e-8);
     vec3 offset = p - chord * (dot(p, chord) / chordLen2);
     return p + up * max(0.0, -dot(offset, up));
+}
+
+vec3 cargoPathPosition(float distanceProgress, vec3 up) {
+    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -distanceProgress * aCargoPath.x);
+    return cargoCurvePathPositionAt(cargoPathParameter(distanceProgress), up);
 }
 
 float cargoPathAlong(float distanceProgress) {
@@ -168,34 +179,71 @@ vec3 cargoTransportFrameUp(float distanceProgress, float parameter) {
 }
 
 // 普通坡段使用平行运输标架；竖直堆叠段保留原有翻面语义。
-vec3 cargoUpAt(float distanceProgress) {
-    float progress = cargoPathAlong(distanceProgress);
+// parameter 由调用方一次反解后传入，避免上层重复计算弧长。
+vec3 cargoUpAtParameter(float progress, float parameter) {
+    // 单一返回路径：先给直线分支的默认值，避免部分驱动把多 return 误报为
+    // 「可能未初始化」，同时保持与旧实现完全相同的分支结果。
+    vec3 up = normalize(aCargoUpStart);
     if (aCargoPath.z > 1.5) {
         vec3 wall = vec3(0.0, 1.0, 0.0);
         vec3 start = normalize(aCargoUpStart);
         vec3 end = normalize(aCargoUpEnd);
         if (dot(start, end) > 0.9999) {
-            if (dot(start, wall) > 0.9999) return wall;
-            return progress < ${CARGO_VERTICAL_TIP.toFixed(2)}
-                ? cargoSlerp(start, wall, progress / ${CARGO_VERTICAL_TIP.toFixed(2)})
-                : cargoSlerp(wall, end, (progress - ${CARGO_VERTICAL_TIP.toFixed(2)}) / ${(1 - CARGO_VERTICAL_TIP).toFixed(2)});
+            up = dot(start, wall) > 0.9999
+                ? wall
+                : (progress < ${CARGO_VERTICAL_TIP.toFixed(2)}
+                    ? cargoSlerp(start, wall, progress / ${CARGO_VERTICAL_TIP.toFixed(2)})
+                    : cargoSlerp(wall, end, (progress - ${CARGO_VERTICAL_TIP.toFixed(2)}) / ${(1 - CARGO_VERTICAL_TIP).toFixed(2)}));
+        } else {
+            up = cargoSlerp(start, end, progress);
         }
-        return cargoSlerp(start, end, progress);
+    } else if (aCargoPath.z >= 0.5) {
+        up = cargoTransportFrameUp(progress, parameter);
     }
-    if (aCargoPath.z < 0.5) return normalize(aCargoUpStart);
-    float parameter = cargoPathParameter(progress);
-    return cargoTransportFrameUp(progress, parameter);
+    return up;
 }
 
-mat3 cargoPose(float distanceProgress) {
-    vec3 up = cargoUpAt(distanceProgress);
-    vec3 tangent = cargoPathTangent(distanceProgress);
+vec3 cargoUpAt(float distanceProgress) {
+    float progress = cargoPathAlong(distanceProgress);
+    return cargoUpAtParameter(progress, cargoPathParameter(progress));
+}
+
+// 统一运动采样：一次求出曲线参数、切线、运输法线与姿态矩阵，
+// 并用同一姿态法线计算路径位置补偿。主体 / 图标 / 箭头都只调用这一个入口。
+void cargoMotionFrame(
+    float distanceProgress,
+    out mat3 pose,
+    out vec3 pathOffset
+) {
+    float progress = cargoPathAlong(distanceProgress);
+    bool curve = aCargoPath.z >= 0.5;
+    // 直线分支不参与弧长反解；曲线 / 竖直段共用同一次参数计算。
+    float parameter = curve ? cargoPathParameter(distanceProgress) : 0.0;
+
+    vec3 tangent = curve
+        ? cargoTangentAtParameter(parameter)
+        : vec3(0.0, 0.0, -1.0);
+    vec3 up = cargoUpAtParameter(progress, parameter);
+
     vec3 fwd = tangent - up * dot(tangent, up);
     float fwdLen = length(fwd);
     fwd = fwdLen > 1e-4 ? fwd / fwdLen : vec3(0.0, 0.0, -1.0);
     vec3 side = normalize(cross(fwd, up));
     up = normalize(cross(side, fwd));
-    return mat3(side, up, -fwd);
+    pose = mat3(side, up, -fwd);
+
+    // 路径位置使用与姿态相同的 up，保持与旧实现逐顶点一致。
+    pathOffset = curve
+        ? cargoCurvePathPositionAt(parameter, up)
+        : vec3(0.0, 0.0, -distanceProgress * aCargoPath.x);
+}
+
+// 兼容旧调用：只取姿态矩阵时可直接复用统一入口。
+mat3 cargoPose(float distanceProgress) {
+    mat3 pose;
+    vec3 pathOffset;
+    cargoMotionFrame(distanceProgress, pose, pathOffset);
+    return pose;
 }
 
 float cargoSizeScale() {

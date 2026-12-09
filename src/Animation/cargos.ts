@@ -274,8 +274,14 @@ varying float vCargoLayerV; // 层内归一化高度：0 = 层底，1 = 层顶`
             .replace(
                 "#include <beginnormal_vertex>",
                 `#include <beginnormal_vertex>
+// 统一运动采样：法线与顶点位置共用同一份姿态 / 路径偏移，
+// 每个主体顶点只执行一次曲线参数、切线与运输法线计算。
+mat3 cargoPoseMatrix;
+vec3 cargoPathOffset;
+cargoMotionFrame(cargoMove, cargoPoseMatrix, cargoPathOffset);
+
 // 姿态旋转也要作用到法线：否则立方体倾斜了、光照还停在弦向上
-objectNormal = cargoPose(cargoMove) * objectNormal;`
+objectNormal = cargoPoseMatrix * objectNormal;`
             )
             .replace(
                 "#include <skinning_vertex>",
@@ -297,13 +303,12 @@ vCargoLayerV =
 // 端点淡入淡出缩放与图标 / 箭头共用同一个函数。
 float sizeScale = cargoSizeScale();
 
-// 底面、抬升与带身法线使用同一姿态数据。
-mat3 pose = cargoPose(cargoMove);
+// 底面、抬升与带身法线复用 beginnormal_vertex 已算好的同一份运动数据。
 vec3 localPos = position * sizeScale;
 localPos.y += aCargoPath.y;
 
 // 位置：曲线（+ 法向补偿）；姿态：同一条曲线在 cargoMove 处的切线。
-transformed = pose * localPos + cargoPathPosition(cargoMove, pose[1]);
+transformed = cargoPoseMatrix * localPos + cargoPathOffset;
 `
             );
 

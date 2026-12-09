@@ -148,7 +148,10 @@ vMapUv = (vMapUv + cargoIconCell) / iCargoMapSize;`
                 `#include <skinning_vertex>
 vCargoDecorVisible = step(0.5, aCargoIconSlot);
 
-mat3 cargoDecorPose = cargoPose(cargoMove);
+mat3 cargoDecorPose;
+vec3 cargoDecorOffset;
+cargoMotionFrame(cargoMove, cargoDecorPose, cargoDecorOffset);
+
 vec3 cargoDecorLocal = position * ${this.iconSize.toFixed(6)};
 // 顶层顶面高度 =（层数 - 0.5）× 层高：第 0 层中心在 0，向上累加。
 cargoDecorLocal.y +=
@@ -158,8 +161,7 @@ cargoDecorLocal *= cargoSizeScale();
 // 与货物本体一致：沿当前承托面法线的垂直抬升
 cargoDecorLocal.y += aCargoPath.y;
 
-transformed = cargoDecorPose * cargoDecorLocal
-    + cargoPathPosition(cargoMove, cargoDecorPose[1]);`
+transformed = cargoDecorPose * cargoDecorLocal + cargoDecorOffset;`
             );
 
         parameters.fragmentShader = parameters.fragmentShader
@@ -235,7 +237,10 @@ vCargoDecorVisible = step(0.5, aCargoArrows);
 
 // 侧面可见高度 = 堆叠层数 × 层高；四边形等比缩放后仍在侧面内。
 float cargoSide = aCargoPath.w * ${layerHeight.toFixed(6)};
-mat3 cargoDecorPose = cargoPose(cargoMove);
+mat3 cargoDecorPose;
+vec3 cargoDecorOffset;
+cargoMotionFrame(cargoMove, cargoDecorPose, cargoDecorOffset);
+
 vec3 cargoDecorLocal = position;
 cargoDecorLocal.yz *= cargoSide;
 cargoDecorLocal.y += (aCargoPath.w - 1.0) * ${layerHeight.toFixed(6)} * 0.5;
@@ -243,8 +248,7 @@ cargoDecorLocal *= cargoSizeScale();
 // 与货物本体一致：沿当前承托面法线的垂直抬升
 cargoDecorLocal.y += aCargoPath.y;
 
-transformed = cargoDecorPose * cargoDecorLocal
-    + cargoPathPosition(cargoMove, cargoDecorPose[1]);`
+transformed = cargoDecorPose * cargoDecorLocal + cargoDecorOffset;`
             );
 
         parameters.fragmentShader = parameters.fragmentShader
