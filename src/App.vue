@@ -806,6 +806,7 @@ import {
     togglePanel,
     type WorkbenchPanel,
 } from "./editor/workbenchLayout";
+import { applyLayoutMode } from "./editor/layoutMode";
 import { photoToBlueprint } from "@/blueprint/reformImage";
 import { useLang } from "./i18n";
 import {
@@ -1410,6 +1411,8 @@ const workbenchMenus = computed<MenuDefinition[]>(() => {
                 { id: "view.resetLayout", label: t("重置布局") },
                 { id: "view.fullscreen", label: t("切换全屏") },
                 { separator: true },
+                { id: "view.legacyLayout", label: t("返回旧页面") },
+                { separator: true },
                 { header: true, label: t("语言") },
                 {
                     id: "view.lang.auto",
@@ -1506,6 +1509,10 @@ function onMenuCommand(id: string) {
             break;
         case "view.fullscreen":
             toggleFullscreen();
+            break;
+        case "view.legacyLayout":
+            // 旧布局整壳另存于 src/legacy，写入开关后整页刷新由 main.ts 分流
+            applyLayoutMode("legacy");
             break;
         case "view.lang.auto":
             lang.value = "auto";
@@ -3274,6 +3281,7 @@ ul.operations > li.input-settings-li {
         "版本": "版本",
         "重置布局": "重置布局",
         "切换全屏": "切换全屏",
+        "返回旧页面": "返回旧页面",
         "左侧边栏": "左侧边栏",
         "右侧边栏": "右侧边栏",
         "底部面板": "底部面板",
@@ -3383,6 +3391,7 @@ ul.operations > li.input-settings-li {
         "版本": "Version",
         "重置布局": "Reset Layout",
         "切换全屏": "Toggle Full Screen",
+        "返回旧页面": "Back to Old Layout",
         "左侧边栏": "Left Sidebar",
         "右侧边栏": "Right Sidebar",
         "底部面板": "Bottom Panel",

@@ -1979,6 +1979,21 @@ defineExpose({
 
 <style lang="scss" scoped>
 .resource-panel {
+    /* 外观旋钮：默认值即新版工作台；旧布局（src/legacy/AppLegacy.vue）在根节点
+       挂 .legacy 只覆盖这些值，模板与逻辑两侧共用一份，避免复制组件。 */
+    --re-text: var(--wb-text);
+    --re-text-dim: var(--wb-text-dim);
+    --re-muted: var(--wb-text-muted);
+    --re-meta: var(--wb-text-muted);
+    --re-icon: var(--wb-text-muted);
+    --re-accent: var(--wb-accent);
+    --re-warn: var(--wb-warning);
+    --re-danger: var(--wb-danger);
+    --re-success: var(--wb-success);
+    --re-sticky-bg: var(--wb-side-bg);
+    --re-sticky-border: var(--wb-border-soft);
+    --re-load-bg: var(--wb-bar-bg);
+
     /* 左侧栏的整块内容：自己滚动，标题与操作区用 sticky 留在顶部。
        高度由 .wb-side-left 的 flex 布局给出，min-height: 0 才允许内部滚动。 */
     display: flex;
@@ -2003,7 +2018,7 @@ defineExpose({
     h2 {
         /* 上间距交给 .panel-sticky 的 padding，避免外边距溢出在吸顶条上方留缝 */
         margin: 0 0 6px;
-        color: var(--wb-text);
+        color: var(--re-text);
         font-size: 0.95rem;
         font-weight: 600;
         letter-spacing: 0.02em;
@@ -2011,29 +2026,29 @@ defineExpose({
 }
 
 .muted {
-    color: var(--wb-text-muted);
+    color: var(--re-muted);
     margin: 2px 0;
 }
 
 .meta {
-    color: var(--wb-text-muted);
+    color: var(--re-meta);
     font-size: 0.8rem;
 }
 
 .warn {
-    color: var(--wb-warning);
+    color: var(--re-warn);
     margin: 4px 0;
     font-size: 0.85rem;
 }
 
 .error {
-    color: var(--wb-danger);
+    color: var(--re-danger);
     margin: 4px 0;
     font-size: 0.85rem;
 }
 
 .notice {
-    color: var(--wb-success);
+    color: var(--re-success);
     margin: 4px 0;
     font-size: 0.85rem;
 }
@@ -2046,8 +2061,8 @@ defineExpose({
     z-index: 1;
     margin: -8px -10px 0;
     padding: 8px 10px 4px;
-    border-bottom: 1px solid var(--wb-border-soft);
-    background: var(--wb-side-bg);
+    border-bottom: 1px solid var(--re-sticky-border);
+    background: var(--re-sticky-bg);
 }
 
 /* 缩进与列表左对齐：树行是 10px 内边距 + 12px 箭头 */
@@ -2092,7 +2107,7 @@ defineExpose({
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: var(--wb-text);
+    color: var(--re-text);
     font-size: 0.82rem;
     font-weight: 600;
     letter-spacing: 0.02em;
@@ -2135,7 +2150,7 @@ defineExpose({
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: var(--wb-text-dim);
+    color: var(--re-text-dim);
     font-size: 0.9rem;
     line-height: 1;
     cursor: pointer;
@@ -2192,7 +2207,7 @@ button.wide {
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: var(--wb-accent);
+    color: var(--re-accent);
     font-size: 0.8rem;
     cursor: pointer;
 
@@ -2248,7 +2263,7 @@ button.wide {
 .file-icon {
     flex: none;
     width: 14px;
-    color: var(--wb-text-muted);
+    color: var(--re-icon);
     font-size: 0.8rem;
     text-align: center;
 }
@@ -2260,7 +2275,7 @@ button.wide {
     overflow: hidden;
     border: 0;
     background: transparent;
-    color: var(--wb-text);
+    color: var(--re-text);
     font-size: 0.82rem;
     text-align: left;
     text-overflow: ellipsis;
@@ -2286,7 +2301,7 @@ button.wide {
     border: 0;
     border-radius: 3px;
     background: transparent;
-    color: var(--wb-text-dim);
+    color: var(--re-text-dim);
     font-size: 0.75rem;
     line-height: 16px;
     cursor: pointer;
@@ -2313,7 +2328,7 @@ button.wide {
 }
 
 .rate-text {
-    color: var(--wb-text);
+    color: var(--re-text);
     font-weight: 600;
 }
 
@@ -2349,7 +2364,7 @@ button.wide {
         border: 0;
         border-radius: 2px;
         background: transparent;
-        color: var(--wb-text-dim);
+        color: var(--re-text-dim);
         font-size: 0.7rem;
         line-height: 1;
         cursor: pointer;
@@ -2363,7 +2378,7 @@ button.wide {
         flex: 1;
         min-width: 0;
         overflow: hidden;
-        color: var(--wb-text);
+        color: var(--re-text);
         font-size: 0.82rem;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -2436,21 +2451,17 @@ button.wide {
     }
 }
 
-/* 打开文件的加载层：只覆盖编辑器/预览区（右侧留给侧栏），并挡住下方交互；
-   z-index 高于侧栏（20）、低于全局弹窗，避免盖住对话框 */
+/* 打开文件的加载层：覆盖整个视口（含标题栏与左右侧栏），并挡住下方交互；
+   z-index 高于标题栏（50）与侧栏，低于页面内弹窗（1000），避免盖住对话框 */
 .load-overlay {
     position: fixed;
-    inset: 0 420px 0 0;
-    z-index: 30;
+    inset: 0;
+    z-index: 80;
     display: flex;
     align-items: center;
     justify-content: center;
     background: rgba(0, 0, 0, 0.55);
     backdrop-filter: blur(2px);
-
-    @media screen and (max-width: 360px) {
-        inset: 0;
-    }
 }
 
 .load-box {
@@ -2463,7 +2474,7 @@ button.wide {
     padding: 24px 28px;
     border: 1px solid #ffffff1f;
     border-radius: 6px;
-    background: var(--wb-bar-bg);
+    background: var(--re-load-bg);
 }
 
 .loader-grid {
@@ -2477,14 +2488,14 @@ button.wide {
 .loader-block {
     width: 12px;
     height: 12px;
-    background: var(--wb-text);
+    background: var(--re-text);
     opacity: 0.3;
     animation: load-pulse 0.88s ease-in-out infinite alternate;
 }
 
 .load-text {
     margin: 0;
-    color: var(--wb-text);
+    color: var(--re-text);
     font-size: 14px;
     line-height: 1.4;
     text-align: center;
@@ -2584,6 +2595,38 @@ button.wide {
     button.primary {
         border-color: #64a0dc;
         background: #64a0dc55;
+    }
+}
+
+/* ---------- 旧布局皮肤（src/legacy/AppLegacy.vue 在根节点挂 .legacy） ----------
+   取值冻结自提交 acec964：旧版侧栏自己滚动，吸顶条对齐 tab 条的 60px，
+   配色是早期的固定十六进制值。这里只还原外观，模板与逻辑始终共用一份。 */
+.resource-panel.legacy {
+    --re-text: #d8dde3;
+    --re-text-dim: #cfd6dd;
+    --re-muted: #ffffff99;
+    --re-meta: #ffffff88;
+    --re-icon: #8fa3b8;
+    --re-accent: #8cc4ff;
+    --re-warn: #ffd479;
+    --re-danger: #ff8a8a;
+    --re-success: #7fd67f;
+    --re-sticky-bg: #0b0f14f2;
+    --re-sticky-border: #ffffff14;
+    --re-load-bg: #0b0f14f2;
+
+    display: block;
+    flex: 0 1 auto;
+    min-height: auto;
+    overflow: visible;
+    padding: 0 0 12px;
+    box-sizing: content-box;
+    scrollbar-width: auto;
+
+    .panel-sticky {
+        top: 60px;
+        margin: 0 -10px;
+        backdrop-filter: blur(6px);
     }
 }
 </style>

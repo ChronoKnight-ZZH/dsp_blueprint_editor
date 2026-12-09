@@ -117,12 +117,32 @@ defineExpose({ collapse, expand });
 
 <style lang="scss" scoped>
 .building-palette {
+    /* 外观旋钮：默认值 = 新版底部工作面板；旧布局（src/legacy/AppLegacy.vue）
+       在根节点挂 .legacy 覆盖回 acec964 的浮动样式，逻辑共用一份。 */
+    --bp-panel-bg: transparent;
+    --bp-text: var(--wb-text);
+    --bp-text-dim: var(--wb-text-dim);
+    --bp-muted: var(--wb-text-muted);
+    --bp-accent: var(--wb-accent);
+    --bp-cat-num: var(--wb-accent);
+    --bp-warning: var(--wb-warning);
+    --bp-tile-bg: rgba(255, 255, 255, 0.05);
+    --bp-tile-hover-bg: var(--wb-hover);
+    --bp-tile-hover-border: var(--wb-accent);
+    --bp-tile-active-bg: var(--wb-active);
+    --bp-cat-bg: transparent;
+    --bp-cat-hover-bg: var(--wb-hover);
+    --bp-cat-active-bg: var(--wb-active);
+    --bp-action-border: var(--wb-border);
+    --bp-action-hover-border: var(--wb-warning);
+    --bp-action-hover-bg: rgba(255, 207, 107, 0.12);
+
     /* 位于底部工作面板内：不再是浮在视口底部的居中浮层 */
     position: static;
     width: 100%;
     min-width: 0;
-    background: transparent;
-    color: var(--wb-text);
+    background: var(--bp-panel-bg);
+    color: var(--bp-text);
     user-select: none;
 
     /* 折叠态只保留分类行；建筑按钮本身用 v-show 隐藏，外层留白一并去掉 */
@@ -143,7 +163,7 @@ defineExpose({ collapse, expand });
 .palette-building {
     position: relative;
     flex: none;
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bp-tile-bg);
     border: 2px solid transparent;
     border-radius: 3px;
     padding: 2px;
@@ -165,18 +185,18 @@ defineExpose({ collapse, expand });
 
     .fn-key {
         font-size: 0.65rem;
-        color: var(--wb-text-muted);
+        color: var(--bp-muted);
         line-height: 1;
     }
 
     &:hover {
-        background: var(--wb-hover);
-        border-color: var(--wb-accent);
+        background: var(--bp-tile-hover-bg);
+        border-color: var(--bp-tile-hover-border);
     }
 
     &.selected {
-        border-color: var(--wb-accent);
-        background: var(--wb-active);
+        border-color: var(--bp-accent);
+        background: var(--bp-tile-active-bg);
     }
 
     &.disabled {
@@ -184,16 +204,16 @@ defineExpose({ collapse, expand });
         cursor: not-allowed;
         &:hover {
             border-color: transparent;
-            background: rgba(255, 255, 255, 0.05);
+            background: var(--bp-tile-bg);
         }
     }
 
     &.palette-action {
         margin-left: 6px;
-        border-color: var(--wb-border);
+        border-color: var(--bp-action-border);
         &:hover {
-            border-color: var(--wb-warning);
-            background: rgba(255, 207, 107, 0.12);
+            border-color: var(--bp-action-hover-border);
+            background: var(--bp-action-hover-bg);
         }
     }
 
@@ -206,7 +226,7 @@ defineExpose({ collapse, expand });
         font-size: 0.68rem;
         font-weight: bold;
         letter-spacing: 0.5px;
-        color: var(--wb-warning);
+        color: var(--bp-warning);
         line-height: 1;
     }
 }
@@ -222,10 +242,10 @@ defineExpose({ collapse, expand });
 }
 
 .palette-category {
-    background: transparent;
+    background: var(--bp-cat-bg);
     border: 1px solid transparent;
     border-radius: 3px;
-    color: var(--wb-text-dim);
+    color: var(--bp-text-dim);
     padding: 3px 8px;
     font-size: 0.8rem;
     cursor: pointer;
@@ -234,19 +254,77 @@ defineExpose({ collapse, expand });
     gap: 3px;
 
     .cat-num {
-        color: var(--wb-accent);
+        color: var(--bp-cat-num);
         font-weight: bold;
     }
 
     &:hover {
-        background: var(--wb-hover);
-        color: var(--wb-text);
+        background: var(--bp-cat-hover-bg);
+        color: var(--bp-text);
     }
 
     &.active {
-        background: var(--wb-active);
-        border-color: var(--wb-accent);
-        color: var(--wb-text);
+        background: var(--bp-cat-active-bg);
+        border-color: var(--bp-accent);
+        color: var(--bp-text);
+    }
+}
+
+/* ---------- 旧布局皮肤（src/legacy/AppLegacy.vue 在根节点挂 .legacy） ----------
+   取值冻结自提交 acec964：浮在视口底部居中、深色半透明底、方块色块与 #222 分类条。 */
+.building-palette.legacy {
+    --bp-panel-bg: #000000c0;
+    --bp-text: #ffffff;
+    --bp-text-dim: #aaa;
+    --bp-muted: #888;
+    --bp-accent: #4af;
+    --bp-cat-num: #64a0dc;
+    --bp-warning: #f90;
+    --bp-tile-bg: #1a1a2e;
+    --bp-tile-hover-bg: #2a2a4e;
+    --bp-tile-hover-border: #4a8;
+    --bp-tile-active-bg: #2a3a5e;
+    --bp-cat-bg: #222;
+    --bp-cat-hover-bg: #333;
+    --bp-cat-active-bg: #2a3a5e;
+    --bp-action-border: #555;
+    --bp-action-hover-border: #f90;
+    --bp-action-hover-bg: #2e2a22;
+
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 100vw;
+    z-index: 10;
+
+    .palette-buildings {
+        flex-wrap: nowrap;
+        padding: 4px 8px;
+    }
+
+    /* 旧版折叠时不隐藏整行，靠按钮自己的 v-show 留出这一段留白 */
+    &.collapsed .palette-buildings {
+        display: flex;
+    }
+
+    .palette-building {
+        flex: 0 1 auto;
+        border-radius: 0;
+    }
+
+    .palette-categories {
+        flex-wrap: nowrap;
+        gap: 1px;
+        padding: 0 8px 4px;
+        border-top: 0;
+    }
+
+    .palette-category {
+        border: 0;
+        border-radius: 0;
     }
 }
 </style>

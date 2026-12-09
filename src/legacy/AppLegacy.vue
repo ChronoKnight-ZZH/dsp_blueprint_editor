@@ -1,0 +1,2846 @@
+<!--
+  旧版布局壳（legacy）。
+  基线：提交 acec964 的 src/App.vue，整壳原样保留以维持旧布局的像素级外观与交互。
+  只维护「布局壳」本身：新功能一律进新版工作台（src/App.vue），
+  这里不跟随共享组件的新样式，改动仅限入口链接与引用路径。
+-->
+<template>
+    <div class="container">
+        <BlueprintEditor
+            ref="renderer"
+            v-model:selectedBuildingIndex="selectedBuildingIndex"
+            @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)"
+            @click-empty="palette?.collapse()"
+        />
+        <div class="sidebar" :class="{ expanded: sidebarExpanded }">
+            <!-- 吸顶：四个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
+            <div class="tab-bar">
+                <div
+                    class="info-tab tab"
+                    :class="{ active: activeTab === 'info' }"
+                    @click="activeTab = 'info'"
+                ></div>
+                <div
+                    class="operations-tab tab"
+                    :class="{ active: activeTab === 'operations' }"
+                    @click="activeTab = 'operations'"
+                ></div>
+                <div
+                    class="stats-tab tab"
+                    :class="{ active: activeTab === 'stats' }"
+                    @click="activeTab = 'stats'"
+                ></div>
+                <div
+                    class="resource-tab tab"
+                    :class="{ active: activeTab === 'resource' }"
+                    :title="t('资源管理器')"
+                    @click="activeTab = 'resource'"
+                ></div>
+            </div>
+            <div v-if="activeTab === 'info'">
+                <section style="display: flex; flex-direction: row; gap: 5px">
+                    <div>
+                        <label for="iconLayout">{{ t("图标布局") }}</label>
+                        <select
+                            id="iconLayout"
+                            :disabled="!data"
+                            v-model="iconLayout"
+                        >
+                            <option
+                                v-for="[id, s] of allIconLayouts"
+                                :key="id"
+                                :value="id"
+                            >
+                                {{ s }}
+                            </option>
+                        </select>
+                        <label for="shortDesc">{{ t("缩略图文字") }}</label>
+                        <input
+                            type="text"
+                            id="shortDesc"
+                            :disabled="!data"
+                            :value="data?.header.shortDesc"
+                            @input="e => data!.header.shortDesc = (e.target as HTMLInputElement).value"
+                        />
+                    </div>
+                    <div class="icon-caption-wrap">
+                        <BlueprintIcon
+                            style="height: 90px; flex: none"
+                            :layout-id="iconLayout"
+                            :icons="data?.header.icons"
+                            editable
+                            @edit="editHeaderIcon"
+                        />
+                        <div class="icon-caption" :title="data?.header.shortDesc">
+                            {{ data?.header.shortDesc }}
+                        </div>
+                    </div>
+                    <IconPickerModal
+                        ref="iconPickerModal"
+                        @select="setHeaderIcon"
+                    />
+                </section>
+                <section v-if="data">
+                    <div class="row props-header">
+                        <div style="flex: 1">
+                            <label for="author">{{ t("作者") }}</label>
+                            <input
+                                type="text"
+                                id="author"
+                                :value="data.header.author"
+                                @input="e => data!.header.author = (e.target as HTMLInputElement).value"
+                            />
+                        </div>
+                        <div style="flex: 1">
+                            <label for="bpVersion">{{ t("蓝图版本") }}</label>
+                            <input
+                                type="text"
+                                id="bpVersion"
+                                :value="data.header.blueprintVersion"
+                                @input="e => data!.header.blueprintVersion = (e.target as HTMLInputElement).value"
+                            />
+                        </div>
+                        <button
+                            type="button"
+                            class="prop-add"
+                            :title="t('新建属性')"
+                            @click="addProperty"
+                        >
+                            {{ t("新建属性") }}
+                        </button>
+                    </div>
+                    <div class="properties-list">
+                        <div
+                            v-for="(p, i) in propertyPairs"
+                            :key="i"
+                            class="property-item"
+                        >
+                            <div class="property-name-row">
+                                <div class="prop-tag">
+                                    <input
+                                        type="text"
+                                        class="prop-name"
+                                        :value="p.name"
+                                        :placeholder="t('新属性')"
+                                        @input="e => updateProperty(i, 'name', (e.target as HTMLInputElement).value)"
+                                    />
+                                </div>
+                                <button
+                                    type="button"
+                                    class="prop-del"
+                                    :title="t('删除属性')"
+                                    @click="removeProperty(i)"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <input
+                                type="text"
+                                class="prop-value"
+                                :value="p.value"
+                                :placeholder="t('属性内容')"
+                                @input="e => updateProperty(i, 'value', (e.target as HTMLInputElement).value)"
+                            />
+                        </div>
+                    </div>
+                </section>
+                <section>
+                    <label for="desc">{{ t("蓝图介绍") }}</label>
+                    <textarea
+                        rows="2"
+                        id="desc"
+                        :disabled="!data"
+                        :value="data?.header.desc"
+                        @input="e => data!.header.desc = (e.target as HTMLInputElement).value"
+                    ></textarea>
+                </section>
+                <section>
+                    <div class="row">
+                        <label for="bp-str" style="margin-right: auto">{{
+                            t("蓝图代码")
+                        }}</label>
+                        <button
+                            style="margin-left: 4px"
+                            @click="onModeButton"
+                            :disabled="working"
+                        >
+                            {{
+                                placement.appMode === "edit"
+                                    ? t("保存")
+                                    : t("编辑")
+                            }}
+                        </button>
+                        <button
+                            style="margin-left: 4px"
+                            @click="copy"
+                            :disabled="working || !bpStr"
+                        >
+                            {{ t("复制") }}
+                        </button>
+                        <button
+                            style="margin-left: 4px"
+                            @click="paste"
+                            :disabled="working"
+                        >
+                            {{ t("粘贴") }}
+                        </button>
+                    </div>
+                    <textarea
+                        class="bp-code"
+                        rows="3"
+                        id="bp-str"
+                        v-model="bpStrInput"
+                        :placeholder="isDragOver ? t('拖拽文件到此处打开') : ''"
+                        :class="{ 'drag-over': isDragOver }"
+                        @copy="onCopy"
+                        @cut="onCut"
+                        @paste="onPaste"
+                        @focus="encodeBp"
+                        @change="onTextChange"
+                        @dragover.prevent="onDragOver"
+                        @dragleave.prevent="onDragLeave"
+                        @drop.prevent="onDrop"
+                    >
+                    </textarea>
+                    <div
+                        class="row"
+                        style="align-items: stretch; column-gap: 4px"
+                    >
+                        <button
+                            @click="parseBp('')"
+                            :disabled="working"
+                            style="position: relative; flex: auto; width: 50px"
+                        >
+                            {{ bpStr ? t("清空") : t("选择文件") }}
+                            <input
+                                v-if="!bpStr"
+                                @change="onBpFile"
+                                :disabled="working"
+                                type="file"
+                                accept=".txt,text/plain"
+                                id="blueprint-file"
+                                style="position: absolute; inset: 0; opacity: 0"
+                            />
+                        </button>
+                        <a
+                            v-if="bpStr && data"
+                            class="button"
+                            @click="prepareSave"
+                            :href="bpUrl"
+                            :download="data.header.shortDesc + '.txt'"
+                            style="flex: auto; width: 50px"
+                        >
+                            {{ t("保存文件") }}
+                        </a>
+                    </div>
+                    <div class="error">{{ parseErrorMessage }}</div>
+                </section>
+                <section>
+                    <div class="row">
+                        <span style="margin-right: auto">{{
+                            t("创建版本号")
+                        }}</span>
+                        <span>{{ data?.header.gameVersion }}</span>
+                    </div>
+                    <div class="row">
+                        <span style="margin-right: auto">{{
+                            t("创建时间")
+                        }}</span>
+                        <span>{{
+                            data?.header.time.toLocaleString([], {
+                                timeZone: "UTC",
+                            })
+                        }}</span>
+                    </div>
+                </section>
+                <section>
+                    <BuildingInfoPanel
+                        v-if="selectedBuilding !== null"
+                        :building="selectedBuilding"
+                    />
+                    <BuildingOverview
+                        v-else-if="data"
+                        @remove-by-item="removeBuildingsByItem"
+                    />
+                </section>
+            </div>
+            <div
+                class="operations-panel"
+                v-else-if="activeTab === 'operations'"
+            >
+                <ul class="operations">
+                    <template v-if="data && commandQueue">
+                        <li>
+                            <button @click="replaceModal!.open()">
+                                <img src="@/assets/icons/find_replace.svg" />
+                                {{ t("批量替换") }}
+                            </button>
+                            <ReplaceModal
+                                :blueprint="data"
+                                ref="replaceModal"
+                            />
+                        </li>
+                        <li>
+                            <button
+                                @click="commandQueue!.undo()"
+                                :disabled="!commandQueue.canUndo()"
+                            >
+                                <img src="@/assets/icons/undo.svg" />
+                                {{ t("撤销") }}
+                            </button>
+                        </li>
+                        <li>
+                            <button
+                                @click="commandQueue!.redo()"
+                                :disabled="!commandQueue.canRedo()"
+                            >
+                                <img src="@/assets/icons/redo.svg" />
+                                {{ t("重做") }}
+                            </button>
+                        </li>
+                    </template>
+                    <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
+                    <li class="input-settings-li">
+                        <section class="input-settings">
+                            <button
+                                type="button"
+                                class="advanced-toggle"
+                                :class="{ open: inputSettingsOpen }"
+                                @click="inputSettingsOpen = !inputSettingsOpen"
+                            >
+                                <span>{{ t("键鼠操作") }}</span>
+                                <span
+                                    class="switch-track decorative"
+                                    :class="{ on: inputSettingsOpen }"
+                                ></span>
+                            </button>
+                            <div
+                                v-show="inputSettingsOpen"
+                                class="input-settings-body"
+                            >
+                                <!-- 区域一：相机 / 地图。滚轮滚动固定是缩放，
+                                     这里的「滚轮」一律指按住滚轮拖动（中键） -->
+                                <div class="input-group">
+                                    <div class="input-group-title">
+                                        {{ t("相机 / 地图") }}
+                                    </div>
+                                    <div
+                                        v-for="row in cameraRows"
+                                        :key="row.action"
+                                        class="input-row"
+                                    >
+                                        <span class="input-label">
+                                            {{ t(row.label) }}
+                                        </span>
+                                        <select
+                                            class="input-device"
+                                            v-model="row.binding.device"
+                                        >
+                                            <option
+                                                v-for="device in INPUT_DEVICES"
+                                                :key="device"
+                                                :value="device"
+                                            >
+                                                {{ t(deviceText[device]) }}
+                                            </option>
+                                        </select>
+                                        <select
+                                            class="input-modifier"
+                                            v-model="row.binding.modifier"
+                                        >
+                                            <option
+                                                v-for="modifier in INPUT_MODIFIERS"
+                                                :key="modifier"
+                                                :value="modifier"
+                                            >
+                                                {{ t(modifierText[modifier]) }}
+                                            </option>
+                                        </select>
+                                    </div>
+                                    <div
+                                        v-if="inputConflict"
+                                        class="settings-hint conflict"
+                                    >
+                                        {{
+                                            t(
+                                                "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键"
+                                            )
+                                        }}
+                                    </div>
+                                    <!-- 视角灵敏度：乘在「每像素转角」上，只影响视角操作 -->
+                                    <div class="sensitivity-row">
+                                        <div class="sensitivity-head">
+                                            <span class="input-label">
+                                                {{ t("视角灵敏度") }}
+                                            </span>
+                                            <span class="sensitivity-value">{{
+                                                rotateSpeedText
+                                            }}</span>
+                                        </div>
+                                        <input
+                                            type="range"
+                                            :min="rotateSpeedMin"
+                                            :max="rotateSpeedMax"
+                                            :step="rotateSpeedStep"
+                                            v-model.number="
+                                                inputSettings.rotateSpeed
+                                            "
+                                        />
+                                        <div class="slider-ticks">
+                                            <span>{{ rotateSpeedMin }}×</span>
+                                            <span>{{ rotateSpeedMax }}×</span>
+                                        </div>
+                                    </div>
+                                    <div class="settings-hint">
+                                        {{
+                                            t(
+                                                "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动"
+                                            )
+                                        }}
+                                    </div>
+                                </div>
+                                <!-- 区域二：快捷操作（占位，后续把 R/X/N 等快捷键也纳入） -->
+                                <div class="input-group">
+                                    <div class="input-group-title">
+                                        {{ t("快捷操作") }}
+                                    </div>
+                                    <div class="empty-hint">
+                                        {{ t("暂无可设置操作") }}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    class="input-reset"
+                                    @click="resetInputSettings"
+                                >
+                                    {{ t("恢复默认") }}
+                                </button>
+                            </div>
+                        </section>
+                    </li>
+                    <li class="render-settings-li">
+                        <section class="render-settings">
+                            <button
+                                type="button"
+                                class="advanced-toggle"
+                                :class="{ open: advancedOpen }"
+                                @click="advancedOpen = !advancedOpen"
+                            >
+                                <span>{{ t("高级") }}</span>
+                                <span
+                                    class="switch-track decorative"
+                                    :class="{ on: advancedOpen }"
+                                ></span>
+                            </button>
+                            <div v-show="advancedOpen" class="advanced-body">
+                                <div class="option-row">
+                                    <span>{{ t("展示真实模型") }}</span>
+                                    <label class="switch">
+                                        <input
+                                            type="checkbox"
+                                            v-model="
+                                                renderSettings.showRealModels
+                                            "
+                                            :disabled="packBusy"
+                                        />
+                                        <span class="switch-track"></span>
+                                    </label>
+                                </div>
+                                <div class="option-row">
+                                    <span>{{ t("开启贴图") }}</span>
+                                    <label class="switch">
+                                        <input
+                                            type="checkbox"
+                                            v-model="
+                                                renderSettings.texturesEnabled
+                                            "
+                                            :disabled="packBusy"
+                                        />
+                                        <span class="switch-track"></span>
+                                    </label>
+                                </div>
+                                <div
+                                    class="channel-list"
+                                    :class="{
+                                        disabled:
+                                            !renderSettings.texturesEnabled,
+                                    }"
+                                >
+                                    <div
+                                        v-for="channel in textureChannels"
+                                        :key="channel.key"
+                                        class="channel-row"
+                                        :title="
+                                            channel.unavailable
+                                                ? t(
+                                                      '当前素材包未提供该通道贴图'
+                                                  )
+                                                : undefined
+                                        "
+                                    >
+                                        <span class="channel-name">
+                                            {{ t(channel.label)
+                                            }}<code>{{ channel.suffix }}</code>
+                                        </span>
+                                        <label class="switch">
+                                            <input
+                                                type="checkbox"
+                                                v-model="
+                                                    renderSettings.textures[
+                                                        channel.key
+                                                    ]
+                                                "
+                                                :disabled="
+                                                    !renderSettings.texturesEnabled ||
+                                                    packBusy
+                                                "
+                                            />
+                                            <span class="switch-track"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="field-row">
+                                    <label for="max-model-instances">{{
+                                        t("渲染最大模型")
+                                    }}</label>
+                                    <input
+                                        id="max-model-instances"
+                                        type="text"
+                                        :value="maxModelText"
+                                        @change="commitMaxModel"
+                                    />
+                                </div>
+                                <div class="slider-row">
+                                    <input
+                                        type="range"
+                                        min="1"
+                                        :max="limitSliderMax + 1"
+                                        step="1"
+                                        :value="limitSliderValue"
+                                        @input="onLimitSliderInput"
+                                    />
+                                    <div class="slider-ticks">
+                                        <span>1</span>
+                                        <span>{{ t("无限") }}</span>
+                                    </div>
+                                </div>
+                                <div
+                                    class="settings-hint"
+                                    :class="{ dirty: settingsDirty }"
+                                >
+                                    {{
+                                        settingsDirty
+                                            ? t(
+                                                  "设置已修改，重新导入蓝图后生效"
+                                              )
+                                            : t("修改后需重新导入蓝图才能生效")
+                                    }}
+                                </div>
+                                <div class="pack-block">
+                                    <div class="option-row">
+                                        <span>{{ t("离线模型包") }}</span>
+                                        <span class="pack-status">{{
+                                            packStatusText
+                                        }}</span>
+                                    </div>
+                                    <div class="pack-actions">
+                                        <button
+                                            type="button"
+                                            class="pack-action"
+                                            :class="{
+                                                'is-downloading': packBusy,
+                                                'is-checking': packChecking,
+                                            }"
+                                            :disabled="packDisabled"
+                                            @click="
+                                                packBusy
+                                                    ? cancelPackDownload()
+                                                    : startPackDownload()
+                                            "
+                                        >
+                                            <span
+                                                v-if="
+                                                    packBusy || packChecking
+                                                "
+                                                class="pack-action-fill"
+                                                :style="
+                                                    packChecking
+                                                        ? undefined
+                                                        : {
+                                                              width:
+                                                                  packPercent +
+                                                                  '%',
+                                                          }
+                                                "
+                                            ></span>
+                                            <span class="pack-action-label">
+                                                {{
+                                                    packBusy
+                                                        ? t("取消下载")
+                                                        : packActionText
+                                                }}
+                                            </span>
+                                        </button>
+                                    </div>
+                                    <div class="settings-hint">
+                                        {{ packHint }}
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    </li>
+                    <!-- GitHub Token：放在设置面板末尾，不依赖是否已载入蓝图 -->
+                    <li class="github-settings-li">
+                        <GithubSettings />
+                    </li>
+                    <!-- 布局入口：旧版壳只保留这一处跳转，其余新功能都在新版工作台 -->
+                    <li class="layout-settings-li">
+                        <section class="layout-settings">
+                            <span class="settings-hint">{{ t("界面布局") }}</span>
+                            <a
+                                href="#"
+                                class="layout-switch-link"
+                                @click.prevent="switchToWorkbench"
+                            >
+                                {{ t("切换到新版布局") }}
+                            </a>
+                        </section>
+                    </li>
+                    <li style="margin-top: auto">
+                        <div class="select-li">
+                            <label for="select-language">
+                                <img src="@/assets/icons/translate.svg" />
+                                Languages
+                            </label>
+                            <select id="select-language" v-model="lang">
+                                <option value="auto">
+                                    {{ t("自动选择语言") }}
+                                </option>
+                                <option value="en">English</option>
+                                <option value="zh">中文</option>
+                            </select>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+            <div v-else-if="activeTab === 'stats'">
+                <ProductionStats v-if="data" />
+                <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
+            </div>
+            <!-- 资源管理器用 v-show：切换 tab 时保留树/最近文件/文本框状态，
+                 懒初始化由 active 控制，首次激活才读缓存与额度 -->
+            <ResourceExplorer
+                v-show="activeTab === 'resource'"
+                class="legacy"
+                :active="activeTab === 'resource'"
+                :get-blueprint-text="getBlueprintText"
+                :has-blueprint="hasBlueprint"
+                :blueprint-revision="blueprintRevision"
+                @open-blueprint="onResourceBlueprintOpen"
+            />
+            <footer>
+                {{ version }}
+                <SWStatus />
+                <span class="footer-links"><a href="https://github.com/ChronoKnight-ZZH/dsp_blueprint_editor" target="_blank">{{ t("GitHub") }}</a> · <a href="https://wj.qq.com/s2/27881383/xef3/" target="_blank">{{ t("反馈") }}</a></span>
+            </footer>
+        </div>
+        <button
+            class="expand-btn"
+            :class="{ expanded: sidebarExpanded, pinned: pinned }"
+            @click="toggleSidebar"
+        ></button>
+        <button
+            class="expand-btn"
+            :class="{ expanded: sidebarExpanded }"
+            @click="toggleSidebar"
+        ></button>
+        <button
+            class="pin-btn"
+            :class="{ active: pinned }"
+            :title="pinned ? t('解除固定') : t('固定面板')"
+            @click="togglePin"
+        ></button>
+        <!-- 底部UI建筑面板 -->
+        <BuildingPalette
+            v-if="data && placement.appMode === 'edit'"
+            ref="palette"
+            class="legacy"
+            @import-photo="photoInput?.click()"
+            @open-rgba="rgbaOpen = true"
+        />
+        <input
+            ref="photoInput"
+            type="file"
+            accept="image/*"
+            style="display: none"
+            @change="onPhotoFile"
+        />
+        <ReformColorDialog v-if="rgbaOpen" @close="rgbaOpen = false" />
+        <ShortcutHint legacy @open-tutorial="tutorialModal?.open()" />
+        <TutorialModal ref="tutorialModal" />
+    </div>
+</template>
+
+<script setup lang="ts">
+import {
+    computed,
+    defineAsyncComponent,
+    onMounted,
+    onUnmounted,
+    provide,
+    reactive,
+    ref,
+    shallowReactive,
+    shallowRef,
+    watch,
+    watchEffect,
+} from "vue";
+import { useI18n } from "vue-i18n";
+import { BlueprintData, fromStr, toStr } from "@/blueprint/parser";
+import { createEmptyBlueprint } from "@/blueprint/create";
+import { expandToGlobalCanvas } from "@/blueprint/globe";
+import {
+    version,
+    rendererKey,
+    buildingInfoKey,
+    commandQueueKey,
+} from "@/define";
+import { BuildingInfo } from "@/blueprint/buildingInfo";
+import { RemoveBuildingsByItemCommand } from "@/blueprint/removeBuilding";
+import {
+    usePlacement,
+    resetToIdle,
+    selectBuilding,
+    selectFoundation,
+    enterDeleteMode,
+    rotateBuilding,
+    cycleBuildingVariant,
+    enterEditMode,
+    exitEditMode,
+    adjustBeltZ,
+    adjustBeltTilt,
+} from "@/editor/placementState";
+import { buildingCategories } from "@/data/buildingCategories";
+import { isBelt } from "@/data/items";
+
+import BuildingInfoPanel from "@/components/BuildingInfoPanel.vue";
+import SWStatus from "@/swStatus.vue";
+import BlueprintIcon from "@/components/BlueprintIcon.vue";
+import IconPickerModal from "@/components/IconPickerModal.vue";
+import ReplaceModal from "@/components/ReplaceModal.vue";
+import ProductionStats from "@/components/ProductionStats.vue";
+import ResourceExplorer from "@/components/ResourceExplorer.vue";
+import GithubSettings from "@/components/GithubSettings.vue";
+import { createIndexedDbCache } from "@/resources/blueprintCache";
+import type { CachedBlueprintFile, OpenBlueprintPayload } from "@/resources/types";
+import { CommandQueue } from "@/render/command";
+import BuildingOverview from "@/components/BuildingOverview.vue";
+import BuildingPalette from "@/components/BuildingPalette.vue";
+import ShortcutHint from "@/components/ShortcutHint.vue";
+import TutorialModal from "@/components/TutorialModal.vue";
+import ReformColorDialog from "@/components/ReformColorDialog.vue";
+import { photoToBlueprint } from "@/blueprint/reformImage";
+import { useLang } from "@/i18n";
+import { applyLayoutMode } from "@/editor/layoutMode";
+import {
+    renderSettings,
+    persistRenderSettings,
+    captureRenderSettings,
+    getAppliedRenderSettings,
+} from "@/render/renderSettings";
+import { reapplyLoadedModelMaterials } from "@/models/glbLoader";
+import type { TextureChannel } from "@/render/renderSettings";
+import {
+    INPUT_DEVICES,
+    INPUT_MODIFIERS,
+    ROTATE_SPEED_MAX,
+    ROTATE_SPEED_MIN,
+    ROTATE_SPEED_STEP,
+    type CameraAction,
+    type InputBinding,
+    type InputDevice,
+    type InputModifier,
+} from "@/render/inputBindings";
+import {
+    inputBindings,
+    inputSettings,
+    hasBindingConflict,
+    persistInputSettings,
+    resetInputSettings,
+} from "@/render/inputSettings";
+// 仅用于类型标注，编译时擦除，不影响 defineAsyncComponent 的异步分包
+import type BlueprintEditorImpl from "@/components/BlueprintEditor.vue";
+const BlueprintEditor = defineAsyncComponent(
+    () =>
+        import(/* webpackChunkName: "renderer" */ "@/components/BlueprintEditor.vue")
+);
+
+const { t } = useI18n();
+const lang = useLang();
+
+const renderer = ref<null | InstanceType<typeof BlueprintEditorImpl>>(null);
+const replaceModal = ref<null | InstanceType<typeof ReplaceModal>>(null);
+const iconPickerModal = ref<null | InstanceType<typeof IconPickerModal>>(null);
+const tutorialModal =
+    ref<null | InstanceType<typeof TutorialModal>>(null);
+provide(rendererKey, renderer);
+
+const bpStr = ref("");
+const data = shallowRef(null as BlueprintData | null);
+const expandSidebar = ref(true);
+const pinned = ref(false);
+const sidebarExpanded = computed(() => expandSidebar.value || pinned.value);
+
+const toggleSidebar = () => {
+    if (pinned.value) {
+        // 固定状态下点击关闭：解除固定并收起
+        pinned.value = false;
+        expandSidebar.value = false;
+    } else {
+        expandSidebar.value = !expandSidebar.value;
+    }
+};
+
+const togglePin = () => {
+    pinned.value = !pinned.value;
+    if (pinned.value) {
+        expandSidebar.value = true;
+    }
+};
+const activeTab = ref<"info" | "operations" | "stats" | "resource">("info");
+
+/**
+ * 切回新版工作台：写入开关后整页刷新，由 main.ts 重新分流。
+ * 不做无刷新替换——两套壳的全局样式与 3D 场景不能同时存在。
+ */
+const switchToWorkbench = () => applyLayoutMode("workbench");
+
+// ---------- 键鼠操作设置 ----------
+
+/**
+ * 区域一「相机 / 地图」的两行绑定。
+ *
+ * `binding` 存的是响应式对象本身（不是拷贝），模板里的 `v-model` 才会写回
+ * `inputBindings` 并触发下面的持久化 watch。
+ */
+const cameraRows: {
+    action: CameraAction;
+    label: string;
+    binding: InputBinding;
+}[] = [
+    { action: "pan", label: "拖动操作", binding: inputBindings.pan },
+    { action: "rotate", label: "视角操作", binding: inputBindings.rotate },
+];
+
+/** 输入选项文案；「滚轮」= 按住滚轮拖动（滚轮滚动固定是缩放） */
+const deviceText: Record<InputDevice, string> = {
+    none: "不绑定",
+    left: "左键",
+    wheel: "滚轮",
+    right: "右键",
+};
+
+/** 修饰键选项文案 */
+const modifierText: Record<InputModifier, string> = {
+    none: "无",
+    ctrl: "Ctrl",
+    shift: "Shift",
+    alt: "Alt",
+};
+
+/**
+ * 视角操作灵敏度：滑条范围与步进取自 `inputBindings` 的常量，
+ * 避免 UI 与 `clampRotateSpeed()` 的夹取范围各写一份而漂移。
+ */
+const rotateSpeedMin = ROTATE_SPEED_MIN;
+const rotateSpeedMax = ROTATE_SPEED_MAX;
+const rotateSpeedStep = ROTATE_SPEED_STEP;
+
+/** 倍率文案（1 位小数，避免 1.2000000000000002 这类浮点尾巴） */
+const rotateSpeedText = computed(() => `${inputSettings.rotateSpeed.toFixed(1)}×`);
+
+/** 两个动作撞在同一「按键 + 修饰键」上 → 提示用户加修饰键 */
+const inputConflict = computed(() => hasBindingConflict());
+
+// 键鼠设置：改动立即写入 localStorage，且对相机立即生效（无需重新导入蓝图）
+watch(inputSettings, () => persistInputSettings(), { deep: true });
+
+// 键鼠操作面板折叠状态（与「高级」一致，默认收起）
+const inputSettingsOpen = ref(false);
+
+// ---------- 渲染高级设置 ----------
+const advancedOpen = ref(false);
+const settingsDirty = ref(false);
+
+const textureChannels: {
+    key: TextureChannel;
+    suffix: string;
+    label: string;
+    unavailable?: boolean;
+}[] = [
+    { key: "albedo", suffix: "-a", label: "反照率" },
+    { key: "normal", suffix: "-n", label: "法线" },
+    { key: "spec", suffix: "-s", label: "高光/粗糙" },
+    { key: "emissive", suffix: "-e", label: "自发光" },
+    { key: "effect", suffix: "-eff", label: "特效", unavailable: true },
+    { key: "dirt", suffix: "-dirt", label: "污渍", unavailable: true },
+    { key: "glass", suffix: "-glass", label: "玻璃", unavailable: true },
+];
+
+/** 滑动条数值上限；再往右那一档代表「无限」 */
+const limitSliderMax = 2048;
+
+const limitSliderValue = computed(() => {
+    const limit = renderSettings.maxInstancesPerModel;
+    if (!Number.isFinite(limit)) return limitSliderMax + 1;
+    return Math.min(limitSliderMax, Math.max(1, Math.round(limit)));
+});
+
+const maxModelText = computed(() =>
+    Number.isFinite(renderSettings.maxInstancesPerModel)
+        ? String(renderSettings.maxInstancesPerModel)
+        : t("无限")
+);
+
+const parseLimitText = (text: string): number => {
+    const normalized = text.trim().toLowerCase();
+    if (
+        normalized === "无限" ||
+        normalized === "∞" ||
+        normalized === "inf" ||
+        normalized === "infinite" ||
+        normalized === "infinity"
+    )
+        return Infinity;
+    const value = Number(normalized);
+    // 非法输入：保持原值
+    if (normalized === "" || !Number.isFinite(value))
+        return renderSettings.maxInstancesPerModel;
+    return Math.max(1, Math.floor(value));
+};
+
+const onLimitSliderInput = (e: Event) => {
+    const value = Number((e.target as HTMLInputElement).value);
+    renderSettings.maxInstancesPerModel =
+        value > limitSliderMax ? Infinity : value;
+};
+
+const commitMaxModel = (e: Event) => {
+    const input = e.target as HTMLInputElement;
+    renderSettings.maxInstancesPerModel = parseLimitText(input.value);
+    // 输入不合法时回显当前值（无限显示为「无限」）
+    input.value = Number.isFinite(renderSettings.maxInstancesPerModel)
+        ? String(renderSettings.maxInstancesPerModel)
+        : t("无限");
+};
+
+// 设置变化后立即写入 sessionStorage，并提示「需重新导入蓝图」
+watch(
+    renderSettings,
+    () => {
+        persistRenderSettings();
+        settingsDirty.value = true;
+    },
+    { deep: true }
+);
+
+// ---------- 离线模型包（可选资源的一次性持久化） ----------
+
+/**
+ * 模型是懒加载的：只有真的出现在蓝图里的才会下载。用户若想「断网也能翻任意
+ * 蓝图」，就要把全部模型（73 个、约 128 MB）预先存到本地——这份成本必须由
+ * 用户主动点击才承担，所以入口是「高级」里的一个按钮，不做启动时预取。
+ *
+ * 落盘位置见 `@/models/modelCache`（Cache Storage，键是带内容哈希的 URL），
+ * 下载流程见 `@/models/modelPack`。
+ */
+type PackState =
+    | "idle"
+    | "checking"
+    | "downloading"
+    | "complete"
+    | "partial"
+    | "unsupported"
+    | "error";
+
+const packState = ref<PackState>("idle");
+/** 离线包总文件数（磁盘上真实存在的 GLB 数） */
+const packTotal = ref(0);
+/** 已经在本地缓存里的文件数 */
+const packCached = ref(0);
+/** 本次下载已完成的文件数 */
+const packDone = ref(0);
+/** 本次下载已接收的字节数 */
+const packBytes = ref(0);
+/** 尚未缓存模型的总字节数；null = 构建期清单不可用 */
+const packMissingBytes = ref<number | null>(null);
+const packError = ref("");
+/** 本地持久化是否被构建配置（config/persistence.config.js）关闭：与「浏览器不支持」分开提示 */
+const packPersistenceOff = ref(false);
+/** 进行中的下载；null = 空闲 */
+let packAbort: AbortController | null = null;
+
+/** 下载期间禁止改动渲染设置（避免一半模型走新设置、一半走旧设置） */
+const packBusy = computed(() => packState.value === "downloading");
+const packChecking = computed(() => packState.value === "checking");
+const packDisabled = computed(
+    () => packState.value === "checking" || packState.value === "unsupported"
+);
+
+const packPercent = computed(() => {
+    if (packTotal.value <= 0) return 0;
+    return Math.min(
+        100,
+        Math.round((packDone.value / packTotal.value) * 100)
+    );
+});
+
+const formatSize = (bytes: number): string => {
+    if (bytes <= 0) return "0 KB";
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const packStatusText = computed(() => {
+    switch (packState.value) {
+        case "unsupported":
+            // 「持久化开关被关掉」和「浏览器不支持」是两回事，提示要能区分
+            return packPersistenceOff.value ? t("已关闭") : t("不支持");
+        case "checking":
+            return t("检查中…");
+        case "downloading":
+            return `${t("下载中")} ${packPercent.value}%`;
+        case "error":
+            return t("下载失败");
+        case "complete":
+            return `${t("已下载")} ${packCached.value}/${packTotal.value}`;
+        case "partial":
+            return `${packCached.value}/${packTotal.value}`;
+        default:
+            // 还没检查过（面板没展开过）时不显示 0/0，避免误导
+            return packTotal.value > 0
+                ? `${packCached.value}/${packTotal.value}`
+                : "";
+    }
+});
+
+const packActionText = computed(() => {
+    switch (packState.value) {
+        case "complete":
+            return t("已是离线状态");
+        case "partial":
+            return `${t("继续下载")}（${packCached.value}/${packTotal.value}）`;
+        case "error":
+            return t("重试下载");
+        case "checking":
+            return t("检查中…");
+        case "unsupported":
+            return t("下载全部模型");
+        default:
+            return packTotal.value > 0
+                ? `${t("下载全部模型")}（${packTotal.value}）`
+                : t("下载全部模型");
+    }
+});
+
+const packHint = computed(() => {
+    const missingSize =
+        packMissingBytes.value !== null && packMissingBytes.value > 0
+            ? `${t("待下载")} ${formatSize(packMissingBytes.value)}`
+            : "";
+    switch (packState.value) {
+        case "unsupported":
+            return packPersistenceOff.value
+                ? t("本地持久化已在构建配置中关闭，模型仍可在联网时加载")
+                : t("当前浏览器不支持本地缓存，模型仍可在联网时加载");
+        case "checking":
+            return t("正在检查本地已缓存的模型…");
+        case "downloading":
+            return `${packDone.value}/${packTotal.value} · ${formatSize(
+                packBytes.value
+            )}/${formatSize(packMissingBytes.value!)} · ${t("下载完成前无法切换渲染设置")}`;
+        case "error":
+            return `${t("下载失败")}：${packError.value}`;
+        case "complete":
+            return t("已缓存到本地，断网也能查看这些模型");
+        case "partial":
+            return missingSize !== ""
+                ? missingSize
+                : t("可选：下载模型到本地");
+        default:
+            return missingSize !== ""
+                ? missingSize
+                : t("可选：下载模型到本地");
+    }
+});
+
+function loadPackModule(): Promise<typeof import("@/models/modelPack")> {
+    return import(
+        /* webpackChunkName: "model-pack" */ "@/models/modelPack"
+    );
+}
+
+function isAbortError(error: unknown): boolean {
+    return (error as { name?: unknown } | null)?.name === "AbortError";
+}
+
+/** 只统计，不下载：刷新「已缓存多少」 */
+const refreshPackState = async (): Promise<void> => {
+    if (packState.value === "downloading") return;
+    packState.value = "checking";
+    try {
+        const pack = await loadPackModule();
+        packPersistenceOff.value = !pack.isPersistenceEnabled();
+        if (!pack.isPackSupported()) {
+            packState.value = "unsupported";
+            return;
+        }
+        const status = await pack.inspectPack();
+        packTotal.value = status.total;
+        packCached.value = status.cached;
+        packMissingBytes.value = status.missingBytes;
+        packDone.value = status.cached;
+        packBytes.value = 0;
+        if (status.total > 0 && status.cached >= status.total)
+            packState.value = "complete";
+        else if (status.cached > 0) packState.value = "partial";
+        else packState.value = "idle";
+    } catch (e) {
+        packState.value = "error";
+        packError.value = e instanceof Error ? e.message : String(e);
+    }
+};
+
+const startPackDownload = async (): Promise<void> => {
+    if (packState.value === "downloading") return;
+    packError.value = "";
+    // 先切到「检查中」：清点缓存可能耗时，进度条会以不确定动画立即反馈
+    packState.value = "checking";
+    try {
+        const pack = await loadPackModule();
+        packPersistenceOff.value = !pack.isPersistenceEnabled();
+        if (!pack.isPackSupported()) {
+            packState.value = "unsupported";
+            return;
+        }
+        const status = await pack.inspectPack();
+        packTotal.value = status.total;
+        packCached.value = status.cached;
+        packMissingBytes.value = status.missingBytes;
+        packDone.value = status.cached;
+        packBytes.value = 0;
+        if (status.missing === 0 && status.total > 0) {
+            packState.value = "complete";
+            return;
+        }
+
+        packAbort = new AbortController();
+        packState.value = "downloading";
+        await pack.downloadPack({
+            signal: packAbort.signal,
+            onProgress: (progress) => {
+                packDone.value = status.cached + progress.completed;
+                packBytes.value = progress.bytes;
+            },
+        });
+        packCached.value = packDone.value;
+        packMissingBytes.value = 0;
+        packState.value = "complete";
+        // 之前加载失败（网络抖动等）的模型现在本地有了：清掉负缓存，
+        // 下次重建场景 / 重新导入蓝图就能用上
+        void import("@/models/glbLoader").then((glb) => glb.resetGlbFailure());
+    } catch (e) {
+        if (isAbortError(e)) {
+            // 取消：已完成的文件保留（下次点是续传），半成品不落盘
+            packCached.value = packDone.value;
+            // 已下载部分的组成未知，不再展示可能过期的剩余大小
+            packMissingBytes.value = null;
+            packState.value =
+                packCached.value >= packTotal.value && packTotal.value > 0
+                    ? "complete"
+                    : "partial";
+        } else {
+            packState.value = "error";
+            packMissingBytes.value = null;
+            packError.value = e instanceof Error ? e.message : String(e);
+        }
+    } finally {
+        packAbort = null;
+    }
+};
+
+const cancelPackDownload = (): void => {
+    packAbort?.abort();
+};
+
+// 展开「高级」时才去数一遍本地缓存（不对首屏产生任何请求或耗时）
+watch(advancedOpen, (open) => {
+    if (open) void refreshPackState();
+});
+
+const working = ref(false);
+const codeExpired = ref(false);
+/** 蓝图每次被编辑自增，资源管理器据此追踪未保存草稿 */
+const blueprintRevision = ref(0);
+const parseErrorMessage = ref("");
+const selectedBuildingIndex = ref(null as number | null);
+
+const commandQueue = computed(() => {
+    if (data.value === null) return null;
+    return new CommandQueue(data.value);
+});
+provide(commandQueueKey, commandQueue);
+
+watchEffect((onCleanup) => {
+    if (commandQueue.value) {
+        // 非 silent 命令（几何/拓扑变更）与 silent 命令（纯数据变更）都应标记蓝图代码过期
+        const stopWatch = watch(
+            commandQueue.value.stateVersion,
+            () => (codeExpired.value = true)
+        );
+        onCleanup(stopWatch);
+    }
+});
+
+const buildingFocused = (selected: boolean) => {
+    // 固定状态下取消选择不会收起面板
+    if (selected || !pinned.value) expandSidebar.value = selected;
+    if (selected) activeTab.value = "info";
+};
+
+// 右键列表图标：一键剔除全部同 itemId 建筑（支持撤销/重做）
+const removeBuildingsByItem = (itemId: number) => {
+    const queue = commandQueue.value;
+    if (!queue) return;
+    queue.push(new RemoveBuildingsByItemCommand(itemId, queue.data));
+    selectedBuildingIndex.value = null;
+};
+
+const selectedBuilding = computed(() => {
+    if (data.value === null || selectedBuildingIndex.value === null)
+        return null;
+    return data.value.buildings[selectedBuildingIndex.value];
+});
+const buildingInfo = computed(() => {
+    if (data.value === null) return null;
+    // 拓扑类命令（铺传送带 / 架分拣器 / 增删建筑）后重建邻接表：
+    // data 是 shallowRef，命令原地改 buildings 数组不会触发 computed 重算，
+    // 依赖 execVersion 才能让侧栏（分流器面板等）的邻接关系与 3D 场景同步刷新。
+    commandQueue.value?.execVersion.value;
+    return new BuildingInfo(data.value.buildings);
+});
+provide(buildingInfoKey, buildingInfo);
+
+const allIconLayouts = new Map<number, string>([
+    [1, "无"],
+    [10, "1-1"],
+    [11, "1-2"],
+    [20, "2-1"],
+    [21, "2-2"],
+    [22, "2-3"],
+    [23, "2-4"],
+    [24, "2-5"],
+    [30, "3-1"],
+    [31, "3-2"],
+    [32, "3-3"],
+    [33, "3-4"],
+    [40, "4-1"],
+    [41, "4-2"],
+    [50, "5-1"],
+    [51, "5-2"],
+]);
+const iconLayout = computed<number>({
+    get() {
+        return data.value?.header.layout ?? 0;
+    },
+    set(v) {
+        data.value!.header.layout = v;
+    },
+});
+
+const editingIconSlot = ref<number | null>(null);
+const editHeaderIcon = (index: number) => {
+    if (!data.value) return;
+    editingIconSlot.value = index;
+    iconPickerModal.value?.open();
+};
+const setHeaderIcon = (iconId: number) => {
+    if (data.value && editingIconSlot.value !== null)
+        data.value.header.icons[editingIconSlot.value] = iconId;
+    editingIconSlot.value = null;
+};
+
+/** 将 properties 原始字符串解析为 [{ name, value }] 列表 */
+const propertyPairs = computed<{ name: string; value: string }[]>(() => {
+    const raw = data.value?.header.properties ?? "";
+    if (!raw) return [];
+    return raw
+        .split(";")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .map((s) => {
+            const idx = s.indexOf(":");
+            if (idx < 0) return { name: s, value: "" };
+            return { name: s.substring(0, idx), value: s.substring(idx + 1) };
+        });
+});
+
+const rebuildProperties = (pairs: { name: string; value: string }[]) => {
+    data.value!.header.properties = pairs
+        .map((p) => `${p.name}:${p.value};`)
+        .join("");
+};
+
+const updateProperty = (
+    index: number,
+    field: "name" | "value",
+    val: string
+) => {
+    const pairs = propertyPairs.value.map((p) => ({ ...p }));
+    pairs[index][field] = val;
+    rebuildProperties(pairs);
+};
+
+const addProperty = () => {
+    const pairs = [...propertyPairs.value, { name: "", value: "" }];
+    rebuildProperties(pairs);
+};
+
+const removeProperty = (index: number) => {
+    const pairs = propertyPairs.value.filter((_, i) => i !== index);
+    rebuildProperties(pairs);
+};
+
+const encodeBp = () => {
+    if (!codeExpired.value || !data.value) return;
+    bpStr.value = toStr(data.value);
+    codeExpired.value = false;
+};
+const bpStrLatest = () => {
+    encodeBp();
+    return bpStr.value;
+};
+
+const bpStrInput = ref("");
+const bpStrDisplay = () => {
+    if (codeExpired.value) return "BLUEPRINT:...";
+    const len = bpStr.value.length;
+    if (len < 1000) return bpStr.value;
+    return (
+        bpStr.value.substring(0, 400) +
+        "\n...\n" +
+        bpStr.value.substring(len - 400, len)
+    );
+};
+watchEffect(() => {
+    bpStrInput.value = bpStrDisplay();
+});
+
+const bpUrl = ref("");
+watchEffect(() => {
+    if (codeExpired.value && bpUrl.value) {
+        URL.revokeObjectURL(bpUrl.value);
+        bpUrl.value = "";
+    }
+});
+const prepareSave = () => {
+    if (!bpUrl.value) {
+        bpUrl.value = URL.createObjectURL(
+            new Blob([bpStrLatest()], { type: "text/plain" })
+        );
+    }
+};
+onUnmounted(() => {
+    if (bpUrl.value) {
+        URL.revokeObjectURL(bpUrl.value);
+        bpUrl.value = "";
+    }
+});
+
+// 用于判断蓝图是否被替换（而非同一份重新粘贴）：
+// 若建筑数量或末尾 33 字符（" + 32 位 MD5 校验）变化，则视为新蓝图，重置相机视角
+let prevMd5Suffix = "";
+let prevBuildingsCount = -1;
+
+/**
+ * 载入蓝图。`parsed` 为资源管理器的预解析结果，传了就跳过重复解析。
+ * 返回是否成功：失败时保留当前 data / 主蓝图文本 / 3D 预览不动的既有行为。
+ */
+const parseBp = (s: string, parsed?: BlueprintData) => {
+    // 加载新蓝图或清空时退出编辑模式，恢复预览
+    if (placement.appMode === "edit") exitEditMode();
+    const md5Suffix = s.length >= 33 ? s.slice(-33) : "";
+    if (s) {
+        try {
+            data.value = shallowReactive(parsed ?? fromStr(s.trim()));
+            data.value.header = reactive(data.value.header);
+            parseErrorMessage.value = "";
+            watch(data.value, () => {
+                codeExpired.value = true;
+                blueprintRevision.value++;
+            });
+            if (typeof gtag !== "undefined") {
+                gtag("event", "bp_parse", {
+                    bp_length: s.length,
+                });
+            }
+        } catch (e) {
+            parseErrorMessage.value = String(e);
+            console.error(e);
+            // 解析失败：不更新 prev 状态，也不重置相机
+            selectedBuildingIndex.value = null;
+            bpStr.value = s;
+            codeExpired.value = false;
+            return false;
+        }
+    } else {
+        data.value = null;
+        parseErrorMessage.value = "";
+    }
+
+    const newBuildingsCount = data.value?.buildings.length ?? 0;
+    const blueprintChanged =
+        md5Suffix !== prevMd5Suffix || newBuildingsCount !== prevBuildingsCount;
+    prevMd5Suffix = md5Suffix;
+    prevBuildingsCount = newBuildingsCount;
+
+    if (blueprintChanged) {
+        renderer.value?.resetCamera();
+    }
+
+    selectedBuildingIndex.value = null;
+    bpStr.value = s;
+    codeExpired.value = false;
+    // 导入蓝图：把面板设置固化为「已生效」快照，本次及之后的中途重建都按它渲染
+    captureRenderSettings();
+    // 设置只在导入时生效：模型已经加载过时不会自动重挂，这里显式重挂一次。
+    // 编辑器重建路径不再每帧重挂（见 BlueprintEditor.vue 的 reapplyMaterials: false），
+    // 否则每次删除/编辑都会把已编译的 program 打回未编译。
+    reapplyLoadedModelMaterials(getAppliedRenderSettings());
+    // 重新导入后场景已按最新设置重建，清掉「待生效」提示
+    settingsDirty.value = false;
+    return true;
+};
+
+/**
+ * 注入给资源管理器的三个按钮：与「保存文件」下载同源。
+ * 必须复用 `bpStrLatest()`（内部按 codeExpired 调 encodeBp → toStr），
+ * 直接 `toStr(data.value)` 会绕过脏标记，保存内容可能与界面不一致。
+ * 未载入蓝图或序列化失败时返回空串，按钮随之置灰。
+ */
+const getBlueprintText = (): string => {
+    if (!data.value) return "";
+    try {
+        return bpStrLatest();
+    } catch {
+        return "";
+    }
+};
+
+/** 轻量存在性判断：资源管理器用它算按钮状态，避免渲染期触发序列化 */
+const hasBlueprint = (): boolean => data.value !== null;
+
+/** 首页粘贴 / 导入写入的缓存；与资源管理器共用同一个 IndexedDB，实例分开也无妨 */
+const importCache = createIndexedDbCache();
+
+/**
+ * 首页「文本粘贴 / 文件导入」成功后把蓝图写入 IndexedDB，
+ * 让资源管理器的「最近打开的文件」能看到这次导入。
+ * 文件名优先取缩略图文字（header.shortDesc），为空时用来源兜底名。
+ */
+const cacheImportedBlueprint = async (fallbackName: string): Promise<void> => {
+    if (!data.value) return;
+    let text = "";
+    try {
+        text = bpStrLatest();
+    } catch {
+        return;
+    }
+    if (!text) return;
+
+    const desc = (data.value.header.shortDesc ?? "").trim();
+    const name = desc || fallbackName;
+    // 显示名保留缩略图文字原样；存储路径去掉分隔符，避免「另存为」把它当子目录
+    const storageName = name.replace(/[\\/]/g, "_");
+    const record: CachedBlueprintFile = {
+        // 同名缩略图文字视为同一份导入，重复粘贴只刷新时间，不产生多条记录
+        id: `local:import:${name}`,
+        name,
+        path: storageName,
+        text,
+        sourceType: "local",
+        size: new TextEncoder().encode(text).byteLength,
+        cachedAt: Date.now(),
+        openedAt: Date.now(),
+        dirName: t("导入"),
+    };
+    // 缓存失败只影响「最近打开」列表，不打断已完成的导入
+    await importCache.put(record).catch(() => undefined);
+};
+
+/** 资源管理器打开成功后的回调：payload.parsed 已是解析结果，跳过重复解析 */
+const onResourceBlueprintOpen = (payload: OpenBlueprintPayload) => {
+    parseBp(payload.text, payload.parsed);
+};
+
+// 照片 → 地基蓝图
+const rgbaOpen = ref(false);
+const photoInput = ref<HTMLInputElement | null>(null);
+
+const fromPhoto = async (file: File) => {
+    working.value = true;
+    try {
+        const bp = await photoToBlueprint(file);
+        parseBp(toStr(bp));
+    } catch (err) {
+        parseErrorMessage.value = t("照片解析失败") + ": " + String(err);
+        console.error(err);
+    } finally {
+        working.value = false;
+    }
+};
+
+const onPhotoFile = (e: Event) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = ""; // 允许重复选择同一文件
+    if (file) fromPhoto(file);
+};
+
+// 拖拽状态
+const isDragOver = ref(false);
+
+// 拖拽进入
+const onDragOver = (e: DragEvent) => {
+    isDragOver.value = true;
+    if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = "copy";
+    }
+};
+
+// 拖拽离开
+const onDragLeave = () => {
+    isDragOver.value = false;
+};
+
+// 拖拽放下：读取文件内容并解析
+const onDrop = async (e: DragEvent) => {
+    isDragOver.value = false;
+    if (!e.dataTransfer) return;
+
+    const files = e.dataTransfer.files;
+    if (files.length === 0) return;
+
+    const file = files[0];
+    // 限制文件类型：仅允许 .txt 或 text/plain
+    const isTxt =
+        file.name.toLowerCase().endsWith(".txt") || file.type === "text/plain";
+
+    if (!isTxt) {
+        parseErrorMessage.value = t("仅支持 .txt 文件");
+        return;
+    }
+
+    working.value = true;
+    try {
+        if (parseBp(await file.text())) {
+            void cacheImportedBlueprint(file.name);
+        }
+    } catch (err) {
+        parseErrorMessage.value = String(err);
+        console.error(err);
+    } finally {
+        working.value = false;
+    }
+};
+const onBpFile = async (e: Event) => {
+    const input = e.target as HTMLInputElement;
+    if (input.files && input.files[0]) {
+        const file = input.files[0];
+        // 限制文件类型：仅允许 .txt 或 text/plain
+        const isTxt =
+            file.name.toLowerCase().endsWith(".txt") ||
+            file.type === "text/plain";
+
+        if (!isTxt) {
+            parseErrorMessage.value = t("仅支持 .txt 文件");
+            input.value = "";
+            return;
+        }
+
+        working.value = true;
+        try {
+            if (parseBp(await file.text())) {
+                void cacheImportedBlueprint(file.name);
+            }
+        } catch (err) {
+            parseErrorMessage.value = String(err);
+            console.error(err);
+        } finally {
+            working.value = false;
+        }
+    }
+    input.value = "";
+};
+
+const onCopy = (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", bpStrLatest());
+};
+
+const onCut = (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", bpStrLatest());
+    parseBp("");
+};
+
+const onTextChange = (e: Event) => {
+    if (parseBp((e.target as HTMLTextAreaElement).value)) {
+        void cacheImportedBlueprint(t("粘贴的蓝图"));
+    }
+};
+
+const onPaste = (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    e.preventDefault();
+    (e.target as HTMLElement).blur();
+    if (parseBp(e.clipboardData.getData("text/plain"))) {
+        void cacheImportedBlueprint(t("粘贴的蓝图"));
+    }
+};
+
+const copy = async () => {
+    working.value = true;
+    try {
+        await navigator.clipboard.writeText(bpStrLatest());
+    } catch {
+        alert(t("复制粘贴不支持"));
+    }
+    working.value = false;
+};
+
+const paste = async () => {
+    working.value = true;
+    try {
+        if (parseBp(await navigator.clipboard.readText())) {
+            void cacheImportedBlueprint(t("粘贴的蓝图"));
+        }
+    } catch {
+        alert(t("复制粘贴不支持"));
+    }
+    working.value = false;
+};
+
+const placement = usePlacement();
+
+const hotkey = (event: KeyboardEvent) => {
+    const isEdit = placement.appMode === "edit";
+
+    if (event.isComposing) return;
+    // Track Shift for free placement
+    // Shift：仅编辑模式
+    if ((event.code === "ShiftLeft" || event.code === "ShiftRight") && isEdit) {
+        if (placement.mode === "placing") placement.freePlacement = true;
+    }
+
+    // Ctrl+Z/Y
+    if (event.ctrlKey && !event.altKey) {
+        if (event.code === "KeyZ") {
+            if (event.shiftKey) commandQueue.value?.redo();
+            else commandQueue.value?.undo();
+        } else if (event.code === "KeyY" && !event.shiftKey) {
+            commandQueue.value?.redo();
+        }
+        return;
+    }
+
+    // Esc：仅编辑模式，分层
+    if (event.code === "Escape") {
+        if (!isEdit) return;
+        if (placement.mode !== "idle") resetToIdle();
+        else palette.value?.collapse();
+        return;
+    }
+
+    // 编辑模式专属
+    // X：进入删除模式
+    if (event.code === "KeyX" && isEdit) {
+        enterDeleteMode();
+        return;
+    }
+    // Tab：切换变形样式（四向分流器 38/39/40 三种形态），仅放置模式下生效，
+    // 并且要吃掉默认的焦点切换行为（3D 画布不应被 Tab 移走焦点）
+    if (event.code === "Tab" && isEdit && placement.mode === "placing") {
+        event.preventDefault();
+        cycleBuildingVariant();
+        return;
+    }
+    // R：传送带切换路径走法，其他建筑旋转 90°（仅在放置模式）
+    if (event.code === "KeyR" && isEdit && placement.mode === "placing") {
+        if (
+            placement.selectedItemId !== null &&
+            isBelt(placement.selectedItemId)
+        )
+            renderer.value?.cycleBeltPathMode();
+        else rotateBuilding();
+        return;
+    }
+    // 1-9：切换分类并展开建筑列表
+    if (event.code >= "Digit1" && event.code <= "Digit9" && isEdit) {
+        const cat = parseInt(event.code.slice(5));
+        placement.categoryIndex = cat;
+        palette.value?.expand();
+        if (placement.mode === "deleting") resetToIdle();
+        return;
+    }
+    // F1-F12：选中建筑并呼唤出建筑列表（删除模式下忽略，避免静默切回放置模式）
+    if (event.code.startsWith("F") && isEdit && placement.mode !== "deleting") {
+        event.preventDefault();
+        const fn = parseInt(event.code.slice(1));
+        if (fn >= 1 && fn <= 12) {
+            const cat = buildingCategories.find(
+                (c) => c.key === placement.categoryIndex
+            );
+            if (cat && fn <= cat.buildings.length) {
+                const b = cat.buildings[fn - 1];
+                if (!b.disabled) {
+                    if (b.foundation) selectFoundation();
+                    else selectBuilding(b.itemId, b.modelIndex);
+                }
+            }
+        }
+        palette.value?.expand();
+        return;
+    }
+    // N：重置镜头到初始状态（预览/编辑模式均可用）
+    if (event.code === "KeyN") {
+        renderer.value?.resetCamera();
+        return;
+    }
+    // O：快速打开蓝图面板（放置模式下不触发）
+    if (event.code === "KeyO") {
+        // if (placement.mode === 'placing') return;
+        if (pinned.value) return; // 固定状态时不响应快捷键
+        expandSidebar.value = !expandSidebar.value;
+        if (expandSidebar.value) activeTab.value = "info";
+    }
+
+    // Alt/Meta，无默认功能，不触发
+    if (event.altKey || event.metaKey) return;
+
+    // 在输入框/文本域中打字时不触发
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+    )
+        return;
+
+    // ↑/↓：放置传送带时调整整条带的放置高度（整层步进，见 data/阶梯高度传送带.json）。
+    // 预览刷新由 BlueprintEditor 内部的 watchEffect 读取 placement.beltZ 自动触发。
+    if (
+        (event.code === "ArrowUp" || event.code === "ArrowDown") &&
+        isEdit &&
+        placement.mode === "placing" &&
+        placement.selectedItemId !== null &&
+        isBelt(placement.selectedItemId)
+    ) {
+        event.preventDefault();
+        adjustBeltZ(event.code === "ArrowUp" ? 1 : -1);
+        return;
+    }
+
+    // ←/→：放置传送带时调整拧转角度（左减右加，每次 15°）。
+    // 未设 A 点时作用于整条带；设了 A 点后 A 点角度锁定，只改目标角度。
+    if (
+        (event.code === "ArrowLeft" || event.code === "ArrowRight") &&
+        isEdit &&
+        placement.mode === "placing" &&
+        placement.selectedItemId !== null &&
+        isBelt(placement.selectedItemId)
+    ) {
+        event.preventDefault();
+        adjustBeltTilt(event.code === "ArrowRight" ? 15 : -15);
+        return;
+    }
+
+    // /：打开使用教程
+    if (event.key === "/") {
+        event.preventDefault();
+        tutorialModal.value?.open();
+    }
+};
+
+// Shift
+const onKeyUp = (event: KeyboardEvent) => {
+    if (event.code === "ShiftLeft" || event.code === "ShiftRight")
+        placement.freePlacement = false;
+};
+// 失焦兜底：窗口失焦 / 页面隐藏时浏览器不再派发 keyup，
+// 强制清空「按住 Shift = 自由放置」等按键状态，避免卡在按下态。
+const resetHeldKeys = () => {
+    placement.freePlacement = false;
+};
+const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") resetHeldKeys();
+};
+// 原生右键菜单同样会吞掉 keyup；只对真的会弹菜单的右键复位（画布右键已被 preventDefault）
+const onContextMenuFallback = (event: Event) => {
+    if (!event.defaultPrevented) resetHeldKeys();
+};
+// 添加事件监听
+onMounted(() => {
+    document.body.addEventListener("keydown", hotkey);
+    document.body.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", resetHeldKeys);
+    window.addEventListener("contextmenu", onContextMenuFallback);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+});
+// 移除事件监听
+onUnmounted(() => {
+    document.body.removeEventListener("keydown", hotkey);
+    document.body.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", resetHeldKeys);
+    window.removeEventListener("contextmenu", onContextMenuFallback);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+});
+// 初始化建筑面板
+const palette = ref<InstanceType<typeof BuildingPalette> | null>(null);
+
+const onModeButton = () => {
+    if (placement.appMode === "edit") {
+        // 保存：无条件刷回代码框 → 回预览
+        if (data.value) {
+            bpStr.value = toStr(data.value);
+            codeExpired.value = false;
+        }
+        exitEditMode();
+    } else {
+        // 编辑：data 为空则自动创建空蓝图
+        if (!data.value) {
+            parseBp(toStr(createEmptyBlueprint())); // 复用 parseBp，保证 bpStr/codeExpired 一致
+        }
+        // 进入编辑前把蓝图展开成"全球画布"（一条纬度带一个区域）：
+        // 之后建筑/地基/传送带都能放在星球任意纬度，导出时再收缩回游戏惯例的紧凑区域
+        if (data.value && expandToGlobalCanvas(data.value)) {
+            selectedBuildingIndex.value = null;
+        }
+        enterEditMode();
+    }
+};
+</script>
+
+<style lang="scss">
+body {
+    margin: 0;
+    background: black;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
+        Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+}
+
+.container {
+    width: 100vw;
+    height: 100vh;
+    position: relative;
+}
+
+.expand-btn {
+    position: absolute;
+    right: 0;
+    top: 0;
+    height: 60px;
+    width: 60px;
+    background: url(@/assets/icons/menu.svg) center no-repeat, #00000060;
+    border: 0;
+    /* 右上角开关按钮：高于侧栏（20），侧栏展开时仍可点击 */
+    z-index: 21;
+
+    &.expanded {
+        background: url(@/assets/icons/close.svg) center no-repeat;
+    }
+}
+
+.pin-btn {
+    position: absolute;
+    right: 60px;
+    /* 位于关闭按钮左侧 */
+    top: 0;
+    height: 60px;
+    width: 60px;
+    border: 0;
+    /* 置顶按钮：与关闭按钮同层，高于侧栏（20） */
+    z-index: 21;
+    opacity: 0.55;
+    background: url(@/assets/icons/pin.svg) center / 24px no-repeat, #00000060;
+    transition: opacity 0.2s, background-color 0.2s, transform 0.2s;
+
+    &.active {
+        opacity: 1;
+        background-color: #64a0dc;
+        // transform: rotate(45deg);
+    }
+}
+
+/* 侧栏滚动时 tab 条固定在最上方；背景需不透明，避免滚动的列表从缝里透出来 */
+.tab-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    margin: 0 -10px;
+    padding: 0 10px;
+    background: #0b0f14f2;
+    backdrop-filter: blur(6px);
+}
+
+.tab {
+    height: 60px;
+    width: 50px;
+    opacity: 0.5;
+    display: inline-block;
+
+    &.active {
+        opacity: 1;
+    }
+}
+
+.info-tab {
+    background: url(@/assets/icons/menu.svg) center no-repeat;
+}
+
+.operations-tab {
+    background: url(@/assets/icons/settings.svg) center no-repeat;
+}
+
+.stats-tab {
+    background: url(@/assets/icons/stats-tab-icon.png) center / 32px no-repeat;
+}
+
+.resource-tab {
+    background: url(@/assets/icons/resources.svg) center / 32px no-repeat;
+}
+
+.empty-hint {
+    color: gray;
+    font-size: 0.85rem;
+}
+
+.row {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+}
+
+.sidebar {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 420px;
+    overflow-y: auto;
+    box-sizing: border-box;
+    background: #000000b0;
+    color: white;
+    /* 侧栏展开时置于最上层：高于底部建筑面板（10）与 3D 覆盖层，避免被遮挡；
+       仍需低于弹窗（100），保证侧栏内打开的对话框正常覆盖 */
+    z-index: 20;
+    display: none;
+    padding-left: 10px;
+    padding-right: 10px;
+
+    @media screen and (max-width: 360px) {
+        width: 100%;
+    }
+
+    section {
+        margin: 5px 0;
+    }
+
+    /* 缩略图正下方的缩略图文字：单行居中，超长省略 */
+    .icon-caption-wrap {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 90px;
+    }
+
+    .icon-caption {
+        max-width: 90px;
+        font-size: 0.8rem;
+        line-height: 1.2;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #d0d0d0;
+        transform: translateY(-20px);
+        text-shadow: 0 0 2px #00000060;
+        font-weight: 900;
+    }
+
+    footer {
+        margin-top: auto;
+        margin-bottom: 5px;
+        color: gray;
+    }
+
+    &.expanded {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .error {
+        color: red;
+    }
+
+    button,
+    .button {
+        color: inherit;
+        background: #64a0dc;
+        border: 0;
+        box-sizing: border-box;
+        font-size: 0.9rem;
+        padding: 1px 4px;
+        margin: 0;
+        text-decoration: none;
+        text-align: center;
+        user-select: none;
+        cursor: pointer;
+
+        &[disabled] {
+            background: gray;
+            cursor: default;
+        }
+    }
+
+    textarea,
+    input[type="text"],
+    select {
+        background: #ffffff40;
+        border: 0;
+        width: 100%;
+        font-size: 0.9rem;
+        box-sizing: border-box;
+        resize: none;
+        color: inherit;
+
+        &:focus {
+            background: #4f6671;
+        }
+    }
+
+    /* ---------- 蓝图属性：游戏内样式（切角标签 + 整行内容 + 新建按钮） ---------- */
+    .props-header {
+        align-items: flex-end;
+        column-gap: 5px;
+    }
+
+    .prop-add {
+        flex: none;
+        align-self: flex-end;
+        padding: 2px 10px;
+        white-space: nowrap;
+        background: #4a90d9;
+
+        &:hover {
+            background: #5aa0ec;
+        }
+    }
+
+    .properties-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 6px;
+    }
+
+    .property-item {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .property-name-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 6px;
+    }
+
+    $tag-cut: 10px;
+    $tag-clip: polygon(
+        0 0,
+        100% 0,
+        100% calc(100% - #{$tag-cut}),
+        calc(100% - #{$tag-cut}) 100%,
+        0 100%
+    );
+
+    .property-name-row .prop-tag {
+        flex: 0 1 72%;
+        min-width: 0;
+        padding: 1px;
+        background: rgba(150, 195, 235, 0.65);
+        clip-path: $tag-clip;
+    }
+
+    .property-name-row .prop-name {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 3px 8px;
+        border: 0;
+        border-radius: 0;
+        background: rgba(20, 36, 54, 0.92);
+        clip-path: $tag-clip;
+
+        &::placeholder {
+            color: rgba(255, 255, 255, 0.38);
+        }
+
+        &:focus {
+            background: rgba(36, 60, 88, 0.95);
+        }
+    }
+
+    .property-item .prop-value {
+        box-sizing: border-box;
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, 0.1);
+
+        &::placeholder {
+            color: rgba(255, 255, 255, 0.35);
+        }
+
+        &:focus {
+            background: rgba(100, 160, 220, 0.18);
+        }
+    }
+
+    .property-name-row .prop-del {
+        flex: none;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        line-height: 1;
+        font-size: 14px;
+        border: 0;
+        border-radius: 50%;
+        background: rgba(192, 57, 43, 0.28);
+        color: #ff8d7d;
+        transition: background 0.15s, color 0.15s;
+
+        &:hover {
+            background: #c0392b;
+            color: #fff;
+        }
+    }
+
+    /* ---------- 蓝图代码区样式微调 ---------- */
+    .bp-code {
+        word-break: break-all;
+        font-family: "Menlo", "Consolas", monospace;
+        font-size: 0.8rem;
+        line-height: 1.4;
+        background: #1e2a33;
+        border-radius: 4px;
+        padding: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+
+        &:focus {
+            background: #1e2a33;
+            border-color: #64a0dc;
+        }
+    }
+}
+
+.bp-code {
+    word-break: break-all;
+    font-family: "Menlo", "Consolas", monospace;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    background: #1e2a33;
+    border-radius: 4px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+
+    &:focus {
+        background: #1e2a33;
+        border-color: #64a0dc;
+    }
+
+    // 拖拽悬停时高亮
+    &.drag-over {
+        border-color: #64a0dc;
+        background: #24384d;
+        box-shadow: 0 0 0 2px rgba(100, 160, 220, 0.35);
+    }
+}
+
+ul.operations {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    flex: auto;
+
+    > li {
+        display: block;
+        list-style: none;
+        border-bottom: 1px solid #fff6;
+        margin: 0;
+
+        button,
+        .select-li {
+            box-sizing: border-box;
+            padding: 5px;
+            color: white;
+            width: 100%;
+            background: transparent;
+            text-align: start;
+
+            &[disabled] {
+                background: transparent;
+                opacity: 0.5;
+            }
+        }
+
+        img {
+            vertical-align: middle;
+        }
+    }
+}
+
+.select-li {
+    display: flex;
+
+    > select {
+        margin-left: 5px;
+        flex: 1 100px;
+    }
+}
+
+/* ---------- 渲染高级设置 ---------- */
+.operations-panel {
+    display: flex;
+    flex-direction: column;
+    /* 固定高度：预留顶部 tabs（60px）与底部 footer 的空间，剩余部分由面板自持。
+       内容超出时在面板内滚动，避免把最底部的 footer 顶出视口。 */
+    height: calc(100vh - 100px);
+    flex: none;
+    min-height: 0;
+    overflow-y: auto;
+
+    /* 自定义细滚动条：与 TutorialModal / SWStatus 的深色主题保持一致 */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(128, 124, 124, 0.4) rgba(255, 255, 255, 0.08);
+
+    &::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(100, 160, 220, 0.35);
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+        background: rgba(100, 160, 220, 0.55);
+    }
+}
+
+ul.operations > li.render-settings-li {
+    border-bottom: 0;
+    padding: 2px 0;
+}
+
+ul.operations > li.github-settings-li {
+    border-bottom: 0;
+    padding: 2px 0;
+}
+
+/* ---------- 布局切换入口（旧版壳独有） ---------- */
+ul.operations > li.layout-settings-li {
+    border-bottom: 0;
+    padding: 2px 0;
+}
+
+.layout-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 6px 0;
+    padding: 6px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.layout-switch-link {
+    color: #8cc4ff;
+    font-size: 0.85rem;
+    text-decoration: none;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+.render-settings,
+.input-settings {
+    flex: none;
+    margin: 6px 0;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    overflow: hidden;
+}
+
+/* 用两级类名压过 .sidebar button 的通用按钮样式 */
+.render-settings .advanced-toggle,
+.input-settings .advanced-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.08);
+    }
+}
+
+.render-settings .switch-track,
+.input-settings .switch-track {
+    position: relative;
+    flex: none;
+    width: 38px;
+    height: 20px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.24);
+    transition: background 0.15s;
+
+    &::after {
+        content: "";
+        position: absolute;
+        left: 2px;
+        top: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: transform 0.15s;
+    }
+
+    &.on {
+        background: #64a0dc;
+
+        &::after {
+            transform: translateX(18px);
+        }
+    }
+}
+
+.render-settings .switch {
+    flex: none;
+    display: inline-flex;
+    cursor: pointer;
+
+    input {
+        display: none;
+    }
+
+    input:checked + .switch-track {
+        background: #64a0dc;
+
+        &::after {
+            transform: translateX(18px);
+        }
+    }
+
+    input:disabled + .switch-track {
+        opacity: 0.4;
+    }
+}
+
+.advanced-body,
+.input-settings-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px 10px 10px;
+    font-size: 0.9rem;
+}
+
+.option-row,
+.channel-row,
+.field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.channel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-left: 10px;
+    border-left: 2px solid rgba(100, 160, 220, 0.5);
+
+    &.disabled {
+        opacity: 0.5;
+    }
+}
+
+.channel-name code {
+    margin-left: 4px;
+    font-family: "Menlo", "Consolas", monospace;
+    font-size: 0.78rem;
+    color: #9ec4e8;
+}
+
+.render-settings .field-row input[type="text"] {
+    flex: none;
+    width: 90px;
+    text-align: right;
+}
+
+.slider-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    input[type="range"] {
+        width: 100%;
+        margin: 0;
+        accent-color: #64a0dc;
+    }
+}
+
+.slider-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.75rem;
+    color: #aaa;
+}
+
+.settings-hint {
+    font-size: 0.8rem;
+    color: #bbb;
+
+    &.dirty {
+        color: #ffcf6b;
+    }
+}
+
+/* ---------- 键鼠操作设置 ---------- */
+ul.operations > li.input-settings-li {
+    border-bottom: 0;
+    padding: 2px 0;
+}
+
+.input-settings {
+    display: flex;
+    flex-direction: column;
+}
+
+.input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-left: 10px;
+    border-left: 2px solid rgba(100, 160, 220, 0.5);
+}
+
+.input-group-title {
+    font-size: 0.8rem;
+    color: #9ec4e8;
+}
+
+/* 一行 = 动作名 + 按键 + 修饰键，用 grid 对齐两个下拉 */
+.input-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.input-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.input-row select {
+    width: auto;
+    min-width: 52px;
+    padding: 1px 4px;
+    color: inherit;
+}
+
+.input-row .input-device {
+    min-width: 70px;
+}
+
+.input-settings .settings-hint.conflict {
+    color: #ff8f8f;
+}
+
+/* 视角灵敏度：标题行（名称 + 当前倍率）+ 滑条 + 两端刻度，整块归到区域一里 */
+.sensitivity-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    input[type="range"] {
+        width: 100%;
+        margin: 0;
+        accent-color: #64a0dc;
+    }
+}
+
+.sensitivity-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sensitivity-value {
+    flex: none;
+    font-size: 0.78rem;
+    color: #9ec4e8;
+}
+
+/* ---------- 离线模型包 ---------- */
+.pack-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 2px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.16);
+}
+
+.pack-status {
+    flex: none;
+    font-size: 0.78rem;
+    color: #9ec4e8;
+}
+
+.pack-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.render-settings .pack-action {
+    position: relative;
+    flex: auto;
+    overflow: hidden;
+    padding: 5px 10px;
+    border: 1px solid rgba(100, 160, 220, 0.6);
+    border-radius: 4px;
+    background: rgba(100, 160, 220, 0.18);
+    color: inherit;
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+
+    &:hover:not([disabled]) {
+        background: rgba(100, 160, 220, 0.32);
+    }
+
+    &[disabled] {
+        opacity: 0.45;
+        cursor: default;
+    }
+
+    &.is-downloading .pack-action-fill {
+        background: linear-gradient(
+            90deg,
+            rgba(77, 143, 204, 0.55),
+            rgba(143, 214, 255, 0.85),
+            rgba(77, 143, 204, 0.55)
+        );
+        background-size: 200% 100%;
+        animation: pack-action-flow 1.2s linear infinite;
+    }
+
+    &.is-checking .pack-action-fill {
+        width: 35%;
+        background: rgba(100, 160, 220, 0.45);
+        animation: pack-action-slide 1.1s ease-in-out infinite;
+    }
+}
+
+.pack-action-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 0;
+    pointer-events: none;
+    transition: width 0.25s ease-out;
+}
+
+.pack-action-label {
+    position: relative;
+    z-index: 1;
+}
+
+@keyframes pack-action-flow {
+    from {
+        background-position: 0 0;
+    }
+    to {
+        background-position: -200% 0;
+    }
+}
+
+@keyframes pack-action-slide {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(290%);
+    }
+}
+
+.footer-links {
+    display: inline-block;
+    margin-left: 10px;
+    font-size: 0.78rem;
+    color: gray;
+    white-space: nowrap;
+
+    a {
+        color: #64a0dc;
+        text-decoration: underline;
+        text-decoration-color: rgba(100, 160, 220, 0.35);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+        transition:
+            color 0.15s ease,
+            text-decoration-color 0.15s ease;
+
+        &::after {
+            content: "↗";
+            margin-left: 2px;
+            font-size: 0.9em;
+            opacity: 0.55;
+        }
+
+        &:hover {
+            color: #8fd6ff;
+            text-decoration-color: rgba(143, 214, 255, 0.7);
+
+            &::after {
+                opacity: 1;
+            }
+        }
+
+        &:focus-visible {
+            outline: 1px solid #64a0dc;
+            outline-offset: 2px;
+            border-radius: 2px;
+        }
+    }
+}
+</style>
+
+<i18n>
+{
+    zh: {
+        "复制": "复制",
+        "粘贴": "粘贴",
+        "粘贴的蓝图": "粘贴的蓝图",
+        "导入": "导入",
+        "选择文件": "选择文件",
+        "清空": "清空",
+        "复制粘贴不支持": "不支持，请手动复制",
+        "保存文件": "保存文件",
+        "批量替换": "批量替换",
+        "撤销": "撤销",
+        "重做": "重做",
+        "自动选择语言": "自动选择",
+        "新建属性": "新建属性",
+        "新属性": "新属性",
+        "属性内容": "属性内容",
+        "删除属性": "删除属性",
+        "固定面板": "固定面板（固定后无法点击隐藏）",
+        "右键点击剔除": "右键点击建筑可剔除",
+        "仅支持 .txt 文件": "仅支持 .txt 文件",
+        "拖拽文件到此处打开": "拖拽文件到此处打开",
+        "编辑": "编辑",
+        "保存": "保存",
+        "请先打开蓝图": "请先打开蓝图",
+        "高级": "高级",
+        "展示真实模型": "展示真实模型",
+        "开启贴图": "开启贴图",
+        "反照率": "反照率",
+        "法线": "法线",
+        "高光/粗糙": "高光/粗糙",
+        "自发光": "自发光",
+        "特效": "特效",
+        "污渍": "污渍",
+        "玻璃": "玻璃",
+        "渲染最大模型": "渲染最大模型",
+        "无限": "无限",
+        "修改后需重新导入蓝图才能生效": "修改后需重新导入蓝图才能生效",
+        "设置已修改，重新导入蓝图后生效": "设置已修改，重新导入蓝图后生效",
+        "当前素材包未提供该通道贴图": "当前素材包未提供该通道贴图",
+        "GitHub": "GitHub",
+        "反馈": "反馈",
+        "资源管理器": "资源管理器",
+        "界面布局": "界面布局",
+        "切换到新版布局": "切换到新版布局",
+
+        "离线模型包": "离线模型包",
+        "下载全部模型": "下载全部模型",
+        "继续下载": "继续下载",
+        "重试下载": "重试下载",
+        "取消下载": "取消下载",
+        "已下载": "已下载",
+        "已是离线状态": "已是离线状态",
+        "下载中": "下载中",
+        "待下载": "待下载",
+        "检查中…": "检查中…",
+        "下载失败": "下载失败",
+        "不支持": "不支持",
+        "已关闭": "已关闭",
+        "下载完成前无法切换渲染设置": "下载完成前无法切换渲染设置",
+        "已缓存到本地，断网也能查看这些模型": "已缓存到本地，断网也能查看这些模型",
+        "可选：把全部模型存到本地，断网也能看 3D 模型": "可选：把全部模型存到本地，断网也能看 3D 模型",
+        "当前浏览器不支持本地缓存，模型仍可在联网时加载": "当前浏览器不支持本地缓存，模型仍可在联网时加载",
+        "本地持久化已在构建配置中关闭，模型仍可在联网时加载": "本地持久化已在构建配置中关闭，模型仍可在联网时加载",
+        "正在检查本地已缓存的模型…": "正在检查本地已缓存的模型…",
+
+        "键鼠操作": "键鼠操作",
+        "相机 / 地图": "相机 / 地图",
+        "拖动操作": "拖动操作",
+        "视角操作": "视角操作",
+        "视角灵敏度": "视角灵敏度",
+        "快捷操作": "快捷操作",
+        "暂无可设置操作": "暂无可设置操作",
+        "恢复默认": "恢复默认",
+        "左键": "左键",
+        "滚轮": "滚轮",
+        "右键": "右键",
+        "无": "无",
+        "不绑定": "不绑定",
+        "Ctrl": "Ctrl",
+        "Shift": "Shift",
+        "Alt": "Alt",
+        "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键": "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键",
+        "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动": "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动"
+    },
+    en: {
+        "复制": "Copy",
+        "粘贴": "Paste",
+        "粘贴的蓝图": "Pasted blueprint",
+        "导入": "Import",
+        "选择文件": "Select File",
+        "清空": "Clear",
+        "复制粘贴不支持": "Not supported, please copy manually",
+        "保存文件": "Save File",
+
+        "批量替换": "Batch Replace",
+        "撤销": "Undo",
+        "重做": "Redo",
+        "自动选择语言": "Auto Select",
+        "新建属性": "New Property",
+        "新属性": "New Property",
+        "属性内容": "Property Value",
+        "删除属性": "Delete Property",
+        "固定面板": "Pin panel (cannot be hidden by clicking)",
+        "右键点击剔除": "Right-click a building to remove it",
+        "仅支持 .txt 文件": "Only .txt files are supported",
+        "拖拽文件到此处打开": "Drop file here to open",
+        "编辑": "Edit",
+        "保存": "Save",
+        "请先打开蓝图": "Please open a blueprint first",
+        "高级": "Advanced",
+        "展示真实模型": "Render real models",
+        "开启贴图": "Enable textures",
+        "反照率": "Albedo",
+        "法线": "Normal",
+        "高光/粗糙": "Specular/Roughness",
+        "自发光": "Emissive",
+        "特效": "Effect",
+        "污渍": "Dirt",
+        "玻璃": "Glass",
+        "渲染最大模型": "Max model instances",
+        "无限": "Unlimited",
+        "修改后需重新导入蓝图才能生效": "Re-import the blueprint for changes to take effect",
+        "设置已修改，重新导入蓝图后生效": "Settings changed — re-import the blueprint to apply",
+        "当前素材包未提供该通道贴图": "This texture channel is not available in the asset pack",
+        "GitHub": "GitHub",
+        "反馈": "Feedback",
+        "资源管理器": "Resource Explorer",
+        "界面布局": "Interface Layout",
+        "切换到新版布局": "Switch to new workbench layout",
+
+        "离线模型包": "Offline models",
+        "下载全部模型": "Download all models",
+        "继续下载": "Resume",
+        "重试下载": "Retry download",
+        "取消下载": "Cancel",
+        "已下载": "Downloaded",
+        "已是离线状态": "Already offline",
+        "下载中": "Downloading",
+        "待下载": "To download",
+        "检查中…": "Checking…",
+        "下载失败": "Download failed",
+        "不支持": "Unsupported",
+        "已关闭": "Disabled",
+        "下载完成前无法切换渲染设置": "Rendering settings are locked until the download finishes",
+        "已缓存到本地，断网也能查看这些模型": "Stored locally — these models now work offline",
+        "可选：把全部模型存到本地，断网也能看 3D 模型": "Optional: store every model locally to view 3D models offline",
+        "当前浏览器不支持本地缓存，模型仍可在联网时加载": "This browser does not support local caching; models still load while online",
+        "本地持久化已在构建配置中关闭，模型仍可在联网时加载": "Local persistence is disabled in the build config; models still load while online",
+        "正在检查本地已缓存的模型…": "Checking locally cached models…",
+
+        "键鼠操作": "Mouse & keyboard",
+        "相机 / 地图": "Camera / map",
+        "拖动操作": "Pan (drag)",
+        "视角操作": "Orbit view (drag)",
+        "视角灵敏度": "View sensitivity",
+        "快捷操作": "Shortcuts",
+        "暂无可设置操作": "Nothing to configure yet",
+        "恢复默认": "Restore defaults",
+        "左键": "Left button",
+        "滚轮": "Wheel button",
+        "右键": "Right button",
+        "无": "None",
+        "不绑定": "Unbound",
+        "Ctrl": "Ctrl",
+        "Shift": "Shift",
+        "Alt": "Alt",
+        "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键": "Binding conflict: this input already has another action — add a modifier key",
+        "滚轮滚动固定为缩放；「滚轮」指按住滚轮拖动": "Scrolling the wheel always zooms; \"Wheel\" means holding the wheel down and dragging"
+    },
+}
+</i18n>

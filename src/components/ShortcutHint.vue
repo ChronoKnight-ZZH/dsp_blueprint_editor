@@ -3,6 +3,7 @@
     <button
         type="button"
         class="shortcut-hint collapsed"
+        :class="{ legacy: props.legacy }"
         :title="t('操作说明')"
         :aria-label="t('操作说明')"
         aria-haspopup="dialog"
@@ -61,6 +62,12 @@ const placement = usePlacement();
 const emit = defineEmits<{
     (event: "open-tutorial"): void;
 }>();
+
+/**
+ * 旧布局皮肤开关。组件是多根节点（按钮 + 弹窗），class 不会自动落到按钮上，
+ * 所以用属性而不是 class 传递；新版工作台不传。
+ */
+const props = defineProps<{ legacy?: boolean }>();
 
 const open = ref(false);
 
@@ -169,6 +176,14 @@ const rows = computed<{ key: string; action: string }[]>(() => {
 <style lang="scss" scoped>
 /* 左上角帮助按钮：折叠态只保留这个入口，说明内容改由弹窗展示 */
 .shortcut-hint {
+    /* 外观旋钮：默认值 = 新版工作台；旧布局通过 legacy 属性切回早期的固定色 */
+    --sh-border: var(--wb-border);
+    --sh-bg: var(--wb-panel-bg);
+    --sh-text: var(--wb-text-dim);
+    --sh-hover-border: var(--wb-accent);
+    --sh-hover-bg: var(--wb-hover);
+    --sh-hover-text: var(--wb-text);
+
     position: absolute;
     left: 12px;
     top: 12px;
@@ -180,10 +195,10 @@ const rows = computed<{ key: string; action: string }[]>(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid var(--wb-border);
+    border: 1px solid var(--sh-border);
     border-radius: 12px;
-    background: var(--wb-panel-bg);
-    color: var(--wb-text-dim);
+    background: var(--sh-bg);
+    color: var(--sh-text);
     cursor: pointer;
     user-select: none;
     transition:
@@ -206,11 +221,22 @@ const rows = computed<{ key: string; action: string }[]>(() => {
 
     &:hover,
     &:focus-visible {
-        border-color: var(--wb-accent);
-        background: var(--wb-hover);
-        color: var(--wb-text);
+        border-color: var(--sh-hover-border);
+        background: var(--sh-hover-bg);
+        color: var(--sh-hover-text);
         outline: none;
     }
+}
+
+/* 旧布局皮肤：组件是 <button> + <Modal> 的多根节点，class 无法自动落到按钮上，
+   因此由 legacy 属性驱动（src/legacy/AppLegacy.vue 传 legacy）。 */
+.shortcut-hint.legacy {
+    --sh-border: #2b3c55;
+    --sh-bg: #141d2b;
+    --sh-text: #c3d1e2;
+    --sh-hover-border: #48688f;
+    --sh-hover-bg: #1c2a3e;
+    --sh-hover-text: #ffffff;
 }
 
 .shortcut-panel {
