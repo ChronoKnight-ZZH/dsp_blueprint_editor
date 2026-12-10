@@ -157,25 +157,14 @@
    ]
   },
   "119": {
-   "bytes": 70172,
+   "bytes": 161620,
    "file": "fractionator.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 161620,
-    "file": "fractionator.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2248
-   },
+   "lod": 0,
    "lodDistances": [
-    130.0,
-    250.0,
     5000.0
    ],
    "lodTriangles": [
-    2248,
-    452,
-    170
+    2248
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/fractionator",
@@ -190,7 +179,7 @@
     4.8
    ],
    "textured": true,
-   "triangles": 170,
+   "triangles": 2248,
    "unityBBoxMax": [
     2.3,
     9.025,
@@ -238,23 +227,14 @@
    ]
   },
   "121": {
-   "bytes": 65612,
+   "bytes": 85404,
    "file": "storage-tank.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 85404,
-    "file": "storage-tank.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 928
-   },
+   "lod": 0,
    "lodDistances": [
-    190.0,
     5000.0
    ],
    "lodTriangles": [
-    928,
-    356
+    928
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/storage-tank",
@@ -269,7 +249,7 @@
     4.8
    ],
    "textured": true,
-   "triangles": 356,
+   "triangles": 928,
    "unityBBoxMax": [
     2.3,
     3.873,
@@ -282,25 +262,14 @@
    ]
   },
   "194": {
-   "bytes": 56736,
+   "bytes": 188980,
    "file": "smelter-2.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 188980,
-    "file": "smelter-2.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2010
-   },
+   "lod": 0,
    "lodDistances": [
-    120.0,
-    300.0,
     5000.0
    ],
    "lodTriangles": [
-    2062,
-    386,
-    144
+    2010
    ],
    "notes": "skipped effect submesh 0 (smelter-2-effect-lod1, VF Shaders/Forward/Unlit Additive); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/smelter-2",
@@ -315,7 +284,7 @@
     3.2
    ],
    "textured": true,
-   "triangles": 136,
+   "triangles": 2010,
    "unityBBoxMax": [
     1.5,
     3.729,
@@ -468,25 +437,14 @@
    ]
   },
   "284": {
-   "bytes": 78740,
+   "bytes": 113668,
    "file": "space-unit-humpback.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 113668,
-    "file": "space-unit-humpback.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 822
-   },
+   "lod": 0,
    "lodDistances": [
-    1000.0,
-    4000.0,
     2400000.0
    ],
    "lodTriangles": [
-    822,
-    336,
-    125
+    822
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Combat/Dark Fog/Prefabs/space-unit-humpback",
@@ -501,7 +459,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 125,
+   "triangles": 822,
    "unityBBoxMax": [
     41.343,
     43.795,
@@ -514,25 +472,14 @@
    ]
   },
   "285": {
-   "bytes": 75808,
+   "bytes": 106860,
    "file": "space-unit-lancer.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 106860,
-    "file": "space-unit-lancer.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1068
-   },
+   "lod": 0,
    "lodDistances": [
-    1000.0,
-    4000.0,
     2400000.0
    ],
    "lodTriangles": [
-    1068,
-    346,
-    128
+    1068
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Combat/Dark Fog/Prefabs/space-unit-lancer",
@@ -547,7 +494,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 128,
+   "triangles": 1068,
    "unityBBoxMax": [
     29.193,
     23.566,
@@ -595,23 +542,14 @@
    ]
   },
   "373": {
-   "bytes": 97420,
+   "bytes": 132392,
    "file": "turret-laser.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 132392,
-    "file": "turret-laser.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1700
-   },
+   "lod": 0,
    "lodDistances": [
-    110.0,
     5000.0
    ],
    "lodTriangles": [
-    1924,
-    668
+    1700
    ],
    "notes": "skipped effect submesh 1 (turret-laser-eff, VF Shaders/Forward/Unlit Laser Turret Effect); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-laser",
@@ -626,7 +564,7 @@
     5.5
    ],
    "textured": true,
-   "triangles": 552,
+   "triangles": 1700,
    "unityBBoxMax": [
     2.265,
     7.086,
@@ -639,23 +577,14 @@
    ]
   },
   "374": {
-   "bytes": 79044,
+   "bytes": 136912,
    "file": "turret-gauss.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 136912,
-    "file": "turret-gauss.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1170
-   },
+   "lod": 0,
    "lodDistances": [
-    110.0,
     5000.0
    ],
    "lodTriangles": [
-    1170,
-    394
+    1170
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-gauss",
@@ -670,7 +599,7 @@
     4.5
    ],
    "textured": true,
-   "triangles": 394,
+   "triangles": 1170,
    "unityBBoxMax": [
     2.705,
     4.365,
@@ -683,23 +612,14 @@
    ]
   },
   "375": {
-   "bytes": 81024,
+   "bytes": 122660,
    "file": "turret-cannon.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 122660,
-    "file": "turret-cannon.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1218
-   },
+   "lod": 0,
    "lodDistances": [
-    100.0,
     5000.0
    ],
    "lodTriangles": [
-    1234,
-    408
+    1218
    ],
    "notes": "skipped effect submesh 2 (turret-cannon-eff, VF Shaders/Forward/Unlit Cannon Turret Effect); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-cannon",
@@ -714,7 +634,7 @@
     7.2
    ],
    "textured": true,
-   "triangles": 392,
+   "triangles": 1218,
    "unityBBoxMax": [
     3.043,
     5.663,
@@ -727,25 +647,14 @@
    ]
   },
   "376": {
-   "bytes": 76876,
+   "bytes": 147044,
    "file": "chemical-plant-2.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 147044,
-    "file": "chemical-plant-2.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1969
-   },
+   "lod": 0,
    "lodDistances": [
-    120.0,
-    300.0,
     5000.0
    ],
    "lodTriangles": [
-    1969,
-    407,
-    158
+    1969
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/chemical-plant-2",
@@ -760,7 +669,7 @@
     5.3
    ],
    "textured": true,
-   "triangles": 158,
+   "triangles": 1969,
    "unityBBoxMax": [
     5.397,
     6.116,
@@ -913,23 +822,14 @@
    ]
   },
   "403": {
-   "bytes": 86008,
+   "bytes": 205388,
    "file": "turret-signal.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 205388,
-    "file": "turret-signal.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2935
-   },
+   "lod": 0,
    "lodDistances": [
-    120.0,
     5000.0
    ],
    "lodTriangles": [
-    2983,
-    398
+    2935
    ],
    "notes": "skipped effect submesh 2 (turret-signal-eff1, VF Shaders/Forward/Unlit Additive Turret Signal 1); skipped effect submesh 3 (turret-signal-eff2, VF Shaders/Forward/Unlit Additive Turret Signal 2); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-signal",
@@ -944,7 +844,7 @@
     6.0
    ],
    "textured": true,
-   "triangles": 350,
+   "triangles": 2935,
    "unityBBoxMax": [
     2.823,
     15.571,
@@ -957,23 +857,14 @@
    ]
   },
   "407": {
-   "bytes": 95240,
+   "bytes": 182296,
    "file": "turret-missile.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 182296,
-    "file": "turret-missile.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1779
-   },
+   "lod": 0,
    "lodDistances": [
-    110.0,
     5000.0
    ],
    "lodTriangles": [
-    1779,
-    548
+    1779
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-missile",
@@ -988,7 +879,7 @@
     7.5
    ],
    "textured": true,
-   "triangles": 548,
+   "triangles": 1779,
    "unityBBoxMax": [
     3.393,
     6.691,
@@ -1001,25 +892,14 @@
    ]
   },
   "408": {
-   "bytes": 83760,
+   "bytes": 174268,
    "file": "turret-plasma.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 174268,
-    "file": "turret-plasma.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 3282
-   },
+   "lod": 0,
    "lodDistances": [
-    135.0,
-    250.0,
     5000.0
    ],
    "lodTriangles": [
-    3362,
-    1307,
-    286
+    3282
    ],
    "notes": "skipped effect submesh 1 (turret-plasma-eff, VF Shaders/Forward/Unlit Plasma Turret Effect); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-plasma",
@@ -1034,7 +914,7 @@
     8.0
    ],
    "textured": true,
-   "triangles": 206,
+   "triangles": 3282,
    "unityBBoxMax": [
     5.692,
     8.535,
@@ -1047,25 +927,14 @@
    ]
   },
   "41": {
-   "bytes": 7956,
+   "bytes": 38256,
    "file": "inserter-1.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 38256,
-    "file": "inserter-1.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 266
-   },
+   "lod": 0,
    "lodDistances": [
-    85.0,
-    170.0,
     5000.0
    ],
    "lodTriangles": [
-    266,
-    43,
-    22
+    266
    ],
    "notes": "sorter body is stretched at runtime by the Inserter shader between _PosA/_PosB; static mesh is the default ~1.9 m length; glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/inserter-1",
@@ -1080,7 +949,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 22,
+   "triangles": 266,
    "unityBBoxMax": [
     0.495,
     1.0,
@@ -1093,25 +962,14 @@
    ]
   },
   "42": {
-   "bytes": 7856,
+   "bytes": 37364,
    "file": "inserter-2.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 37364,
-    "file": "inserter-2.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 266
-   },
+   "lod": 0,
    "lodDistances": [
-    85.0,
-    170.0,
     5000.0
    ],
    "lodTriangles": [
-    266,
-    43,
-    22
+    266
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/inserter-2",
@@ -1126,7 +984,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 22,
+   "triangles": 266,
    "unityBBoxMax": [
     0.495,
     1.0,
@@ -1139,23 +997,14 @@
    ]
   },
   "422": {
-   "bytes": 107220,
+   "bytes": 160064,
    "file": "turret-disturb.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 160064,
-    "file": "turret-disturb.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2094
-   },
+   "lod": 0,
    "lodDistances": [
-    100.0,
     5000.0
    ],
    "lodTriangles": [
-    2094,
-    894
+    2094
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-disturb",
@@ -1170,7 +1019,7 @@
     6.0
    ],
    "textured": true,
-   "triangles": 894,
+   "triangles": 2094,
    "unityBBoxMax": [
     3.0,
     2.276,
@@ -1183,25 +1032,14 @@
    ]
   },
   "43": {
-   "bytes": 8144,
+   "bytes": 38772,
    "file": "inserter-3.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 38772,
-    "file": "inserter-3.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 266
-   },
+   "lod": 0,
    "lodDistances": [
-    85.0,
-    170.0,
     5000.0
    ],
    "lodTriangles": [
-    266,
-    43,
-    22
+    266
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/inserter-3",
@@ -1216,7 +1054,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 22,
+   "triangles": 266,
    "unityBBoxMax": [
     0.495,
     1.0,
@@ -1229,23 +1067,14 @@
    ]
   },
   "44": {
-   "bytes": 70640,
+   "bytes": 94100,
    "file": "tesla-coil.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 94100,
-    "file": "tesla-coil.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 872
-   },
+   "lod": 0,
    "lodDistances": [
-    140.0,
     5000.0
    ],
    "lodTriangles": [
-    872,
-    294
+    872
    ],
    "notes": "mesh extends 1.5 m below ground (foundation); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/tesla-tower-1",
@@ -1260,7 +1089,7 @@
     1.25
    ],
    "textured": true,
-   "triangles": 294,
+   "triangles": 872,
    "unityBBoxMax": [
     0.657,
     6.359,
@@ -1308,23 +1137,14 @@
    ]
   },
   "451": {
-   "bytes": 66172,
+   "bytes": 131216,
    "file": "warship-type-a.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 131216,
-    "file": "warship-type-a.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 814
-   },
+   "lod": 0,
    "lodDistances": [
-    10000.0,
     1000000.0
    ],
    "lodTriangles": [
-    814,
-    164
+    814
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Combat/CentreBrain/Prefabs/warship-type-a",
@@ -1339,7 +1159,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 164,
+   "triangles": 814,
    "unityBBoxMax": [
     4.273,
     3.659,
@@ -1352,23 +1172,14 @@
    ]
   },
   "452": {
-   "bytes": 94200,
+   "bytes": 165016,
    "file": "warship-type-f.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 165016,
-    "file": "warship-type-f.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1532
-   },
+   "lod": 0,
    "lodDistances": [
-    10000.0,
     1000000.0
    ],
    "lodTriangles": [
-    1532,
-    452
+    1532
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Combat/CentreBrain/Prefabs/warship-type-f",
@@ -1383,7 +1194,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 452,
+   "triangles": 1532,
    "unityBBoxMax": [
     11.286,
     9.053,
@@ -1396,23 +1207,14 @@
    ]
   },
   "453": {
-   "bytes": 106400,
+   "bytes": 176372,
    "file": "battle-base.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 176372,
-    "file": "battle-base.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2070
-   },
+   "lod": 0,
    "lodDistances": [
-    100.0,
     5000.0
    ],
    "lodTriangles": [
-    2070,
-    737
+    2070
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/battle-base",
@@ -1427,7 +1229,7 @@
     7.0
    ],
    "textured": true,
-   "triangles": 737,
+   "triangles": 2070,
    "unityBBoxMax": [
     3.561,
     13.124,
@@ -1440,25 +1242,14 @@
    ]
   },
   "455": {
-   "bytes": 72140,
+   "bytes": 145884,
    "file": "lab-2.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 145884,
-    "file": "lab-2.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1250
-   },
+   "lod": 0,
    "lodDistances": [
-    125.0,
-    300.0,
     5000.0
    ],
    "lodTriangles": [
-    1352,
-    656,
-    150
+    1250
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/lab-2",
@@ -1473,7 +1264,7 @@
     6.1
    ],
    "textured": true,
-   "triangles": 150,
+   "triangles": 1250,
    "unityBBoxMax": [
     3.107,
     5.359,
@@ -1486,25 +1277,14 @@
    ]
   },
   "456": {
-   "bytes": 76020,
+   "bytes": 136688,
    "file": "assembler-4.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 136688,
-    "file": "assembler-4.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1366
-   },
+   "lod": 0,
    "lodDistances": [
-    125.0,
-    180.0,
     5000.0
    ],
    "lodTriangles": [
-    1384,
-    391,
-    129
+    1366
    ],
    "notes": "skipped effect submesh 1 (assembler-mk-4-eff, VF Shaders/Forward/Unlit Additive Assembler MK 4); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/assembler-mk-4",
@@ -1519,7 +1299,7 @@
     4.2
    ],
    "textured": true,
-   "triangles": 111,
+   "triangles": 1366,
    "unityBBoxMax": [
     1.99,
     4.523,
@@ -1532,25 +1312,14 @@
    ]
   },
   "457": {
-   "bytes": 60636,
+   "bytes": 125548,
    "file": "smelter-3.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 125548,
-    "file": "smelter-3.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1340
-   },
+   "lod": 0,
    "lodDistances": [
-    100.0,
-    250.0,
     5000.0
    ],
    "lodTriangles": [
-    1374,
-    422,
-    103
+    1340
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/smelter-3",
@@ -1565,7 +1334,7 @@
     3.2
    ],
    "textured": true,
-   "triangles": 103,
+   "triangles": 1340,
    "unityBBoxMax": [
     1.858,
     3.728,
@@ -1613,23 +1382,14 @@
    ]
   },
   "482": {
-   "bytes": 86176,
+   "bytes": 111528,
    "file": "turret-plasma-ground.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 111528,
-    "file": "turret-plasma-ground.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 1042
-   },
+   "lod": 0,
    "lodDistances": [
-    150.0,
     5000.0
    ],
    "lodTriangles": [
-    1086,
-    464
+    1042
    ],
    "notes": "skipped effect submesh 2 (turret-plasma-ground-eff, VF Shaders/Forward/Unlit Additive Turret Plasma Ground Effects); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/turret-plasma-ground",
@@ -1644,7 +1404,7 @@
     2.5
    ],
    "textured": true,
-   "triangles": 420,
+   "triangles": 1042,
    "unityBBoxMax": [
     2.593,
     10.085,
@@ -1657,25 +1417,14 @@
    ]
   },
   "483": {
-   "bytes": 7192,
+   "bytes": 34864,
    "file": "inserter-4.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 34864,
-    "file": "inserter-4.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 266
-   },
+   "lod": 0,
    "lodDistances": [
-    85.0,
-    170.0,
     5000.0
    ],
    "lodTriangles": [
-    266,
-    43,
-    22
+    266
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/inserter-4",
@@ -1690,7 +1439,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 22,
+   "triangles": 266,
    "unityBBoxMax": [
     0.495,
     1.0,
@@ -1773,23 +1522,14 @@
    ]
   },
   "51": {
-   "bytes": 48296,
+   "bytes": 78616,
    "file": "storage-1.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 78616,
-    "file": "storage-1.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 578
-   },
+   "lod": 0,
    "lodDistances": [
-    85.0,
     5000.0
    ],
    "lodTriangles": [
-    578,
-    68
+    578
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/storage-1",
@@ -1804,7 +1544,7 @@
     3.2
    ],
    "textured": true,
-   "triangles": 68,
+   "triangles": 578,
    "unityBBoxMax": [
     1.5,
     2.66,
@@ -1817,23 +1557,14 @@
    ]
   },
   "52": {
-   "bytes": 54972,
+   "bytes": 98600,
    "file": "storage-2.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 98600,
-    "file": "storage-2.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 950
-   },
+   "lod": 0,
    "lodDistances": [
-    85.0,
     5000.0
    ],
    "lodTriangles": [
-    950,
-    178
+    950
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/storage-2",
@@ -1848,7 +1579,7 @@
     4.2
    ],
    "textured": true,
-   "triangles": 178,
+   "triangles": 950,
    "unityBBoxMax": [
     2.97,
     4.0,
@@ -1931,25 +1662,14 @@
    ]
   },
   "55": {
-   "bytes": 28532,
+   "bytes": 83148,
    "file": "solar-panel.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 83148,
-    "file": "solar-panel.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 952
-   },
+   "lod": 0,
    "lodDistances": [
-    80.0,
-    170.0,
     5000.0
    ],
    "lodTriangles": [
-    952,
-    56,
-    14
+    952
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/solar-panel",
@@ -1964,7 +1684,7 @@
     3.6
    ],
    "textured": true,
-   "triangles": 14,
+   "triangles": 952,
    "unityBBoxMax": [
     1.65,
     2.02,
@@ -2117,25 +1837,14 @@
    ]
   },
   "62": {
-   "bytes": 64692,
+   "bytes": 155700,
    "file": "smelter.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 155700,
-    "file": "smelter.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2309
-   },
+   "lod": 0,
    "lodDistances": [
-    120.0,
-    170.0,
     5000.0
    ],
    "lodTriangles": [
-    2309,
-    220,
-    92
+    2309
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/smelter",
@@ -2150,7 +1859,7 @@
     3.2
    ],
    "textured": true,
-   "triangles": 92,
+   "triangles": 2309,
    "unityBBoxMax": [
     1.5,
     3.362,
@@ -2163,25 +1872,14 @@
    ]
   },
   "63": {
-   "bytes": 82344,
+   "bytes": 206932,
    "file": "oil-refinery.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 206932,
-    "file": "oil-refinery.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2402
-   },
+   "lod": 0,
    "lodDistances": [
-    140.0,
-    300.0,
     5000.0
    ],
    "lodTriangles": [
-    2410,
-    395,
-    142
+    2402
    ],
    "notes": "skipped effect submesh 1 (oil-refinery-effect-lod, VF Shaders/Forward/Unlit Additive); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/oil-refinery",
@@ -2196,7 +1894,7 @@
     7.4
    ],
    "textured": true,
-   "triangles": 138,
+   "triangles": 2402,
    "unityBBoxMax": [
     1.9,
     11.975,
@@ -2209,25 +1907,14 @@
    ]
   },
   "64": {
-   "bytes": 60648,
+   "bytes": 159364,
    "file": "chemical-plant.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 159364,
-    "file": "chemical-plant.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2105
-   },
+   "lod": 0,
    "lodDistances": [
-    120.0,
-    300.0,
     5000.0
    ],
    "lodTriangles": [
-    2105,
-    500,
-    144
+    2105
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/chemical-plant",
@@ -2242,7 +1929,7 @@
     5.3
    ],
    "textured": true,
-   "triangles": 144,
+   "triangles": 2105,
    "unityBBoxMax": [
     5.139,
     6.166,
@@ -2255,25 +1942,14 @@
    ]
   },
   "65": {
-   "bytes": 85808,
+   "bytes": 219824,
    "file": "assembler-1.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 219824,
-    "file": "assembler-1.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2704
-   },
+   "lod": 0,
    "lodDistances": [
-    125.0,
-    180.0,
     5000.0
    ],
    "lodTriangles": [
-    2704,
-    316,
-    168
+    2704
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/assembler-mk-1",
@@ -2288,7 +1964,7 @@
     4.2
    ],
    "textured": true,
-   "triangles": 168,
+   "triangles": 2704,
    "unityBBoxMax": [
     2.0,
     4.568,
@@ -2301,25 +1977,14 @@
    ]
   },
   "66": {
-   "bytes": 86976,
+   "bytes": 224120,
    "file": "assembler-2.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 224120,
-    "file": "assembler-2.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2832
-   },
+   "lod": 0,
    "lodDistances": [
-    125.0,
-    180.0,
     5000.0
    ],
    "lodTriangles": [
-    2832,
-    332,
-    168
+    2832
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/assembler-mk-2",
@@ -2334,7 +1999,7 @@
     4.2
    ],
    "textured": true,
-   "triangles": 168,
+   "triangles": 2832,
    "unityBBoxMax": [
     2.0,
     4.568,
@@ -2347,23 +2012,14 @@
    ]
   },
   "664": {
-   "bytes": 80924,
+   "bytes": 108416,
    "file": "lighthouse.glb",
-   "lod": 1,
-   "lod0": {
-    "bytes": 108416,
-    "file": "lighthouse.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 854
-   },
+   "lod": 0,
    "lodDistances": [
-    120.0,
     5000.0
    ],
    "lodTriangles": [
-    866,
-    474
+    854
    ],
    "notes": "skipped effect submesh 1 (lighthouse-eff-ground, VF Shaders/Forward/Unlit Additive Lighthouse Ground); glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/lighthouse",
@@ -2378,7 +2034,7 @@
     1.0
    ],
    "textured": true,
-   "triangles": 462,
+   "triangles": 854,
    "unityBBoxMax": [
     0.798,
     2.979,
@@ -2391,25 +2047,14 @@
    ]
   },
   "67": {
-   "bytes": 85144,
+   "bytes": 180888,
    "file": "assembler-3.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 180888,
-    "file": "assembler-3.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 2004
-   },
+   "lod": 0,
    "lodDistances": [
-    125.0,
-    180.0,
     5000.0
    ],
    "lodTriangles": [
-    2004,
-    294,
-    168
+    2004
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/assembler-mk-3",
@@ -2424,7 +2069,7 @@
     4.2
    ],
    "textured": true,
-   "triangles": 168,
+   "triangles": 2004,
    "unityBBoxMax": [
     2.0,
     4.568,
@@ -2507,25 +2152,14 @@
    ]
   },
   "70": {
-   "bytes": 77992,
+   "bytes": 238116,
    "file": "lab.glb",
-   "lod": 2,
-   "lod0": {
-    "bytes": 238116,
-    "file": "lab.lod0.glb",
-    "lod": 0,
-    "textured": true,
-    "triangles": 3716
-   },
+   "lod": 0,
    "lodDistances": [
-    125.0,
-    300.0,
     5000.0
    ],
    "lodTriangles": [
-    3826,
-    368,
-    154
+    3716
    ],
    "notes": "glTF X = -Unity X (Unity left-handed -> glTF right-handed via X mirror, winding reversed, v flipped); glTF +Z = building front.",
    "prefab": "Entities/Prefabs/lab",
@@ -2540,7 +2174,7 @@
     6.1
    ],
    "textured": true,
-   "triangles": 154,
+   "triangles": 3716,
    "unityBBoxMax": [
     3.1,
     4.407,
