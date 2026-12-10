@@ -234,6 +234,26 @@
                         }}</span>
                         <button
                             type="button"
+                            class="info-action-btn"
+                            @click="onModeButton"
+                            :disabled="working"
+                        >
+                            {{
+                                placement.appMode === "edit"
+                                    ? t("保存")
+                                    : t("编辑")
+                            }}
+                        </button>
+                        <button
+                            type="button"
+                            class="info-action-btn"
+                            @click="paste"
+                            :disabled="working"
+                        >
+                            {{ t("粘贴") }}
+                        </button>
+                        <button
+                            type="button"
                             class="info-copy"
                             @click="copy"
                             :disabled="working || !bpStr"
@@ -259,24 +279,6 @@
                     >
                     </textarea>
                     <div class="info-code-actions">
-                        <button
-                            type="button"
-                            @click="onModeButton"
-                            :disabled="working"
-                        >
-                            {{
-                                placement.appMode === "edit"
-                                    ? t("保存")
-                                    : t("编辑")
-                            }}
-                        </button>
-                        <button
-                            type="button"
-                            @click="paste"
-                            :disabled="working"
-                        >
-                            {{ t("粘贴") }}
-                        </button>
                         <button
                             type="button"
                             class="info-file-btn"
@@ -3047,11 +3049,16 @@ body {
         color: var(--wb-text-dim);
     }
 
-    /* 复制按钮顶到标题行最右 */
+    /* 保存/编辑、粘贴与复制按钮统一尺寸 */
+    .info-action-btn,
     .info-copy {
-        margin-left: auto;
         padding: 2px 12px;
         white-space: nowrap;
+    }
+
+    /* 操作按钮整组顶到标题行最右 */
+    .info-code .info-section-head button:first-of-type {
+        margin-left: auto;
     }
 
     .info-desc {
@@ -3092,6 +3099,13 @@ body {
         align-items: stretch;
         gap: 4px;
         margin-top: 6px;
+
+        /* 仅「选择文件」时占满整行；出现「清空」与「保存文件」时各占一半 */
+        > button,
+        > a {
+            flex: 1 1 0;
+            min-width: 0;
+        }
     }
 
     /* 「选择文件」把 file input 铺满按钮当点击热区 */
