@@ -24,27 +24,27 @@ function memoryStorage(initial?: string) {
 }
 
 describe("layoutMode", () => {
-    it("默认进入新版工作台", () => {
-        expect(DEFAULT_LAYOUT_MODE).toBe("workbench");
-        expect(readLayoutMode(memoryStorage())).toBe("workbench");
-        expect(readLayoutMode(null)).toBe("workbench");
+    it("默认进入旧布局", () => {
+        expect(DEFAULT_LAYOUT_MODE).toBe("legacy");
+        expect(readLayoutMode(memoryStorage())).toBe("legacy");
+        expect(readLayoutMode(null)).toBe("legacy");
     });
 
-    it("只认 legacy，其余值一律回落新版", () => {
-        expect(readLayoutMode(memoryStorage("legacy"))).toBe("legacy");
-        for (const raw of ["workbench", "LEGACY", " old ", "true", ""]) {
-            expect(readLayoutMode(memoryStorage(raw))).toBe("workbench");
+    it("只认 workbench，其余值一律回落旧布局", () => {
+        expect(readLayoutMode(memoryStorage("workbench"))).toBe("workbench");
+        for (const raw of ["legacy", "WORKBENCH", " new ", "true", ""]) {
+            expect(readLayoutMode(memoryStorage(raw))).toBe("legacy");
         }
     });
 
-    it("读取抛错时静默回落新版", () => {
+    it("读取抛错时静默回落旧布局", () => {
         const store = {
             getItem: () => {
                 throw new Error("SecurityError");
             },
             setItem: () => undefined,
         };
-        expect(readLayoutMode(store)).toBe("workbench");
+        expect(readLayoutMode(store)).toBe("legacy");
     });
 
     it("写入后可被读回", () => {

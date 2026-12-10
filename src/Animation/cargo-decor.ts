@@ -17,6 +17,7 @@ import {
 
 import { cargoArrowUrl } from "@/data/icons";
 
+import { MAX_CARGO_STACK } from "./cargo-config";
 import {
     addCargoMotionAttributes,
     CARGO_MOTION_GLSL,
@@ -198,14 +199,22 @@ vMapUv = (vMapUv + cargoIconCell) / iCargoMapSize;`
                 `#include <skinning_vertex>
 vCargoDecorVisible = step(0.5, aCargoIconSlot);
 
+// 堆叠层数归一化：与主体顶点着色器保持一致，异常输入（0 / 负数 /
+// 超过上限 / 非整数）在这里同样被夹到 [1, MAX_CARGO_STACK]，
+// 避免「主体已 clamp、装饰未 clamp」造成图标漂浮。
+float cargoStack = clamp(aCargoPath.w, 1.0, ${MAX_CARGO_STACK.toFixed(1)});
+
 mat3 cargoDecorPose;
 vec3 cargoDecorOffset;
 cargoMotionFrame(cargoMove, aCargoTrack, cargoDecorPose, cargoDecorOffset);
 
 vec3 cargoDecorLocal = position * ${this.iconSize.toFixed(6)};
-// 顶层顶面高度 =（层数 - 0.5）× 层高：第 0 层中心在 0，向上累加。
+// 顶面高度 = (stack - 0.5) × 层高。
+// 这是旧四层几何的顶面公式；新单几何的顶面 = stack × L - L/2，
+// 两者代数上完全相等，所以这里不需要改动，只把裸 aCargoPath.w 换成
+// clamp 后的 cargoStack。
 cargoDecorLocal.y +=
-    (aCargoPath.w - 0.5) * ${layerHeight.toFixed(6)} + ${CARGO_ICON_OFFSET};
+    (cargoStack - 0.5) * ${layerHeight.toFixed(6)} + ${CARGO_ICON_OFFSET};
 // 端点淡出时与货物本体同步缩小
 cargoDecorLocal *= cargoSizeScale();
 // 与货物本体一致：沿当前承托面法线的垂直抬升
@@ -290,15 +299,22 @@ varying float vCargoDecorVisible;`
 vCargoArrowCount = aCargoArrows;
 vCargoDecorVisible = step(0.5, aCargoArrows);
 
-// 侧面可见高度 = 堆叠层数 × 层高；四边形等比缩放后仍在侧面内。
-float cargoSide = aCargoPath.w * ${layerHeight.toFixed(6)};
+// 堆叠层数归一化：与主体顶点着色器保持一致。
+float cargoStack = clamp(aCargoPath.w, 1.0, ${MAX_CARGO_STACK.toFixed(1)});
+
+// 侧面可见高度 = 堆叠层数 × 层高。
+// 旧四层几何的侧面覆盖 y ∈ [-L/2, stack·L - L/2]；
+// 新单几何底面固定 -L/2、顶面 stack·L - L/2，两者完全相同，
+// 所以下面「yz 缩放 + 中心平移」的公式保持不变，只把裸 aCargoPath.w
+// 换成 clamp 后的 cargoStack。
+float cargoSide = cargoStack * ${layerHeight.toFixed(6)};
 mat3 cargoDecorPose;
 vec3 cargoDecorOffset;
 cargoMotionFrame(cargoMove, aCargoTrack, cargoDecorPose, cargoDecorOffset);
 
 vec3 cargoDecorLocal = position;
 cargoDecorLocal.yz *= cargoSide;
-cargoDecorLocal.y += (aCargoPath.w - 1.0) * ${layerHeight.toFixed(6)} * 0.5;
+cargoDecorLocal.y += (cargoStack - 1.0) * ${layerHeight.toFixed(6)} * 0.5;
 cargoDecorLocal *= cargoSizeScale();
 // 与货物本体一致：沿当前承托面法线的垂直抬升
 cargoDecorLocal.y += aCargoPath.y;

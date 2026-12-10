@@ -1,9 +1,7 @@
 import {
     BoxGeometry,
-    BufferAttribute,
     BufferGeometry,
     Color,
-    Float32BufferAttribute,
     InstancedBufferAttribute,
     InstancedMesh,
     Matrix4,
@@ -72,8 +70,10 @@ const CARGO_BOUNDS_MARGIN = CARGO_SIZE * 0.5;
 /**
  * 货物中心相对「承托面顶面」的抬升（世界单位）= 单层半高 + 视觉间隙。
  *
- * 第 0 层几何中心在实例原点，所以这里只按一层的高度计算；堆叠层数增加时
- * 货物向上生长，底层仍然贴住承托面。
+ * 新版几何仍然是「底面固定在 -CARGO_LAYER_HEIGHT/2」，顶点着色器按堆叠
+ * 层数向上生长；因此实例原点（几何中心）在 n 层时位于相对底面
+ * (n-1)*CARGO_LAYER_HEIGHT/2 处，但底面始终贴住同一条基准线。
+ * 与旧的「第 0 层中心在实例原点」等价，承托面预算无需改动。
  */
 export const CARGO_LIFT_ABOVE_SURFACE =
     CARGO_LAYER_HEIGHT / 2 + CARGO_GAP;
@@ -109,24 +109,23 @@ export const CARGO_PERIOD_MS = 1000;
 const DEFAULT_APPEARANCE = resolveCargoAppearance();
 
 /**
- * 货物几何：MAX_CARGO_STACK 层独立立方体合并为一个 BufferGeometry。
+ * 货物几何：单个连续长方体。
  *
  * 与旧实现的区别：
- *   1. 旧版 extends BoxGeometry（单层），新版 extends BufferGeometry；
- *   2. 每层是「宽度 = CARGO_SIZE、高度 = CARGO_LAYER_HEIGHT」的长方体，
- *      层间保留独立 position / normal / uv，边界清晰；
- *   3. 新增逐顶点属性 `aCargoLayer`（层号 0..MAX_CARGO_STACK-1），
- *      片元着色器据此丢弃超过 `aCargoStack` 的层；
- *   4. `aCargoStack`（逐实例堆叠层数）合并进 `aCargoPath` 的 w 分量，
- *      避免超过 WebGL 16 个顶点属性槽的上限。
+ *   1. 旧版按 `MAX_CARGO_STACK` 循环合并多层 `BoxGeometry`，每层 36 顶点；
+ *      新版只有一个 `BoxGeometry(CARGO_SIZE, CARGO_SIZE, CARGO_SIZE)`，
+ *      顶点数从最多 144 降到 36。
+ *   2. 删除逐顶点属性 `aCargoLayer` 和片元端的层可见性 discard。
+ *   3. 堆叠层数仍写入 `aCargoPath.w`：顶点着色器按它缩放高度并把底面
+ *      固定回旧版的 `-CARGO_LAYER_HEIGHT/2`，片元着色器按层坐标画分割线。
  *
  * 属性槽位账（MAX_VERTEX_ATTRIBS = 16）：
- *   顶点属性：position / normal / uv / aCargoLayer          = 4
+ *   顶点属性：position / normal / uv                       = 3
  *   实例属性：instanceMatrix(占 4 槽) / instanceColor(1)
  *             / aCargoPath(1) / aCargoUpStart(1) / aCargoUpEnd(1)
  *             / aCargoCurveControl1(1) / aCargoCurveControl2(1)
  *             / aCargoCurveEnd(1) / aCargoFade(1)            = 12
- *   合计 16，正好卡线。任何新增逐实例 vec 属性都需要先合并或压缩。
+ *   合计 15，留出 1 槽余量。
  */
 class CargoGeometry extends BufferGeometry {
     /**
@@ -158,58 +157,29 @@ class CargoGeometry extends BufferGeometry {
     constructor(count: number) {
         super();
 
-        const positions: number[] = [];
-        const normals: number[] = [];
-        const uvs: number[] = [];
-        const layers: number[] = [];
-
-        // 每层是一个独立的长方体：高度是原货物高度的 1/4，宽度 / 进深不变。
-        // 4 层叠加后的总高度回到 CARGO_SIZE，层与层之间保留六个面。
-        for (let layer = 0; layer < MAX_CARGO_STACK; layer++) {
-            const box = new BoxGeometry(
-                CARGO_SIZE,
-                CARGO_LAYER_HEIGHT,
-                CARGO_SIZE
-            ).toNonIndexed();
-
-            const position = box.getAttribute("position") as BufferAttribute;
-            const normal = box.getAttribute("normal") as BufferAttribute;
-            const uv = box.getAttribute("uv") as BufferAttribute;
-
-            for (let i = 0; i < position.count; i++) {
-                positions.push(
-                    position.getX(i),
-                    position.getY(i) + layer * CARGO_LAYER_HEIGHT,
-                    position.getZ(i)
-                );
-                normals.push(
-                    normal.getX(i),
-                    normal.getY(i),
-                    normal.getZ(i)
-                );
-                uvs.push(uv.getX(i), uv.getY(i));
-                layers.push(layer);
-            }
-
-            box.dispose();
-        }
+        // 单个完整高度的长方体：宽度 / 进深 = CARGO_SIZE，高度 = CARGO_SIZE。
+        // 顶点着色器按 aCargoPath.w 在 y 方向缩放，并把底面固定在
+        // -CARGO_LAYER_HEIGHT/2（旧版四层几何的底面位置）。
+        const box = new BoxGeometry(
+            CARGO_SIZE,
+            CARGO_SIZE,
+            CARGO_SIZE
+        ).toNonIndexed();
 
         this.setAttribute(
             "position",
-            new Float32BufferAttribute(positions, 3)
+            box.getAttribute("position")
         );
         this.setAttribute(
             "normal",
-            new Float32BufferAttribute(normals, 3)
+            box.getAttribute("normal")
         );
         this.setAttribute(
             "uv",
-            new Float32BufferAttribute(uvs, 2)
+            box.getAttribute("uv")
         );
-        this.setAttribute(
-            "aCargoLayer",
-            new Float32BufferAttribute(layers, 1)
-        );
+
+        box.dispose();
 
         this.cargoPath = new InstancedBufferAttribute(
             new Float32Array(count * 4),
@@ -237,8 +207,10 @@ class CargoGeometry extends BufferGeometry {
         );
         this.setAttribute("aCargoFade", this.cargoFade);
 
-        // 四层合并后 boundingBox / boundingSphere 必须重算，
-        // 否则相机视锥剔除仍按单层高度判断，高层货物会被错误剔除。
+        // 顶点着色器会在 y 方向把顶点推到 [-CARGO_LAYER_HEIGHT/2, 7*L/2]
+        // 之外，但几何包围盒只需覆盖基础盒体；`finish()` 会在
+        // `boundingSphere.radius` 上追加 `maxTrackLength + CARGO_SIZE + 余量`
+        // 覆盖所有外扩。
         this.computeBoundingBox();
         this.computeBoundingSphere();
     }
@@ -270,10 +242,9 @@ class CargoMaterial extends MeshLambertMaterial {
                 "#include <common>",
                 `#include <common>
 ${CARGO_MOTION_GLSL}
-attribute float aCargoLayer; // 逐顶点：层号 0..MAX_CARGO_STACK-1
-varying float vCargoLayerVisible; // 传给片元：当前顶点所在层是否可见
-varying float vCargoLayerSeam; // 1 = 该顶点在侧面上、且属于需要画分割线的层
-varying float vCargoLayerV; // 层内归一化高度：0 = 层底，1 = 层顶`
+varying float vCargoLayerCoord; // 0 = 货物底面，cargoStack = 顶面
+varying float vCargoStackV;     // 堆叠层数（用于排除顶层边界）
+varying float vCargoSide;       // 1 = 侧面，0 = 顶面 / 底面`
             )
             .replace(
                 "#include <beginnormal_vertex>",
@@ -290,31 +261,45 @@ mat3 cargoPoseMatrix;
 vec3 cargoPathOffset;
 cargoMotionFrame(cargoMove, cargoLutRow, cargoPoseMatrix, cargoPathOffset);
 
-// 姿态旋转也要作用到法线：否则立方体倾斜了、光照还停在弦向上
+// 姿态旋转也要作用到法线：否则立方体倾斜了、光照还停在弦向上。
+// 高度缩放是非均匀 y 缩放，但盒体法线全部轴对齐（±X / ±Y / ±Z），
+// 非均匀缩放不改变其归一化方向，因此这里只做姿态旋转即可。
 objectNormal = cargoPoseMatrix * objectNormal;`
             )
             .replace(
                 "#include <skinning_vertex>",
                 `#include <skinning_vertex>
-// 层可见性：aCargoPath.w 是堆叠层数，aCargoLayer 是当前顶点所属层。
-// 这里只算一个 0/1 标志，实际丢弃在片元着色器里做 —— 顶点着色器不能 discard。
-// 注意：step(aCargoLayer, stack - 1.0) 在 stack = 1 时只让第 0 层可见。
-vCargoLayerVisible = step(aCargoLayer, aCargoPath.w - 1.0);
+// 堆叠：aCargoPath.w 是堆叠层数（1..MAX_CARGO_STACK），用于高度缩放与分割线。
+// clamp 归一化异常输入（0 / 负数 / 超过上限 / 非整数），避免零高度或负高度几何。
+float cargoStack = clamp(aCargoPath.w, 1.0, ${MAX_CARGO_STACK.toFixed(1)});
+float cargoHeightScale = cargoStack / ${MAX_CARGO_STACK.toFixed(1)};
 
-// 层间分割线：只在立方体侧面（normal.y ≈ 0）且不是最底层时生效，
-// 让相邻两层之间出现一条水平暗线。
-// position.y 是未缩放的几何坐标，按层高归一化后不受端点缩放影响。
-vCargoLayerSeam =
-    step(0.5, aCargoLayer) * (1.0 - step(0.5, abs(normal.y)));
-vCargoLayerV =
-    (position.y - aCargoLayer * ${CARGO_LAYER_HEIGHT.toFixed(6)})
-        / ${CARGO_LAYER_HEIGHT.toFixed(6)} + 0.5;
+// 层坐标：0 = 货物底面，cargoStack = 顶面；侧面每跨过 1 就是一条层缝。
+// position.y 是未缩放的几何坐标，底面在 -CARGO_SIZE/2，顶面在 +CARGO_SIZE/2。
+vCargoLayerCoord =
+    (position.y + ${(CARGO_SIZE * 0.5).toFixed(6)}) * cargoHeightScale
+        / ${CARGO_LAYER_HEIGHT.toFixed(6)};
+vCargoStackV = cargoStack;
+// 侧面判定：用几何面法线的 y 分量（旋转前），避免顶面 / 底面误画层缝。
+// normal 是原始 attribute，objectNormal 已在 beginnormal 里被姿态旋转，不能复用。
+vCargoSide = 1.0 - step(0.5, abs(normal.y));
 
 // 端点淡入淡出缩放与图标 / 箭头共用同一个函数。
 float sizeScale = cargoSizeScale();
 
-// 底面、抬升与带身法线复用 beginnormal_vertex 已算好的同一份运动数据。
-vec3 localPos = position * sizeScale;
+// 高度缩放 + 底面固定：
+// 基础几何中心在原点，y ∈ [-S/2, +S/2]。
+// 缩放后底面会随 heightScale 上下浮动；加一个偏移把底面钉回旧版
+// 四层几何的底面位置 -CARGO_LAYER_HEIGHT/2，保证实例位置不变时
+// 货物仍贴在承托面上（CARGO_LIFT_ABOVE_SURFACE 与调用方均不用改）。
+//   offset = S/2 * heightScale - L/2
+//   bottom = -S/2 * heightScale + offset = -L/2
+//   top    = +S/2 * heightScale + offset = S*heightScale - L/2 = stack*L - L/2
+vec3 localPos = position;
+localPos.y = position.y * cargoHeightScale
+    + (${(CARGO_SIZE * 0.5).toFixed(6)} * cargoHeightScale
+        - ${(CARGO_LAYER_HEIGHT * 0.5).toFixed(6)});
+localPos *= sizeScale;
 localPos.y += aCargoPath.y;
 
 // 位置：曲线（+ 法向补偿）；姿态：同一条曲线在 cargoMove 处的切线。
@@ -326,28 +311,26 @@ transformed = cargoPoseMatrix * localPos + cargoPathOffset;
             .replace(
                 "#include <common>",
                 `#include <common>
-varying float vCargoLayerVisible;
-varying float vCargoLayerSeam;
-varying float vCargoLayerV;`
+varying float vCargoLayerCoord;
+varying float vCargoStackV;
+varying float vCargoSide;`
             )
             .replace(
                 "#include <color_fragment>",
                 `#include <color_fragment>
-// 层间分割线：层底附近的一段变暗，向上淡出，形成一条水平分割线。
-// 与货物同色相乘，只压暗不换色，任何货物颜色都成立。
-float cargoSeam = vCargoLayerSeam
-    * (1.0 - smoothstep(${CARGO_SEAM_DARK_EDGE.toFixed(3)}, ${CARGO_SEAM_FADE_EDGE.toFixed(3)}, vCargoLayerV));
+// 层间分割线：基于「层坐标的小数部分」在每层底部画一条水平暗线，
+// 不再依赖 aCargoLayer / 独立层几何。
+// - fract 在层缝处为 0，向上淡出，与旧版层底线方向一致；
+// - vCargoSide 排除顶面 / 底面；
+// - floor 排除最底层底面（layer 0）和最顶层顶面（layer stack）。
+float cargoLayerIndex = floor(vCargoLayerCoord);
+float cargoLayerFrac = vCargoLayerCoord - cargoLayerIndex;
+float cargoSeamMask = vCargoSide
+    * step(0.5, cargoLayerIndex)
+    * (1.0 - step(vCargoStackV - 0.5, cargoLayerIndex));
+float cargoSeam = cargoSeamMask
+    * (1.0 - smoothstep(${CARGO_SEAM_DARK_EDGE.toFixed(3)}, ${CARGO_SEAM_FADE_EDGE.toFixed(3)}, cargoLayerFrac));
 diffuseColor.rgb *= 1.0 - ${CARGO_SEAM_DARKEN.toFixed(3)} * cargoSeam;`
-            )
-            .replace(
-                "#include <clipping_planes_fragment>",
-                `#include <clipping_planes_fragment>
-// 层可见性裁切：放在 main 最前面，被裁掉的层不会进入后续光照计算。
-// 用 discard 而不是 discard + 透明混合，是为了保留 early-Z，避免
-// 多层堆叠在远处重叠时的 overdraw。
-if (vCargoLayerVisible < 0.5) {
-    discard;
-}`
             );
 
         parameters.uniforms.cargoMove = this.cargoMoveUniform;
@@ -565,8 +548,9 @@ export class Cargos extends InstancedMesh {
     /**
      * 写第 i 个货物的堆叠层数（1..MAX_CARGO_STACK）。
      *
-     * 只改逐实例数据，不改几何：几何始终是 MAX_CARGO_STACK 层，
-     * 片元着色器按 `aCargoLayer < stack` 丢弃多余层。
+     * 只改逐实例数据，不改几何：几何是单个连续长方体，
+     * 顶点着色器按 `aCargoPath.w` 缩放高度并把底面固定在旧版位置，
+     * 片元着色器据此画层间分割线。
      */
     setCargoStackAt(i: number, stack: number) {
         this.geometry.setStackAt(i, stack);
@@ -757,7 +741,7 @@ export class Cargos extends InstancedMesh {
         // 颜色：track.color（旧接口）优先，否则用 appearance.color（已解析）
         this.setColorAt(i, track.color ?? appearance.color);
 
-        // 堆叠：写入 aCargoPath.w，由片元着色器逐层丢弃
+        // 堆叠：写入 aCargoPath.w，由顶点 / 片元着色器共同使用
         this.setCargoStackAt(i, appearance.stack);
 
         // 图标只在 finish() 时统一换成图集槽位（此时图集已确定）

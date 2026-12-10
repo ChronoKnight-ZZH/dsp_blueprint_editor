@@ -13,8 +13,8 @@ export type LayoutMode = "workbench" | "legacy";
 
 export const LAYOUT_MODE_STORAGE_KEY = "dsp-blueprint-editor:layout-mode";
 
-/** 缺省与非法值都回落到新版工作台，保证老用户升级后看到当前界面 */
-export const DEFAULT_LAYOUT_MODE: LayoutMode = "workbench";
+/** 缺省与非法值都回落到旧布局，旧版仍是默认入口；新版需用户主动切换 */
+export const DEFAULT_LAYOUT_MODE: LayoutMode = "legacy";
 
 /** 只用到读写两个方法；单测直接传内存实现，不必依赖 jsdom */
 type ModeStorage = Pick<Storage, "getItem" | "setItem">;
@@ -28,11 +28,11 @@ function defaultStorage(): ModeStorage | null {
     }
 }
 
-/** 只认 `"legacy"`；缺省 / 被篡改 / 读取失败一律回到新版 */
+/** 只认 `"workbench"`；缺省 / 被篡改 / 读取失败一律回到默认的旧布局 */
 export function readLayoutMode(store: ModeStorage | null = defaultStorage()): LayoutMode {
     try {
-        return store?.getItem(LAYOUT_MODE_STORAGE_KEY) === "legacy"
-            ? "legacy"
+        return store?.getItem(LAYOUT_MODE_STORAGE_KEY) === "workbench"
+            ? "workbench"
             : DEFAULT_LAYOUT_MODE;
     } catch {
         return DEFAULT_LAYOUT_MODE;
