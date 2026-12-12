@@ -51,7 +51,63 @@ export interface SunFrame {
     readonly tangent: Vector3;
 }
 
-/** 阴影正交相机的默认半宽；阶段 B 会换成按蓝图 `fitRadius` 拟合 */
+/**
+ * 一个建筑在选择盒层面上的包围球，用于拟合阴影正交相机的覆盖范围。
+ *
+ * 用包围球而不是逐轴 AABB：太阳方向固定后不必跟着光轴做投影变换，
+ * 取外接球 + 余量即可稳定覆盖整份蓝图（且不会随蓝图旋转产生抖动）。
+ */
+export interface ShadowBoundsPoint {
+    readonly center: Vector3;
+    readonly radius: number;
+}
+
+/**
+ * 从 `buildBVH` 的选择盒提取阴影范围数据。
+ *
+ * 跳过落在球心的退化盒（未知模型的占位矩阵缩放只有 1e-6）：它们既不该
+ * 影响太阳方向，也不该把阴影范围撑到整颗星球。
+ */
+export function shadowBoundsFromSelectBoxes(
+    boxes: Iterable<Matrix4>,
+    planetRadius: number
+): ShadowBoundsPoint[] {
+    const minRadius = planetRadius * 0.5;
+    const result: ShadowBoundsPoint[] = [];
+    for (const box of boxes) {
+        const center = new Vector3().setFromMatrixPosition(box);
+        if (center.lengthSq() < minRadius * minRadius) continue;
+        const scale = box.getMaxScaleOnAxis();
+        if (!(scale > 1e-3)) continue;
+        // 单位盒外接球半径 = √3/2 × 最大缩放
+        result.push({ center, radius: (Math.sqrt(3) / 2) * scale });
+    }
+    return result;
+}
+
+/**
+ * 按蓝图包围球拟合阴影正交相机的半宽。
+ *
+ * 与附件产物一致：`fitRadius = max(8, 最远距离 + 8)`、`extent = max(20, 1.2 × fitRadius)`。
+ * 最小值 20 保证小型蓝图也有足够的贴图利用率；空蓝图回退
+ * {@link defaultShadowExtent}，避免生成零尺寸的正交相机。
+ */
+export function fitShadowExtent(
+    points: readonly ShadowBoundsPoint[],
+    pivot: Vector3,
+    planetRadius: number
+): number {
+    let reach = 0;
+    for (const point of points) {
+        const distance = point.center.distanceTo(pivot) + point.radius;
+        if (Number.isFinite(distance) && distance > reach) reach = distance;
+    }
+    if (reach <= 0) return defaultShadowExtent(planetRadius);
+    const fitRadius = Math.max(8, reach + 8);
+    return Math.max(20, 1.2 * fitRadius);
+}
+
+/** 阴影正交相机的默认半宽（没有蓝图包围信息时使用） */
 export function defaultShadowExtent(planetRadius: number): number {
     return Math.max(20, 1.2 * planetRadius);
 }

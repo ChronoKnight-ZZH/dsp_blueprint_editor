@@ -24,7 +24,9 @@ import {
     applySunFrame,
     createSunFrame,
     defaultSunFrame,
+    fitShadowExtent,
 } from "./planetLighting";
+import type { ShadowBoundsPoint } from "./planetLighting";
 
 /**
  * 细线网格 LOD 阈值（相机到星球球心的距离，单位：世界单位）。
@@ -175,8 +177,19 @@ export interface PlanetSceneParts {
     /**
      * 把太阳放到指定球面方向上（传入蓝图中心方向的单位向量）。
      * null = 空蓝图 / 无法求出稳定中心，回退默认 +Z 区域。
+     *
+     * `bounds` 用于拟合阴影相机的覆盖范围；省略时用星球半径量级的默认范围。
      */
-    setSunDirection(direction: Vector3 | null): void;
+    setSunDirection(
+        direction: Vector3 | null,
+        bounds?: readonly ShadowBoundsPoint[]
+    ): void;
+    /**
+     * 只更新阴影相机覆盖范围（新增/删除建筑后调用）。
+     *
+     * 不改太阳方向：编辑蓝图时受光面必须保持稳定，只有“换蓝图”才重算角度。
+     */
+    setShadowBounds(bounds: readonly ShadowBoundsPoint[]): void;
     /** 更新细线 LOD（相机距离越近越显示细节），在渲染循环中每帧调用 */
     updateGridLOD(cameraDistanceFromCenter: number): void;
     /** 星球球体与网格的释放函数（geometry + material） */
@@ -210,11 +223,15 @@ export function createPlanetScene(
     const dirLight = new DirectionalLight(0xffffff, SUN_INTENSITY);
     dirLight.castShadow = true;
     root.add(dirLight, dirLight.target);
-    applySunFrame(dirLight, defaultSunFrame(radius), radius);
+    // 当前太阳框架：`setShadowBounds` 需要沿用同一个 pivot 计算覆盖范围
+    let sunFrame = defaultSunFrame(radius);
+    applySunFrame(dirLight, sunFrame, radius);
 
     const sphereGeometry = new SphereGeometry(radius, segment, segment / 2);
     const sphereMaterial = new MeshStandardMaterial({ color: 0xb0b0b0 });
     const planet = new Mesh(sphereGeometry, sphereMaterial);
+    // 地面接收建筑投影；星球本身不投影（太阳的明暗面由光照自然产生）
+    planet.receiveShadow = true;
     root.add(planet);
 
     // 粗线材质：白色实色
@@ -250,12 +267,27 @@ export function createPlanetScene(
         sphereMaterial,
         gridMaterial,
         fineGridMaterial,
-        setSunDirection(direction: Vector3 | null) {
-            const frame =
+        setSunDirection(
+            direction: Vector3 | null,
+            bounds?: readonly ShadowBoundsPoint[]
+        ) {
+            sunFrame =
                 direction === null
                     ? defaultSunFrame(radius)
                     : createSunFrame(direction, radius);
-            applySunFrame(dirLight, frame, radius);
+            const extent =
+                bounds === undefined
+                    ? undefined
+                    : fitShadowExtent(bounds, sunFrame.pivot, radius);
+            applySunFrame(dirLight, sunFrame, radius, extent);
+        },
+        setShadowBounds(bounds: readonly ShadowBoundsPoint[]) {
+            applySunFrame(
+                dirLight,
+                sunFrame,
+                radius,
+                fitShadowExtent(bounds, sunFrame.pivot, radius)
+            );
         },
         updateGridLOD(cameraDistanceFromCenter: number) {
             if (!fineGridGroup) return; // 未启用细线则跳过

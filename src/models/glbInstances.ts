@@ -9,7 +9,7 @@
  */
 
 import { Color, Group, InstancedMesh, Matrix4, Mesh } from "three";
-import type { Object3D } from "three";
+import type { Material, Object3D } from "three";
 import type { LoadedGlbModel } from "./glbLoader";
 
 interface GlbPart {
@@ -17,6 +17,73 @@ interface GlbPart {
     material: Mesh["material"];
     /** 子网格在 GLB 模型空间里的矩阵（已含模型内部的节点变换） */
     localMatrix: Matrix4;
+}
+
+/**
+ * 一个 GLB 子材质是否参与投影。
+ *
+ * - 不透明材质：投影（`alphaTest` 镂空也算——three 会把贴图与裁剪阈值复制到
+ *   深度材质，得到裁剪后的影子形状）；
+ * - 半透明材质（玻璃、光效）：不投影，否则会在地面留下实心黑块。
+ */
+function materialCastsShadow(material: Material): boolean {
+    if (material.visible === false) return false;
+    const transparent =
+        (material as { transparent?: boolean }).transparent === true;
+    const alphaTest = (material as { alphaTest?: number }).alphaTest ?? 0;
+    return !transparent || alphaTest > 0;
+}
+
+interface ShadowDepthMaterialLike extends Material {
+    depthWrite: boolean;
+    colorWrite: boolean;
+}
+
+/**
+ * 一个网格混有不透明与半透明子材质时，只让不透明槽参与 shadow pass。
+ *
+ * three 0.160 会对每个 geometry group 调用 `onBeforeShadow`；用
+ * `group.materialIndex` 查表，把透明槽的深度/颜色写入关掉。
+ *
+ * ⚠️ 仓库里的 `@types/three` 仍是旧的 6 参数签名，而运行时参数是
+ * `(renderer, object, camera, shadowCamera, geometry, depthMaterial, group)`，
+ * 因此按**运行时的下标 [5]/[6]** 取值，避免类型声明与实现错位。
+ */
+function installShadowGroupGate(
+    mesh: InstancedMesh,
+    flags: readonly boolean[]
+): void {
+    mesh.onBeforeShadow = ((...args: unknown[]) => {
+        const depthMaterial = args[5] as ShadowDepthMaterialLike | null;
+        if (!depthMaterial) return;
+        const group = args[6] as { materialIndex?: number } | null;
+        const cast = flags[group?.materialIndex ?? 0] === true;
+        depthMaterial.depthWrite = cast;
+        depthMaterial.colorWrite = cast;
+    }) as unknown as InstancedMesh["onBeforeShadow"];
+
+    mesh.onAfterShadow = ((...args: unknown[]) => {
+        const depthMaterial = args[5] as ShadowDepthMaterialLike | null;
+        if (!depthMaterial) return;
+        // 深度材质会被后续对象复用，必须恢复默认值
+        depthMaterial.depthWrite = true;
+        depthMaterial.colorWrite = true;
+    }) as unknown as InstancedMesh["onAfterShadow"];
+}
+
+/** 给一个 GLB 子网格配置阴影：全部接收，不透明/镂空部件投影 */
+function installShadows(
+    mesh: InstancedMesh,
+    material: Mesh["material"] | undefined
+): void {
+    mesh.receiveShadow = true;
+    // 正常 GLB 子网格都有材质；缺失时 three 会兜底一个默认材质，这里不为它投影
+    if (material === undefined || material === null) return;
+    const materials = Array.isArray(material) ? material : [material];
+    const flags = materials.map(materialCastsShadow);
+    if (!flags.some(Boolean)) return;
+    mesh.castShadow = true;
+    if (!flags.every(Boolean)) installShadowGroupGate(mesh, flags);
 }
 
 function collectParts(root: Object3D): GlbPart[] {
@@ -80,6 +147,7 @@ export class GlbModelInstances extends Group {
             // 几何/材质与 GLB 缓存共用：打上标记，AllBuildings.dispose 不会误删共享资源
             mesh.userData.sharedResource = true;
             mesh.frustumCulled = false; // 实例散布在球面上，几何自身的包围球不适用于视锥剔除
+            installShadows(mesh, part.material);
             for (let i = 0; i < count; i++) {
                 instanceMatrix.multiplyMatrices(
                     buildingTransforms[i],

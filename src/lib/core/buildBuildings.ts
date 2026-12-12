@@ -712,6 +712,9 @@ export function buildBuildings(
             const geometry = new BoxGeometry(1.0, 1.0, 1.0);
             const material = new MeshLambertMaterial();
             const mesh = new InstancedMesh(geometry, material, fallback.length);
+            // 白模是纯色不透明盒：投影 + 接收，和真实模型保持同一套光照
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
             const trans = new Matrix4();
             const hidden = new Matrix4().makeScale(0, 0, 0);
             for (let i = 0; i < fallback.length; i++) {

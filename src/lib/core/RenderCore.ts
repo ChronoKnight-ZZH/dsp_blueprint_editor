@@ -41,6 +41,7 @@ import type { PlanetSceneParts } from "@/planet/planetScene";
 import {
     configureRendererShadow,
     meanSurfaceDirectionFromMatrices,
+    shadowBoundsFromSelectBoxes,
 } from "@/planet/planetLighting";
 import type { ShadowCapableRenderer } from "@/planet/planetLighting";
 import { buildBuildings } from "./buildBuildings";
@@ -505,10 +506,6 @@ export class RenderCore {
                 );
             transforms.push([obj.matrix, obj.matrix2]);
         }
-        // 固定太阳：对齐提交等价于“换蓝图”，按对齐后的矩阵确定一次方向
-        this.planet.setSunDirection(
-            meanSurfaceDirectionFromMatrices(transforms.map((t) => t[0]))
-        );
 
         try {
             const built = buildBuildings(transforms, data.buildings, {
@@ -523,6 +520,12 @@ export class RenderCore {
                 reapplyMaterials: false,
             });
             const bvhResult = buildBVH(transforms, data.buildings);
+
+            // 对齐提交等价于“换蓝图”：太阳方向与阴影范围都按对齐后的矩阵确定
+            this.planet.setSunDirection(
+                meanSurfaceDirectionFromMatrices(bvhResult.bvh.boxes),
+                shadowBoundsFromSelectBoxes(bvhResult.bvh.boxes, PLANET_RADIUS)
+            );
 
             this.data = data;
             this.replaceBundle({
@@ -996,14 +999,6 @@ export class RenderCore {
             const transforms = d.buildings.map((b) =>
                 calcBuildingTrans(PLANET_RADIUS, pos, b)
             );
-            // 固定太阳：**只在换蓝图（load）时**确定方向。
-            // `notifyDataChanged`（编辑）与 settings/models 重建必须沿用原方向，
-            // 否则增删一栋建筑就会让整份蓝图的受光面旋转。
-            if (reason === "load") {
-                this.planet.setSunDirection(
-                    meanSurfaceDirectionFromMatrices(transforms.map((t) => t[0]))
-                );
-            }
 
             const built = buildBuildings(transforms, d.buildings, {
                 settings: this.settings,
@@ -1021,6 +1016,22 @@ export class RenderCore {
                 reapplyMaterials: false,
             });
             const bvhResult = buildBVH(transforms, d.buildings);
+
+            // 固定太阳与阴影范围：
+            // - 换蓝图（load）才重算方向；编辑（data）/设置/模型到达重建沿用原方向。
+            // - 覆盖范围（正交半宽）每次重建都重新拟合，保证新增建筑仍在阴影相机内。
+            const shadowBounds = shadowBoundsFromSelectBoxes(
+                bvhResult.bvh.boxes,
+                PLANET_RADIUS
+            );
+            if (reason === "load") {
+                this.planet.setSunDirection(
+                    meanSurfaceDirectionFromMatrices(bvhResult.bvh.boxes),
+                    shadowBounds
+                );
+            } else {
+                this.planet.setShadowBounds(shadowBounds);
+            }
 
             this.replaceBundle({
                 buildings: built.buildings,

@@ -138,7 +138,6 @@ import {
     onMounted,
     Ref,
     onUnmounted,
-    watch,
     watchEffect,
     computed,
     inject,
@@ -195,6 +194,7 @@ import { createPlanetScene } from "@/planet/planetScene";
 import {
     configureRendererShadow,
     meanSurfaceDirectionFromMatrices,
+    shadowBoundsFromSelectBoxes,
 } from "@/planet/planetLighting";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
 import type { BuildingModelRef } from "@/lib/core/types";
@@ -388,18 +388,29 @@ watchEffect((onCleanUp) => {
 // 太阳方向由建筑群中心决定；若跟着每次重建重算，删除/新增一栋建筑就会让整份
 // 蓝图的受光面旋转，看起来像“太阳跟着编辑跑”。这里以 `commandQueue` 的身份
 // （每次载入蓝图都会新建一份）作为“换蓝图”的信号，编辑只改同一个队列的内部数据。
-watch(
-    () => commandQueue.value,
-    (queue) => {
-        const boxes = b.value?.bvh.boxes;
+//
+// 阴影覆盖范围则允许每次重建更新：新增/删除建筑会改变蓝图外接范围，
+// 只调 shadow camera 的 extent，不改变太阳角度。
+let sunBlueprintQueue: unknown = undefined;
+watchEffect(() => {
+    const queue = commandQueue.value;
+    const boxes = b.value?.bvh.boxes;
+    const bounds =
+        boxes === undefined
+            ? []
+            : shadowBoundsFromSelectBoxes(boxes, PLANET_RADIUS);
+    if (queue !== sunBlueprintQueue) {
+        sunBlueprintQueue = queue;
         planetScene.setSunDirection(
-            queue === null || boxes === undefined
+            boxes === undefined
                 ? null
-                : meanSurfaceDirectionFromMatrices(boxes)
+                : meanSurfaceDirectionFromMatrices(boxes),
+            bounds
         );
-    },
-    { immediate: true }
-);
+        return;
+    }
+    planetScene.setShadowBounds(bounds);
+});
 
 {
     const geometry = new BoxGeometry(1, 1, 1);

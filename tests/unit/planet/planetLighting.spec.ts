@@ -4,8 +4,11 @@ import {
     applySunFrame,
     configureRendererShadow,
     createSunFrame,
+    defaultShadowExtent,
     defaultSunFrame,
+    fitShadowExtent,
     meanSurfaceDirectionFromMatrices,
+    shadowBoundsFromSelectBoxes,
 } from '@/planet/planetLighting';
 
 const R = 200.2;
@@ -102,6 +105,41 @@ describe('固定太阳 planetLighting（阶段 A）', () => {
         configureRendererShadow({ shadowMap });
         expect(shadowMap.enabled).toBe(true);
         expect(shadowMap.type).toBe(PCFShadowMap);
+    });
+
+    it('阴影范围：空蓝图回退默认，单建筑按 +8 与 20% 余量外扩', () => {
+        const frame = createSunFrame(new Vector3(0, 0, 1), R);
+
+        expect(fitShadowExtent([], frame.pivot, R)).toBe(defaultShadowExtent(R));
+
+        // pivot 上的单位建筑：reach=1 → fitRadius=max(8,9)=9 → extent=max(20,10.8)=20
+        expect(
+            fitShadowExtent(
+                [{ center: frame.pivot.clone(), radius: 1 }],
+                frame.pivot,
+                R
+            )
+        ).toBe(20);
+
+        // 距 pivot 100、半径 10：reach=110 → fitRadius=118 → extent=141.6
+        const far = frame.pivot.clone().add(new Vector3(100, 0, 0));
+        expect(
+            fitShadowExtent([{ center: far, radius: 10 }], frame.pivot, R)
+        ).toBeCloseTo(1.2 * 118, 9);
+    });
+
+    it('选择盒提取：跳过球心占位与零缩放', () => {
+        const near = new Matrix4().makeTranslation(0, 0, R);
+        const hidden = new Matrix4().makeScale(1e-6, 1e-6, 1e-6);
+        const atCenter = new Matrix4();
+
+        const bounds = shadowBoundsFromSelectBoxes(
+            [near, hidden, atCenter],
+            R
+        );
+        expect(bounds).toHaveLength(1);
+        expect(bounds[0].center.z).toBeCloseTo(R, 9);
+        expect(bounds[0].radius).toBeCloseTo(Math.sqrt(3) / 2, 9);
     });
 });
 
