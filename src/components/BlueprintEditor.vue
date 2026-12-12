@@ -138,6 +138,7 @@ import {
     onMounted,
     Ref,
     onUnmounted,
+    watch,
     watchEffect,
     computed,
     inject,
@@ -191,6 +192,10 @@ import {
 import { buildBuildings } from "@/lib/core/buildBuildings";
 import { buildBVH } from "@/lib/core/buildBVH";
 import { createPlanetScene } from "@/planet/planetScene";
+import {
+    configureRendererShadow,
+    meanSurfaceDirectionFromMatrices,
+} from "@/planet/planetLighting";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
 import type { BuildingModelRef } from "@/lib/core/types";
 import type { BlueprintBuilding } from "@/blueprint/parser";
@@ -274,7 +279,6 @@ const placement = usePlacement();
 
 const scene = new Scene();
 const planetScene = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
-const dirLight = planetScene.dirLight;
 scene.add(planetScene.root);
 
 // 网格线随编辑状态变色：预览原色 / 放置绿 / 删除红 / 地基蓝。
@@ -293,6 +297,9 @@ watchEffect(() => {
 const root: Ref<HTMLDivElement | null> = ref(null);
 const renderer = new WebGLRenderer({ antialias: true });
 attachRenderer(root, renderer);
+// 固定太阳的阴影贴图：此处只负责打开 renderer 的 shadowMap。真正投影/接收
+// 由模型与星球各自设置 castShadow / receiveShadow（见 planetLighting 注释）。
+configureRendererShadow(renderer);
 
 // 建筑材质：贴图各向异性过滤 + 程序化中性环境反射。
 // 环境反射只挂到建筑材质（material.envMap），不设 scene.environment，
@@ -376,6 +383,23 @@ watchEffect((onCleanUp) => {
         });
     }
 });
+
+// 固定太阳：**只在载入/切换蓝图时**确定方向，编辑操作一律沿用。
+// 太阳方向由建筑群中心决定；若跟着每次重建重算，删除/新增一栋建筑就会让整份
+// 蓝图的受光面旋转，看起来像“太阳跟着编辑跑”。这里以 `commandQueue` 的身份
+// （每次载入蓝图都会新建一份）作为“换蓝图”的信号，编辑只改同一个队列的内部数据。
+watch(
+    () => commandQueue.value,
+    (queue) => {
+        const boxes = b.value?.bvh.boxes;
+        planetScene.setSunDirection(
+            queue === null || boxes === undefined
+                ? null
+                : meanSurfaceDirectionFromMatrices(boxes)
+        );
+    },
+    { immediate: true }
+);
 
 {
     const geometry = new BoxGeometry(1, 1, 1);
@@ -2708,7 +2732,6 @@ onMounted(() => {
         lastTimeStamp = time;
         requestAnimationFrame(animate);
         const cameraUpdated = c.update();
-        dirLight.position.copy(camera.position);
         // 网格 LOD：按相机到球心的距离切换细线可见性
         planetScene.updateGridLOD(camera.position.length());
         renderer.render(scene, camera);

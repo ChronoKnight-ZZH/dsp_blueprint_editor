@@ -38,6 +38,11 @@ import {
 } from "@/planet/planetConstants";
 import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
+import {
+    configureRendererShadow,
+    meanSurfaceDirectionFromMatrices,
+} from "@/planet/planetLighting";
+import type { ShadowCapableRenderer } from "@/planet/planetLighting";
 import { buildBuildings } from "./buildBuildings";
 import { buildBVH } from "./buildBVH";
 import { AllBuildings } from "./AllBuildings";
@@ -51,7 +56,9 @@ import type {
 } from "../preview/types";
 
 /** 渲染器最小接口：真实 `WebGLRenderer` 结构上满足，单测可注入 stub */
-export interface WebGLRendererLike extends TextureSink {
+export interface WebGLRendererLike
+    extends TextureSink,
+        ShadowCapableRenderer {
     domElement: HTMLCanvasElement;
     capabilities: { getMaxAnisotropy(): number };
     setPixelRatio(value: number): void;
@@ -252,6 +259,8 @@ export class RenderCore {
                       canvas,
                   }) as unknown as WebGLRendererLike);
         this.renderer.setPixelRatio(this.pixelRatio);
+        // 固定太阳的阴影贴图：两条渲染路径（编辑器 / 库）共用同一套开关。
+        configureRendererShadow(this.renderer);
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
         // 才有按本机 GPU 能力配置好的转码器（见 src/models/ktx2.ts）。
         setKtx2Renderer(this.renderer);
@@ -496,6 +505,10 @@ export class RenderCore {
                 );
             transforms.push([obj.matrix, obj.matrix2]);
         }
+        // 固定太阳：对齐提交等价于“换蓝图”，按对齐后的矩阵确定一次方向
+        this.planet.setSunDirection(
+            meanSurfaceDirectionFromMatrices(transforms.map((t) => t[0]))
+        );
 
         try {
             const built = buildBuildings(transforms, data.buildings, {
@@ -956,6 +969,8 @@ export class RenderCore {
     private rebuildScene(reason: RebuildReason): void {
         const started = Date.now();
         if (this.data === null) {
+            // 清空也视为一次“换蓝图”：太阳回到默认方向
+            this.planet.setSunDirection(null);
             this.replaceBundle(null);
             this.callbacks.onRebuild?.({
                 reason,
@@ -981,6 +996,14 @@ export class RenderCore {
             const transforms = d.buildings.map((b) =>
                 calcBuildingTrans(PLANET_RADIUS, pos, b)
             );
+            // 固定太阳：**只在换蓝图（load）时**确定方向。
+            // `notifyDataChanged`（编辑）与 settings/models 重建必须沿用原方向，
+            // 否则增删一栋建筑就会让整份蓝图的受光面旋转。
+            if (reason === "load") {
+                this.planet.setSunDirection(
+                    meanSurfaceDirectionFromMatrices(transforms.map((t) => t[0]))
+                );
+            }
 
             const built = buildBuildings(transforms, d.buildings, {
                 settings: this.settings,
@@ -1096,7 +1119,6 @@ export class RenderCore {
             }
 
             const cameraUpdated = this.controls.update();
-            this.planet.dirLight.position.copy(this._camera.position);
             // 网格 LOD：按相机到球心的距离切换细线可见性（双阈值迟滞在 planetScene 内部）
             this.planet.updateGridLOD(this._camera.position.length());
             // 增量预览：每帧一次"跟随收敛"（无预览时是空操作）

@@ -8,6 +8,7 @@ import {
     AmbientLight,
     DirectionalLight,
 } from "three";
+import type { Vector3 } from "three";
 import {
     SphereLatitudeGridGeometry,
     SphereLongitudeGridGeometry,
@@ -18,6 +19,12 @@ import {
     PLANET_SEGMENT,
     GRID_PER_SEGMENT,
 } from "./planetConstants";
+import {
+    SUN_INTENSITY,
+    applySunFrame,
+    createSunFrame,
+    defaultSunFrame,
+} from "./planetLighting";
 
 /**
  * 细线网格 LOD 阈值（相机到星球球心的距离，单位：世界单位）。
@@ -154,7 +161,10 @@ export function buildPlanetGrid(
 export interface PlanetSceneParts {
     /** 星球球体（与网格合并成一组，便于统一 add/remove/dispose） */
     root: Group;
-    /** 主平行光：RenderCore 每帧把它移到相机位置，保证建筑朝向相机的一面永远受光 */
+    /**
+     * 主平行光（固定太阳）：强度 π，方向由蓝图中心决定，**不再跟随相机**。
+     * 编辑器与 `RenderCore` 都不应该每帧改它的位置。
+     */
     dirLight: DirectionalLight;
     /** 球体材质（主题换色用） */
     sphereMaterial: MeshStandardMaterial;
@@ -162,6 +172,11 @@ export interface PlanetSceneParts {
     gridMaterial: LineBasicMaterial;
     /** 细网格线材质（主题换色用，未启用细线时为 undefined） */
     fineGridMaterial?: LineBasicMaterial;
+    /**
+     * 把太阳放到指定球面方向上（传入蓝图中心方向的单位向量）。
+     * null = 空蓝图 / 无法求出稳定中心，回退默认 +Z 区域。
+     */
+    setSunDirection(direction: Vector3 | null): void;
     /** 更新细线 LOD（相机距离越近越显示细节），在渲染循环中每帧调用 */
     updateGridLOD(cameraDistanceFromCenter: number): void;
     /** 星球球体与网格的释放函数（geometry + material） */
@@ -171,8 +186,9 @@ export interface PlanetSceneParts {
 /**
  * 创建星球球体 + 经纬网格 + 灯光。
  *
- * 从 `BlueprintEditor.vue` 下沉。数值与原实现一致：
- * AmbientLight 0.3、DirectionalLight 2、球体 `(R, SEGMENT, SEGMENT/2)`、颜色 0xb0b0b0，
+ * 从 `BlueprintEditor.vue` 下沉。数值：AmbientLight 0.3、固定太阳
+ * DirectionalLight π（方向由 {@link PlanetSceneParts.setSunDirection} 设置）、
+ * 球体 `(R, SEGMENT, SEGMENT/2)`、颜色 0xb0b0b0，
  * 网格半径 `R * 1.0001`（略微抬升避免与球面 z-fighting）。
  *
  * @param radius 星球半径（默认 PLANET_RADIUS）
@@ -189,8 +205,12 @@ export function createPlanetScene(
     const ambient = new AmbientLight(0xffffff, 0.3);
     root.add(ambient);
 
-    const dirLight = new DirectionalLight(0xffffff, 2);
-    root.add(dirLight);
+    // 固定太阳：π 强度，位置/target 由 applySunFrame 设置；target 必须入场景图，
+    // 否则它的 matrixWorld 不会随场景更新，阴影方向会停在单位矩阵上。
+    const dirLight = new DirectionalLight(0xffffff, SUN_INTENSITY);
+    dirLight.castShadow = true;
+    root.add(dirLight, dirLight.target);
+    applySunFrame(dirLight, defaultSunFrame(radius), radius);
 
     const sphereGeometry = new SphereGeometry(radius, segment, segment / 2);
     const sphereMaterial = new MeshStandardMaterial({ color: 0xb0b0b0 });
@@ -230,6 +250,13 @@ export function createPlanetScene(
         sphereMaterial,
         gridMaterial,
         fineGridMaterial,
+        setSunDirection(direction: Vector3 | null) {
+            const frame =
+                direction === null
+                    ? defaultSunFrame(radius)
+                    : createSunFrame(direction, radius);
+            applySunFrame(dirLight, frame, radius);
+        },
         updateGridLOD(cameraDistanceFromCenter: number) {
             if (!fineGridGroup) return; // 未启用细线则跳过
             // 双阈值迟滞：边界附近保持上一状态，避免抖动
@@ -256,6 +283,8 @@ export function createPlanetScene(
             gridMaterial.dispose();
             // 细线材质（若启用）
             fineGridMaterial?.dispose();
+            // 太阳的 shadow map / RenderTarget 随光源一起释放
+            dirLight.dispose();
         },
     };
 }
