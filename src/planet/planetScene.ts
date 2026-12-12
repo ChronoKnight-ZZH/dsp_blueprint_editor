@@ -35,6 +35,8 @@ export interface PlanetSceneParts {
     sphereMaterial: MeshStandardMaterial;
     /** 经纬网格颜色（sRGB 十六进制）；放置模式与库主题都走这里 */
     setGridColor(hex: number): void;
+    /** 当前固定太阳方向（世界空间，单位向量；指向太阳） */
+    getSunDirection(): Vector3;
     /**
      * 把太阳放到指定球面方向上（传入蓝图中心方向的单位向量）。
      * null = 空蓝图 / 无法求出稳定中心，回退默认 +Z 区域。
@@ -105,6 +107,9 @@ export function createPlanetScene(
         sphereMaterial,
         setGridColor(hex: number) {
             grid.setColor(hex);
+        },
+        getSunDirection() {
+            return sunDirectionOf(dirLight);
         },
         setSunDirection(
             direction: Vector3 | null,

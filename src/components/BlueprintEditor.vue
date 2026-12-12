@@ -316,7 +316,11 @@ const renderer = new WebGLRenderer({ antialias: false });
 // 为后续大气 Pass 提供可采样的场景深度。
 // 必须在 attachRenderer 之前创建并注册卸载回调：Vue 按注册顺序执行钩子，
 // 保证先释放 Pass 的 RT，再让 renderer.dispose() 收尾。
-const planetPass = createPlanetRenderPass(renderer);
+const planetPass = createPlanetRenderPass(renderer, {
+    planetRadius: PLANET_RADIUS,
+});
+planetPass.setAtmosphereEnabled(true);
+planetPass.setSunDirection(planetScene.getSunDirection());
 onUnmounted(() => planetPass.dispose());
 attachRenderer(root, renderer);
 // 固定太阳的阴影贴图：此处只负责打开 renderer 的 shadowMap。真正投影/接收
@@ -340,8 +344,9 @@ camera.far = 3000;
 camera.position.z = HOME_CAMERA_RADIUS;
 attachCamera(root, camera);
 
-// 天光/星空背景：平视时地平线上一条大气雾带 + 头顶星空；拉远时星球带一圈大气边缘光
-const sky = createSkyGradient({ planetRadius: PLANET_RADIUS });
+// 星空背景：只画星星/星云；大气层（地平线雾带、rim、limb 光环、远景雾）
+// 统一由 planetRenderPass 读取场景深度后合成。
+const sky = createSkyGradient();
 scene.add(sky.mesh);
 onUnmounted(() => {
     scene.remove(sky.mesh);
@@ -434,10 +439,12 @@ watchEffect(() => {
             bounds
         );
         markShadowDirty(renderer);
+        planetPass.setSunDirection(planetScene.getSunDirection());
         return;
     }
     planetScene.setShadowBounds(bounds);
     markShadowDirty(renderer);
+    planetPass.setSunDirection(planetScene.getSunDirection());
 });
 
 {

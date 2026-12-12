@@ -284,7 +284,8 @@ export class RenderCore {
         // 真实 renderer 结构上满足 PlanetPassRenderer；stub 缺离屏方法时，
         // createPlanetRenderPass 会自动降级为直通 render。
         this.renderPass = createPlanetRenderPass(
-            this.renderer as unknown as PlanetPassRenderer
+            this.renderer as unknown as PlanetPassRenderer,
+            { planetRadius: PLANET_RADIUS }
         );
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
         // 才有按本机 GPU 能力配置好的转码器（见 src/models/ktx2.ts）。
@@ -299,9 +300,11 @@ export class RenderCore {
             this.planet.sphereMaterial,
             { url: options.planetSurfaceUrl }
         );
-        // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
-        this.sky = createSkyGradient({ planetRadius: PLANET_RADIUS });
+        // 星空背景：只画星星/星云；大气统一由 planetRenderPass 读取深度后合成
+        this.sky = createSkyGradient();
         this.scene.add(this.sky.mesh);
+        // 大气 Pass 的太阳方向取自固定太阳（默认方向在 createPlanetScene 已设置）
+        this.renderPass.setSunDirection(this.planet.getSunDirection());
         // 默认套用 editor 主题（编辑器实际生效的观感）
         this.applyTheme();
 
@@ -558,6 +561,7 @@ export class RenderCore {
                 meanSurfaceDirectionFromMatrices(bvhResult.bvh.boxes),
                 shadowBoundsFromSelectBoxes(bvhResult.bvh.boxes, PLANET_RADIUS)
             );
+            this.renderPass.setSunDirection(this.planet.getSunDirection());
 
             this.data = data;
             this.replaceBundle({
@@ -648,6 +652,8 @@ export class RenderCore {
     private applyTheme(): void {
         // 天光/星空只属于 editor 主题；dark/light 保持 v1 的纯色背景
         this.sky.mesh.visible = this.skyEnabled;
+        // 大气 Pass 也只属于 editor 主题
+        this.renderPass.setAtmosphereEnabled(this.skyEnabled);
         this.scene.background = new Color(this.theme.sceneBackground);
         this.planet.sphereMaterial.color.setHex(this.theme.planet);
         // 网格是单 Mesh 着色器：主题色写 uGridColor
@@ -1010,6 +1016,7 @@ export class RenderCore {
         if (this.data === null) {
             // 清空也视为一次“换蓝图”：太阳回到默认方向
             this.planet.setSunDirection(null);
+            this.renderPass.setSunDirection(this.planet.getSunDirection());
             this.replaceBundle(null);
             this.callbacks.onRebuild?.({
                 reason,
@@ -1068,6 +1075,8 @@ export class RenderCore {
             } else {
                 this.planet.setShadowBounds(shadowBounds);
             }
+            // 大气 Pass 使用同一个太阳方向
+            this.renderPass.setSunDirection(this.planet.getSunDirection());
 
             this.replaceBundle({
                 buildings: built.buildings,
