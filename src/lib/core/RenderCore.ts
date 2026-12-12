@@ -43,6 +43,8 @@ import type {
     PlanetRenderPass,
     PlanetPassRenderer,
 } from "@/planet/planetRenderPass";
+import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
+import type { PlanetSurfaceHandle } from "@/planet/planetSurface";
 import {
     configureRendererShadow,
     markShadowDirty,
@@ -83,6 +85,11 @@ export interface RenderCoreOptions {
     keyboardTarget?: HTMLElement | null;
     autoResize?: boolean;
     pixelRatio?: number;
+    /**
+     * 星球地表贴图 URL；省略时用内置 `texture-3522.png`，`null` = 纯色地表。
+     * 传 CDN / 本地自定义图片即可在不重新构建的情况下换地表。
+     */
+    planetSurfaceUrl?: string | null;
     /** 测试注入：jsdom 无 WebGL */
     createRenderer?: (canvas: HTMLCanvasElement) => WebGLRendererLike;
     /** 测试注入：图标图集（默认 new IconTexture(renderer)） */
@@ -173,6 +180,8 @@ export class RenderCore {
     private readonly renderPass: PlanetRenderPass;
     private readonly controls: PlanetMapControls;
     private readonly planet: PlanetSceneParts;
+    /** 地表贴图句柄（异步加载；dispose 时撤下 map 并释放纹理） */
+    private readonly planetSurface: PlanetSurfaceHandle;
     /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
     private readonly sky: SkyGradient;
     private readonly iconTexture: IconTexture;
@@ -285,6 +294,11 @@ export class RenderCore {
         this.scene = new Scene();
         this.planet = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
         this.scene.add(this.planet.root);
+        // 地表贴图：默认内置资源，可通过 `planetSurfaceUrl` 覆盖（null = 纯色）
+        this.planetSurface = applyPlanetSurfaceTexture(
+            this.planet.sphereMaterial,
+            { url: options.planetSurfaceUrl }
+        );
         // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
         this.sky = createSkyGradient({ planetRadius: PLANET_RADIUS });
         this.scene.add(this.sky.mesh);
@@ -944,6 +958,7 @@ export class RenderCore {
         this.selectBoxGeometry.dispose();
         this.selectBoxMaterial.dispose();
         this.sky.dispose();
+        this.planetSurface.dispose();
         this.planet.dispose();
         this.scene.clear();
 

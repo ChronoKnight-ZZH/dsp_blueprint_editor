@@ -46,6 +46,13 @@ export interface ViewerOptions {
     autoResize?: boolean;
     /** 像素比。default: min(devicePixelRatio, 2) */
     pixelRatio?: number;
+    /**
+     * 星球地表贴图 URL。
+     *
+     * 省略：使用内置 `texture-3522.png`；传 `null`：纯色地表；
+     * 传自定义 URL：运行换图（无需重新构建）。
+     */
+    planetSurfaceUrl?: string | null;
     /** 键盘事件目标（相机平移/缩放的快捷键）。default: container */
     keyboardTarget?: HTMLElement | null;
     /**

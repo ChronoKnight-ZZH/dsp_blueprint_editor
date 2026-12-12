@@ -55,4 +55,14 @@ export interface AssetResolver {
 
     /** 货物箭头序号（1..3，对应 `inc-1.png` 等）→ URL；不存在时 reject */
     cargoArrowUrl(index: number): Promise<string>;
+
+    /**
+     * 星球地表贴图 URL。
+     *
+     * - 编辑器构建：由 webpack 规则输出固定文件名 `img/texture-3522.png`；
+     * - 库构建：`assetBaseUrl + img/texture-3522.png`（构建脚本会把图片复制过去）。
+     *
+     * 返回 `null` 表示没有可用的地表贴图（退化纯色球体）。
+     */
+    planetSurfaceUrl(): string | null;
 }

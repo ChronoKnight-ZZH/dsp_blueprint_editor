@@ -127,4 +127,10 @@ export const assetResolver: AssetResolver = {
             throw new Error(`找不到货物箭头贴图：inc-${index}`);
         return resolveAssetUrl(iconOutputPath(path));
     },
+
+    planetSurfaceUrl(): string | null {
+        // 库构建的 copyAssets 会把 icons/ 根目录图片复制到 dist-lib/img/，
+        // 因此固定用这个相对路径；文件缺失时由加载器兜底为纯色地表。
+        return resolveAssetUrl("img/texture-3522.png");
+    },
 };

@@ -14,6 +14,7 @@
  */
 
 import type { AssetResolver } from "./types";
+import planetSurfaceUrl from "@/assets/icons/texture-3522.png";
 
 /**
  * webpack `require.context` 的最小接口（@types/webpack-env 的 RequireContext
@@ -128,5 +129,13 @@ export const assetResolver: AssetResolver = {
             /* webpackMode: "eager" */ `@/assets/icons/inc/inc-${index}.png`
         );
         return mod.default;
+    },
+
+    planetSurfaceUrl(): string | null {
+        // 由 vue.config.js 的固定文件名规则输出到 img/texture-3522.png；
+        // 部署后可直接替换该文件（文件名不变）而无需重新打包
+        return typeof planetSurfaceUrl === "string" && planetSurfaceUrl.length > 0
+            ? planetSurfaceUrl
+            : null;
     },
 };

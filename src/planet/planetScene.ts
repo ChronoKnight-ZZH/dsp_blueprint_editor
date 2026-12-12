@@ -201,7 +201,7 @@ export interface PlanetSceneParts {
  *
  * 从 `BlueprintEditor.vue` 下沉。数值：AmbientLight 0.3、固定太阳
  * DirectionalLight π（方向由 {@link PlanetSceneParts.setSunDirection} 设置）、
- * 球体 `(R, SEGMENT, SEGMENT/2)`、颜色 0xb0b0b0，
+ * 球体 `(R, SEGMENT, SEGMENT/2)`、基色白色（地表贴图/主题 tint 决定最终颜色），
  * 网格半径 `R * 1.0001`（略微抬升避免与球面 z-fighting）。
  *
  * @param radius 星球半径（默认 PLANET_RADIUS）
@@ -228,7 +228,8 @@ export function createPlanetScene(
     applySunFrame(dirLight, sunFrame, radius);
 
     const sphereGeometry = new SphereGeometry(radius, segment, segment / 2);
-    const sphereMaterial = new MeshStandardMaterial({ color: 0xb0b0b0 });
+    // 白色底：地表贴图加载后按原色显示；主题色（`RenderCore.applyTheme`）作为 tint
+    const sphereMaterial = new MeshStandardMaterial({ color: 0xffffff });
     const planet = new Mesh(sphereGeometry, sphereMaterial);
     // 地面接收建筑投影；星球本身不投影（太阳的明暗面由光照自然产生）
     planet.receiveShadow = true;

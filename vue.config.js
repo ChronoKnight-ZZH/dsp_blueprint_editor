@@ -43,6 +43,14 @@ module.exports = defineConfig({
                     exclude: /\.[jt]sx?$/,
                     type: 'asset',
                 }, {
+                    // 星球地表贴图：固定输出名（无 contenthash），部署后可直接替换
+                    // dist/img/texture-3522.png 换图，不需要重新打包。
+                    test: /assets[\\/]icons[\\/]texture-3522\.png$/,
+                    type: 'asset/resource',
+                    generator: {
+                        filename: 'img/texture-3522.png',
+                    },
+                }, {
                     // 物品/配方图标：独立成文件并归入 img/item_recipe/。
                     // 该目录是扁平结构，无需保留子路径；正则兼容 Windows 反斜杠。
                     test: /assets[\\/]icons[\\/]item_recipe[\\/]/,
@@ -144,6 +152,9 @@ module.exports = defineConfig({
                 /^manifest.*\.js?$/,
                 /models\//,
                 /demo\//,
+                // 星球地表贴图：固定文件名、允许部署后直接替换（见 vue.config.js），
+                // 一旦进 precache，换图后旧页面会一直拿到缓存里的旧纹理。
+                /img\/texture-3522\.png$/,
                 // 更新日志必须每次从网络读最新版本；一旦进 precache，
                 // 旧页面会拿到旧日志，更新弹窗就失去意义。
                 /update-log\.json$/,

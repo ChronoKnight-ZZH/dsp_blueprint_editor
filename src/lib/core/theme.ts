@@ -11,7 +11,8 @@ export const THEME_PALETTE: Record<"dark" | "light" | "editor", ThemeColors> = {
     // 背景纯黑由天光/星空（createSkyGradient）覆盖，文字沿用 editor 的默认白字深灰描边。
     editor: {
         sceneBackground: 0x000000,
-        planet: 0xb0b0b0,
+        // 基色白色：最终观感由地表贴图决定，主题色只作为 tint
+        planet: 0xffffff,
         grid: 0xf0f0f0,
         textFill: "#ffffff",
         textStroke: "#44444488",

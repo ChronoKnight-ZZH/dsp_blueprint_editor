@@ -192,6 +192,7 @@ import { buildBuildings } from "@/lib/core/buildBuildings";
 import { buildBVH } from "@/lib/core/buildBVH";
 import { createPlanetScene } from "@/planet/planetScene";
 import { createPlanetRenderPass } from "@/planet/planetRenderPass";
+import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
 import {
     configureRendererShadow,
     markShadowDirty,
@@ -282,6 +283,11 @@ const placement = usePlacement();
 const scene = new Scene();
 const planetScene = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
 scene.add(planetScene.root);
+
+// 地表贴图：异步加载，先于 `planetScene.dispose()` 释放（撤下 material.map）
+const planetSurface = applyPlanetSurfaceTexture(planetScene.sphereMaterial);
+onUnmounted(() => planetSurface.dispose());
+
 // 星球球体 / 网格 / 固定太阳的 shadow map 都由 `planetScene` 持有。
 // 在 `attachRenderer` 之前注册卸载回调：Vue 按注册顺序执行钩子，
 // 保证先释放场景资源，再让 renderer.dispose() 收尾。
