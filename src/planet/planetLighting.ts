@@ -233,6 +233,10 @@ export function applySunFrame(
 export interface RendererShadowMap {
     enabled: boolean;
     type: ShadowMapType;
+    /** 阴影贴图是否每帧重画；场景静态时应关闭 */
+    autoUpdate?: boolean;
+    /** 下一帧是否需要重画一次（three 在 shadow pass 后自动复位） */
+    needsUpdate?: boolean;
 }
 
 export interface ShadowCapableRenderer {
@@ -240,16 +244,34 @@ export interface ShadowCapableRenderer {
 }
 
 /**
- * 开启 renderer 的阴影贴图。
+ * 开启 renderer 的阴影贴图并切换为**按需更新**。
+ *
+ * 建筑、太阳方向与阴影范围都只在蓝图载入/编辑时变化，相机绕行不需要重画
+ * 深度图。因此关闭 `autoUpdate`，由 {@link markShadowDirty} 在真正变化的帧
+ * 请求一次重画；three 在每个 shadow pass 结束后会把 `needsUpdate` 复位。
  *
  * 只开 `shadowMap` 不会产生影子——还需要模型设置 `castShadow` / 星球设置
- * `receiveShadow`（阶段 C）。这里先保证编辑器与库两条路径走同一套类型，
- * 避免出现“编辑器有阴影、Viewer 没有”的分叉。
- *
- * 测试注入的 renderer stub 没有 `shadowMap` 字段时直接跳过。
+ * `receiveShadow`（阶段 C 已接入）。测试注入的 renderer stub 没有 `shadowMap`
+ * 字段时直接跳过。
  */
 export function configureRendererShadow(renderer: ShadowCapableRenderer): void {
-    if (renderer.shadowMap === undefined) return;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = PCFShadowMap;
+    const shadowMap = renderer.shadowMap;
+    if (shadowMap === undefined) return;
+    shadowMap.enabled = true;
+    shadowMap.type = PCFShadowMap;
+    if (shadowMap.autoUpdate !== undefined) shadowMap.autoUpdate = false;
+    // 首帧先渲染一次，保证 shadow map 有确定的初始内容
+    if (shadowMap.needsUpdate !== undefined) shadowMap.needsUpdate = true;
+}
+
+/**
+ * 请求下一帧重画一次 shadow map。
+ *
+ * 调用时机：建筑场景重建（增删/撤销/模型到达）、太阳方向或阴影范围变化。
+ * 仅移动相机、切换网格 LOD、选中高亮都不需要调用。
+ */
+export function markShadowDirty(renderer: ShadowCapableRenderer): void {
+    const shadowMap = renderer.shadowMap;
+    if (shadowMap === undefined) return;
+    shadowMap.needsUpdate = true;
 }

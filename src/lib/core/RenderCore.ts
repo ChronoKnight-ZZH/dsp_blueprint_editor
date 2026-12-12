@@ -40,6 +40,7 @@ import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
 import {
     configureRendererShadow,
+    markShadowDirty,
     meanSurfaceDirectionFromMatrices,
     shadowBoundsFromSelectBoxes,
 } from "@/planet/planetLighting";
@@ -441,6 +442,9 @@ export class RenderCore {
         }
         this.data = null;
         this.clearSelection();
+        // 正式场景被清空、预览层又不投影：必须重画 shadow map，否则星球上会
+        // 残留已删除建筑的影子（按需更新模式下不会自动刷新）。
+        markShadowDirty(this.renderer);
     }
 
     /**
@@ -1065,6 +1069,9 @@ export class RenderCore {
         // 越界项自动清除（避免高亮贴到错误的建筑上）
         if (this.selectedIndexesState.length > 0)
             this.setSelectedIndexes(this.selectedIndexesState);
+        // 投影建筑集合变了：下一帧重画一次 shadow map（按需更新，见 planetLighting）。
+        // 放在这里可以覆盖 load / data / settings / models 与“清空”全部路径。
+        markShadowDirty(this.renderer);
     }
 
     private applySize(width: number, height: number): void {

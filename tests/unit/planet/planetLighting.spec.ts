@@ -7,6 +7,7 @@ import {
     defaultShadowExtent,
     defaultSunFrame,
     fitShadowExtent,
+    markShadowDirty,
     meanSurfaceDirectionFromMatrices,
     shadowBoundsFromSelectBoxes,
 } from '@/planet/planetLighting';
@@ -98,13 +99,31 @@ describe('固定太阳 planetLighting（阶段 A）', () => {
         expect(meanSurfaceDirectionFromMatrices([a, b])).toBeNull();
     });
 
-    it('renderer stub 没有 shadowMap 时安全跳过；有则开启 PCF', () => {
+    it('renderer stub 没有 shadowMap 时安全跳过；有则开启 PCF 并按需更新', () => {
         expect(() => configureRendererShadow({})).not.toThrow();
 
-        const shadowMap = { enabled: false, type: BasicShadowMap };
+        const shadowMap = {
+            enabled: false,
+            type: BasicShadowMap,
+            autoUpdate: true,
+            needsUpdate: false,
+        };
         configureRendererShadow({ shadowMap });
         expect(shadowMap.enabled).toBe(true);
         expect(shadowMap.type).toBe(PCFShadowMap);
+        expect(shadowMap.autoUpdate).toBe(false);
+        expect(shadowMap.needsUpdate).toBe(true);
+
+        // three 在每次 shadow pass 后会把 needsUpdate 复位；变化时再标记一次
+        shadowMap.needsUpdate = false;
+        markShadowDirty({ shadowMap });
+        expect(shadowMap.needsUpdate).toBe(true);
+    });
+
+    it('只有 enabled/type 的旧 stub 也能配置（可选字段缺省时跳过）', () => {
+        const minimal = { enabled: false, type: BasicShadowMap };
+        expect(() => configureRendererShadow({ shadowMap: minimal })).not.toThrow();
+        expect(minimal.enabled).toBe(true);
     });
 
     it('阴影范围：空蓝图回退默认，单建筑按 +8 与 20% 余量外扩', () => {

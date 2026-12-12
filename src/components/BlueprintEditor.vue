@@ -193,6 +193,7 @@ import { buildBVH } from "@/lib/core/buildBVH";
 import { createPlanetScene } from "@/planet/planetScene";
 import {
     configureRendererShadow,
+    markShadowDirty,
     meanSurfaceDirectionFromMatrices,
     shadowBoundsFromSelectBoxes,
 } from "@/planet/planetLighting";
@@ -280,6 +281,13 @@ const placement = usePlacement();
 const scene = new Scene();
 const planetScene = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
 scene.add(planetScene.root);
+// 星球球体 / 网格 / 固定太阳的 shadow map 都由 `planetScene` 持有。
+// 在 `attachRenderer` 之前注册卸载回调：Vue 按注册顺序执行钩子，
+// 保证先释放场景资源，再让 renderer.dispose() 收尾。
+onUnmounted(() => {
+    scene.remove(planetScene.root);
+    planetScene.dispose();
+});
 
 // 网格线随编辑状态变色：预览原色 / 放置绿 / 删除红 / 地基蓝。
 // 粗线与细线取同一个颜色，细线仍保持自己的半透明（见 `createPlanetScene`）。
@@ -376,10 +384,14 @@ watchEffect((onCleanUp) => {
         const reforms = b.value.reforms;
         scene.add(buildings);
         if (reforms) scene.add(reforms);
+        // 投影建筑变了：下一帧重画一次 shadow map（按需更新，见 planetLighting）
+        markShadowDirty(renderer);
         onCleanUp(() => {
             scene.remove(buildings);
             buildings.dispose();
             if (reforms) scene.remove(reforms);
+            // 旧建筑已释放；即使新场景为空也要清掉它们的深度，避免残留影子
+            markShadowDirty(renderer);
         });
     }
 });
@@ -407,9 +419,11 @@ watchEffect(() => {
                 : meanSurfaceDirectionFromMatrices(boxes),
             bounds
         );
+        markShadowDirty(renderer);
         return;
     }
     planetScene.setShadowBounds(bounds);
+    markShadowDirty(renderer);
 });
 
 {
@@ -429,6 +443,11 @@ watchEffect(() => {
         }
         selectBox.matrix.copy(b.value.bvh.boxes[props.selectedBuildingIndex]);
         scene.add(selectBox);
+    });
+    onUnmounted(() => {
+        scene.remove(selectBox);
+        geometry.dispose();
+        material.dispose();
     });
 }
 
