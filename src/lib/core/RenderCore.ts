@@ -38,6 +38,11 @@ import {
 } from "@/planet/planetConstants";
 import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
+import { createPlanetRenderPass } from "@/planet/planetRenderPass";
+import type {
+    PlanetRenderPass,
+    PlanetPassRenderer,
+} from "@/planet/planetRenderPass";
 import {
     configureRendererShadow,
     markShadowDirty,
@@ -164,6 +169,8 @@ export class RenderCore {
     /** 相机内部字段；对外经 `get camera()` 暴露（同名会触发 duplicate identifier） */
     private readonly _camera: PerspectiveCamera;
     private readonly renderer: WebGLRendererLike;
+    /** 统一屏幕管线：场景 → 线性 RT → 全屏 Pass（为大气提供深度） */
+    private readonly renderPass: PlanetRenderPass;
     private readonly controls: PlanetMapControls;
     private readonly planet: PlanetSceneParts;
     /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
@@ -257,12 +264,19 @@ export class RenderCore {
             options.createRenderer !== undefined
                 ? options.createRenderer(canvas)
                 : (new WebGLRenderer({
-                      antialias: true,
+                      // MSAA 在 planetRenderPass 的 RT 里完成，画布只画全屏四边形
+                      antialias: false,
                       canvas,
                   }) as unknown as WebGLRendererLike);
         this.renderer.setPixelRatio(this.pixelRatio);
         // 固定太阳的阴影贴图：两条渲染路径（编辑器 / 库）共用同一套开关。
         configureRendererShadow(this.renderer);
+        // 统一屏幕管线。`WebGLRendererLike` 是最小接口（单测可注入 stub）：
+        // 真实 renderer 结构上满足 PlanetPassRenderer；stub 缺离屏方法时，
+        // createPlanetRenderPass 会自动降级为直通 render。
+        this.renderPass = createPlanetRenderPass(
+            this.renderer as unknown as PlanetPassRenderer
+        );
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
         // 才有按本机 GPU 能力配置好的转码器（见 src/models/ktx2.ts）。
         setKtx2Renderer(this.renderer);
@@ -632,13 +646,13 @@ export class RenderCore {
      * 在 rAF 之外直接读 canvas 会拿到空白图。v1 就是这么写的。
      */
     toDataURL(): string {
-        this.renderer.render(this.scene, this._camera);
+        this.renderPass.render(this.scene, this._camera);
         return this.renderer.domElement.toDataURL();
     }
 
     /** 导出当前画面为 Blob（对齐 v1 `toBlob`） */
     toBlob(): Promise<Blob | null> {
-        this.renderer.render(this.scene, this._camera);
+        this.renderPass.render(this.scene, this._camera);
         return new Promise<Blob | null>((resolve) =>
             this.renderer.domElement.toBlob(resolve)
         );
@@ -933,6 +947,8 @@ export class RenderCore {
         this.planet.dispose();
         this.scene.clear();
 
+        // RT / 全屏 Pass 必须在 renderer.dispose() 之前释放
+        this.renderPass.dispose();
         this.renderer.dispose();
         if (this.renderer.domElement.parentNode === this.container)
             this.container.removeChild(this.renderer.domElement);
@@ -1141,7 +1157,7 @@ export class RenderCore {
             this.planet.updateGridLOD(this._camera.position.length());
             // 增量预览：每帧一次"跟随收敛"（无预览时是空操作）
             this.preview?.tick(time);
-            this.renderer.render(this.scene, this._camera);
+            this.renderPass.render(this.scene, this._camera);
             if (cameraUpdated) {
                 this._cameraVersion++;
                 this.callbacks.onCameraChange?.();

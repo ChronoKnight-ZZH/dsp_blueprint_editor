@@ -191,6 +191,7 @@ import {
 import { buildBuildings } from "@/lib/core/buildBuildings";
 import { buildBVH } from "@/lib/core/buildBVH";
 import { createPlanetScene } from "@/planet/planetScene";
+import { createPlanetRenderPass } from "@/planet/planetRenderPass";
 import {
     configureRendererShadow,
     markShadowDirty,
@@ -303,7 +304,15 @@ watchEffect(() => {
 });
 
 const root: Ref<HTMLDivElement | null> = ref(null);
-const renderer = new WebGLRenderer({ antialias: true });
+// MSAA 已由 planetRenderPass 的离屏 RT 完成；画布只画一张全屏四边形，
+// 再开默认帧缓冲的 antialias 只会多一份多重采样显存。
+const renderer = new WebGLRenderer({ antialias: false });
+// 统一屏幕管线：场景先渲染到「线性颜色 + 深度」RT，再由全屏 Pass 编码到画布，
+// 为后续大气 Pass 提供可采样的场景深度。
+// 必须在 attachRenderer 之前创建并注册卸载回调：Vue 按注册顺序执行钩子，
+// 保证先释放 Pass 的 RT，再让 renderer.dispose() 收尾。
+const planetPass = createPlanetRenderPass(renderer);
+onUnmounted(() => planetPass.dispose());
 attachRenderer(root, renderer);
 // 固定太阳的阴影贴图：此处只负责打开 renderer 的 shadowMap。真正投影/接收
 // 由模型与星球各自设置 castShadow / receiveShadow（见 planetLighting 注释）。
@@ -2764,7 +2773,7 @@ onMounted(() => {
         const cameraUpdated = c.update();
         // 网格 LOD：按相机到球心的距离切换细线可见性
         planetScene.updateGridLOD(camera.position.length());
-        renderer.render(scene, camera);
+        planetPass.render(scene, camera);
         if (cameraUpdated) {
             cameraPosVersion.value++;
         }
