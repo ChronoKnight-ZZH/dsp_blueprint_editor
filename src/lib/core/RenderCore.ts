@@ -650,7 +650,8 @@ export class RenderCore {
         this.sky.mesh.visible = this.skyEnabled;
         this.scene.background = new Color(this.theme.sceneBackground);
         this.planet.sphereMaterial.color.setHex(this.theme.planet);
-        this.planet.gridMaterial.color.setHex(this.theme.grid);
+        // 网格是单 Mesh 着色器：主题色写 uGridColor
+        this.planet.setGridColor(this.theme.grid);
     }
 
     /**
@@ -1168,8 +1169,6 @@ export class RenderCore {
             }
 
             const cameraUpdated = this.controls.update();
-            // 网格 LOD：按相机到球心的距离切换细线可见性（双阈值迟滞在 planetScene 内部）
-            this.planet.updateGridLOD(this._camera.position.length());
             // 增量预览：每帧一次"跟随收敛"（无预览时是空操作）
             this.preview?.tick(time);
             this.renderPass.render(this.scene, this._camera);

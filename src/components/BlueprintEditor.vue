@@ -297,7 +297,7 @@ onUnmounted(() => {
 });
 
 // 网格线随编辑状态变色：预览原色 / 放置绿 / 删除红 / 地基蓝。
-// 粗线与细线取同一个颜色，细线仍保持自己的半透明（见 `createPlanetScene`）。
+// 单网格着色器只有一个 uGridColor，不再区分粗/细两套材质。
 watchEffect(() => {
     let color = 0xf0f0f0;
     if (placement.appMode === "edit") {
@@ -305,8 +305,7 @@ watchEffect(() => {
         else if (placement.mode === "reforming") color = 0x40a0ff;
         else color = 0x50fa50;
     }
-    planetScene.gridMaterial.color.setHex(color);
-    planetScene.fineGridMaterial?.color.setHex(color);
+    planetScene.setGridColor(color);
 });
 
 const root: Ref<HTMLDivElement | null> = ref(null);
@@ -2777,8 +2776,6 @@ onMounted(() => {
         lastTimeStamp = time;
         requestAnimationFrame(animate);
         const cameraUpdated = c.update();
-        // 网格 LOD：按相机到球心的距离切换细线可见性
-        planetScene.updateGridLOD(camera.position.length());
         planetPass.render(scene, camera);
         if (cameraUpdated) {
             cameraPosVersion.value++;

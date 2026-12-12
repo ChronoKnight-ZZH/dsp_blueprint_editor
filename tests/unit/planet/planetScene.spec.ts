@@ -8,7 +8,7 @@ import { PLANET_RADIUS } from '@/planet/planetConstants';
  * 只验证 three 对象上的标志与纯数学结果；真实投影需要 WebGL，靠人工冒烟。
  */
 function create() {
-    return createPlanetScene(PLANET_RADIUS, 8, false);
+    return createPlanetScene(PLANET_RADIUS, 8);
 }
 
 function planetMesh(parts: ReturnType<typeof create>): Mesh {

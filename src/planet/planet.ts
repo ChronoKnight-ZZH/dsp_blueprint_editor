@@ -62,7 +62,8 @@ function planetAreaByIndex(i: number, segment = 200) {
 }
 
 /**
- * 依次产出星球上每个纬度带的网格参数，供 `buildPlanetGrid` 生成经线。
+ * 依次产出星球上每个纬度带的网格参数，供星球经纬网格着色器的
+ * 纬度带 LUT（`planetGrid.createPlanetGridLut`）使用。
  *
  * 数据表只描述了各纬度带单侧的几何参数，因此对完全位于赤道一侧的带
  * （`minLatitudeSeg > 0`）额外产出一条符号相反、跨度反向的镜像区间，
