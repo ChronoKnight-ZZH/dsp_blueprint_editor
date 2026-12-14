@@ -192,6 +192,7 @@ import { buildBuildings } from "@/lib/core/buildBuildings";
 import { buildBVH } from "@/lib/core/buildBVH";
 import { createPlanetScene } from "@/planet/planetScene";
 import { createPlanetRenderPass } from "@/planet/planetRenderPass";
+import { GAME_ATMOSPHERE_MANIFEST } from "@/planet/gameManifest";
 import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
 import {
     configureRendererShadow,
@@ -316,7 +317,14 @@ const renderer = new WebGLRenderer({ antialias: false });
 // 为后续大气 Pass 提供可采样的场景深度。
 // 必须在 attachRenderer 之前创建并注册卸载回调：Vue 按注册顺序执行钩子，
 // 保证先释放 Pass 的 RT，再让 renderer.dispose() 收尾。
-const planetPass = createPlanetRenderPass(renderer);
+// 大气材质只读游戏 manifest（src/data/manifest.json）的真实参数。
+// 观察中心用可复用的 Vector3，逐帧跟随相机的球面锚点，供昼/夜与日出散射判断。
+const planetFocus = new Vector3(0, 0, 1);
+const planetPass = createPlanetRenderPass(renderer, {
+    planetRadius: PLANET_RADIUS,
+    localPosition: planetFocus,
+    atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
+});
 onUnmounted(() => planetPass.dispose());
 attachRenderer(root, renderer);
 // 固定太阳的阴影贴图：此处只负责打开 renderer 的 shadowMap。真正投影/接收
@@ -2776,6 +2784,7 @@ onMounted(() => {
         lastTimeStamp = time;
         requestAnimationFrame(animate);
         const cameraUpdated = c.update();
+        planetFocus.copy(c.anchor);
         planetPass.render(scene, camera);
         if (cameraUpdated) {
             cameraPosVersion.value++;

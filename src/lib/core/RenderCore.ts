@@ -39,6 +39,7 @@ import {
 import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
 import { createPlanetRenderPass } from "@/planet/planetRenderPass";
+import { GAME_ATMOSPHERE_MANIFEST } from "@/planet/gameManifest";
 import type {
     PlanetRenderPass,
     PlanetPassRenderer,
@@ -179,6 +180,8 @@ export class RenderCore {
     /** 统一屏幕管线：场景 → 线性 RT → 全屏 Pass（为大气提供深度） */
     private readonly renderPass: PlanetRenderPass;
     private readonly controls: PlanetMapControls;
+    /** 大气 Pass 的观察中心（球心局部空间）：逐帧跟随 controls.anchor。 */
+    private readonly atmosphereFocus = new Vector3(0, 0, 1);
     private readonly planet: PlanetSceneParts;
     /** 地表贴图句柄（异步加载；dispose 时撤下 map 并释放纹理） */
     private readonly planetSurface: PlanetSurfaceHandle;
@@ -280,11 +283,15 @@ export class RenderCore {
         this.renderer.setPixelRatio(this.pixelRatio);
         // 固定太阳的阴影贴图：两条渲染路径（编辑器 / 库）共用同一套开关。
         configureRendererShadow(this.renderer);
-        // 统一屏幕管线。`WebGLRendererLike` 是最小接口（单测可注入 stub）：
-        // 真实 renderer 结构上满足 PlanetPassRenderer；stub 缺离屏方法时，
-        // createPlanetRenderPass 会自动降级为直通 render。
+        // 统一屏幕管线：真实 renderer 结构上满足 PlanetPassRenderer。
+        // 大气材质参数直接取游戏 manifest（src/data/manifest.json）。
         this.renderPass = createPlanetRenderPass(
-            this.renderer as unknown as PlanetPassRenderer
+            this.renderer as unknown as PlanetPassRenderer,
+            {
+                planetRadius: PLANET_RADIUS,
+                localPosition: this.atmosphereFocus,
+                atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
+            }
         );
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
         // 才有按本机 GPU 能力配置好的转码器（见 src/models/ktx2.ts）。
@@ -1169,6 +1176,7 @@ export class RenderCore {
             }
 
             const cameraUpdated = this.controls.update();
+            this.atmosphereFocus.copy(this.controls.anchor);
             // 增量预览：每帧一次"跟随收敛"（无预览时是空操作）
             this.preview?.tick(time);
             this.renderPass.render(this.scene, this._camera);
