@@ -24,7 +24,7 @@
 
 import {
     DepthTexture,
-    DepthFormat,
+    DepthStencilFormat,
     HalfFloatType,
     LinearFilter,
     Matrix4,
@@ -33,7 +33,7 @@ import {
     Scene,
     ShaderMaterial,
     UnsignedByteType,
-    UnsignedIntType,
+    UnsignedInt248Type,
     Vector2,
     Vector3,
     Vector4,
@@ -45,6 +45,18 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { Pass, FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { PLANET_RADIUS } from "./planetConstants";
+import {
+    ATMOSPHERE_VEC4_KEYS,
+    validateAtmosphereManifest,
+} from "./atmosphereManifest";
+import type { AtmosphereManifest } from "./atmosphereManifest";
+
+// 公开类型从本模块再导出：调用方（gameManifest / 测试）只需要认 Pass 的 API。
+export type {
+    AtmosphereManifest,
+    AtmosphereFloatKey,
+    AtmosphereColorKey,
+} from "./atmosphereManifest";
 
 /** 主相机需要提供 near/far（PerspectiveCamera / OrthographicCamera 均满足） */
 export type PlanetPassCamera = Camera & { near: number; far: number };
@@ -53,7 +65,10 @@ export type PlanetPassCamera = Camera & { near: number; far: number };
 export type PlanetPassRenderer = WebGLRenderer;
 
 export interface PlanetRenderPass {
-    /** true = 走离屏 RT；false = 渲染器能力不足，直接画布（单测 stub） */
+    /**
+     * 是否走离屏 RT。当前实现始终为 true（大气需要可采样的场景深度）；
+     * 字段留给调用方判断"画面是否还需要额外编码"，不要据此跳过 render()。
+     */
     readonly offscreen: boolean;
     render(scene: Scene, camera: PlanetPassCamera): void;
     /** 大气只在 editor 主题启用；关闭时只做线性→sRGB 编码 */
@@ -61,77 +76,6 @@ export interface PlanetRenderPass {
     /** 固定太阳方向（世界空间，指向太阳） */
     setSunDirection(direction: Vector3): void;
     dispose(): void;
-}
-
-/** 游戏 manifest 中 atmosphere 材质的 float 参数（`material.floats` 的键）。 */
-export type AtmosphereFloatKey =
-    | "_Intensity" | "_AtmoDensity" | "_FogDensity" | "_FarFogDensity"
-    | "_FogSaturate" | "_RimFogExp" | "_RimFogPower" | "_SunColorAdd"
-    | "_SunColorUse" | "_SunColorSkyUse" | "_SkyAtmosPower";
-
-/** 游戏 manifest 中 atmosphere 材质的 vec4 参数（`material.colors` 的键）。 */
-export type AtmosphereColorKey =
-    | "_PlanetRadius"
-    | "_Color0" | "_Color1" | "_Color2" | "_Color3" | "_Color4"
-    | "_Color5" | "_Color6" | "_Color7" | "_Color8"
-    | "_ColorF"
-    | "_Sky0" | "_Sky1" | "_Sky2" | "_Sky3" | "_Sky4";
-
-/**
- * `manifest.environment.atmosphere` 指向的材质。这里只描述移植用到的两张表：
- * 11 个 float + 16 个 vec4；材质其余字段（textures/blend…）与大气 Pass 无关。
- */
-export interface AtmosphereManifest {
-    floats: Record<AtmosphereFloatKey, number>;
-    colors: Record<AtmosphereColorKey, readonly number[]>;
-}
-
-const ATMOSPHERE_FLOAT_KEYS: readonly AtmosphereFloatKey[] = [
-    "_Intensity", "_AtmoDensity", "_FogDensity", "_FarFogDensity",
-    "_FogSaturate", "_RimFogExp", "_RimFogPower", "_SunColorAdd",
-    "_SunColorUse", "_SunColorSkyUse", "_SkyAtmosPower",
-];
-
-/** `_PlanetRadius` 走 Vector3（xyz = 地面/地表/大气外半径），其余 15 个进 vec4。 */
-const ATMOSPHERE_VEC4_KEYS: readonly Exclude<AtmosphereColorKey, "_PlanetRadius">[] = [
-    "_Color0", "_Color1", "_Color2", "_Color3", "_Color4",
-    "_Color5", "_Color6", "_Color7", "_Color8",
-    "_ColorF",
-    "_Sky0", "_Sky1", "_Sky2", "_Sky3", "_Sky4",
-];
-
-/**
- * 完整校验 manifest 的大气参数：缺项、非有限值、半径非法都直接抛错，
- * 不允许用默认值顶替真实参数（与游戏 `new Ku(...)` 的校验一致）。
- */
-function validateAtmosphereManifest(manifest: AtmosphereManifest): void {
-    if (!manifest || !manifest.floats || !manifest.colors) {
-        throw new Error(
-            "缺少大气 manifest：请在 options.atmosphereManifest 传入 manifest.environment.atmosphere"
-        );
-    }
-    for (const key of ATMOSPHERE_FLOAT_KEYS) {
-        if (!Number.isFinite(manifest.floats[key])) {
-            throw new Error(`大气 manifest 的 float 参数 ${key} 缺失或非有限值`);
-        }
-    }
-
-    const radius = manifest.colors._PlanetRadius;
-    if (!Array.isArray(radius) || radius.length !== 4 || !radius.every(Number.isFinite)) {
-        throw new Error("大气 manifest 的 _PlanetRadius 必须是长度为 4 的有限数组");
-    }
-    if (!(radius[0] > 0) || !(radius[1] > 0) || !(radius[2] > radius[0])) {
-        throw new Error(
-            "大气 manifest 的 _PlanetRadius 非法：需要 0 < 地面/地表半径，且外半径 > 地面半径"
-        );
-    }
-
-    for (const key of ATMOSPHERE_VEC4_KEYS) {
-        const value = manifest.colors[key];
-        if (!Array.isArray(value) || value.length !== 4 || !value.every(Number.isFinite)) {
-            throw new Error(`大气 manifest 的 ${key} 必须是长度为 4 的有限数组`);
-        }
-    }
 }
 
 export interface PlanetRenderPassOptions {
@@ -565,16 +509,32 @@ export function createPlanetRenderPass(
         minFilter: LinearFilter,
         magFilter: LinearFilter,
         depthBuffer: true,
+        // 与原版管线一致开启 stencil。注意深度纹理必须是 DEPTH24_STENCIL8：
+        // three r160 的 MSAA resolve 用 blitFramebuffer 同时拷贝颜色/深度/模板，
+        // 多采样附件是 DEPTH24_STENCIL8；若深度纹理仍用 DepthFormat
+        // （DEPTH_COMPONENT24），draw framebuffer 的模板附件与前者的格式不匹配，
+        // 整次 blit 会被 GL 拒绝，颜色纹理保持清屏值——画面表现就是“星球消失”。
         stencilBuffer: true,
         samples: pickSamples(renderer, initialWidth, initialHeight),
     });
-    renderTarget.depthTexture = new DepthTexture(initialWidth, initialHeight, UnsignedIntType);
-    renderTarget.depthTexture.format = DepthFormat;
+    renderTarget.depthTexture = new DepthTexture(
+        initialWidth,
+        initialHeight,
+        UnsignedInt248Type
+    );
+    renderTarget.depthTexture.format = DepthStencilFormat;
 
     const composer = new EffectComposer(renderer, renderTarget);
     // EffectComposer 的 ping-pong target 必须拥有独立 depthTexture。
-    const pingPongDepth = new DepthTexture(initialWidth, initialHeight, UnsignedIntType);
-    pingPongDepth.format = DepthFormat;
+    // clone() 已经连带复制了一份深度纹理，这里先释放再换成自己的，避免留下一个
+    // 永远不会被上传/使用的孤儿对象。
+    composer.renderTarget2.depthTexture?.dispose();
+    const pingPongDepth = new DepthTexture(
+        initialWidth,
+        initialHeight,
+        UnsignedInt248Type
+    );
+    pingPongDepth.format = DepthStencilFormat;
     composer.renderTarget2.depthTexture = pingPongDepth;
     composer.setPixelRatio(1);
     composer.setSize(initialWidth, initialHeight);
@@ -613,9 +573,6 @@ export function createPlanetRenderPass(
             camera.updateMatrixWorld();
             renderPass.scene = scene;
             renderPass.camera = camera;
-            // 【临时测试 C】只保留 RenderPass：丢弃 AtmospherePass / OutputPass 等后续 Pass，
-            // 用于二分定位星球消失问题。验证完请恢复下一行 atmospherePass.setCamera(camera)。
-            composer.passes = [renderPass];
             atmospherePass.setCamera(camera);
             composer.render();
         },

@@ -15,13 +15,9 @@ import {
     createSunFrame,
     defaultSunFrame,
     fitShadowExtent,
+    sunDirectionOf,
 } from "./planetLighting";
 import type { ShadowBoundsPoint } from "./planetLighting";
-
-/** 光源位置 − target = 世界空间太阳方向（指向太阳） */
-function sunDirectionOf(light: DirectionalLight): Vector3 {
-    return light.position.clone().sub(light.target.position).normalize();
-}
 
 export interface PlanetSceneParts {
     /** 星球球体 + 网格 + 灯光的父节点 */

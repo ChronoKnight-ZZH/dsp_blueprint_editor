@@ -10,6 +10,7 @@ import {
     markShadowDirty,
     meanSurfaceDirectionFromMatrices,
     shadowBoundsFromSelectBoxes,
+    sunDirectionOf,
 } from '@/planet/planetLighting';
 
 const R = 200.2;
@@ -76,6 +77,18 @@ describe('固定太阳 planetLighting（阶段 A）', () => {
         expect(camera.top).toBe(123);
         expect(camera.bottom).toBe(-123);
         expect(camera.far).toBeCloseTo(8 * R, 9);
+    });
+
+    it('sunDirectionOf 取“位置 − target”，与 applySunFrame 写入的方向一致', () => {
+        const light = new DirectionalLight(0xffffff, SUN_INTENSITY);
+        applySunFrame(light, defaultSunFrame(R), R);
+
+        const dir = sunDirectionOf(light);
+        expect(vLength(dir)).toBeCloseTo(1, 12);
+        expect(dir.dot(new Vector3(1.4, 1.8, 2.6).normalize())).toBeCloseTo(
+            1,
+            9
+        );
     });
 
     it('蓝图中心方向：跳过球心退化矩阵，按单位向量求和', () => {

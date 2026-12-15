@@ -45,7 +45,10 @@ import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
 import { buildBuildings, applyRenderDelta } from "./buildBuildings";
 import { createPlanetRenderPass } from "@/planet/planetRenderPass";
-import { GAME_ATMOSPHERE_MANIFEST } from "@/planet/gameManifest";
+import {
+    GAME_ATMOSPHERE_HEIGHT_RATIO,
+    GAME_ATMOSPHERE_MANIFEST,
+} from "@/planet/gameManifest";
 import type {
     PlanetRenderPass,
     PlanetPassRenderer,
@@ -57,6 +60,7 @@ import {
     markShadowDirty,
     meanSurfaceDirectionFromMatrices,
     shadowBoundsFromSelectBoxes,
+    sunDirectionOf,
 } from "@/planet/planetLighting";
 import type { ShadowCapableRenderer } from "@/planet/planetLighting";
 import { buildBVH } from "./buildBVH";
@@ -333,13 +337,19 @@ export class RenderCore {
         this.scene = new Scene();
         this.planet = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
         this.scene.add(this.planet.root);
+        // 大气昼/夜与星球受光面用同一个太阳方向（原版 `_SunDir` = 光源位置 − target）
+        this.renderPass.setSunDirection(sunDirectionOf(this.planet.dirLight));
         // 地表贴图：默认内置资源，可通过 `planetSurfaceUrl` 覆盖（null = 纯色）
         this.planetSurface = applyPlanetSurfaceTexture(
             this.planet.sphereMaterial,
             { url: options.planetSurfaceUrl }
         );
         // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
-        this.sky = createSkyGradient({ planetRadius: PLANET_RADIUS });
+        // 厚度取 manifest 的真实大气壳，边缘光环才能贴住大气 Pass 求交的外球
+        this.sky = createSkyGradient({
+            planetRadius: PLANET_RADIUS,
+            atmosphereHeight: PLANET_RADIUS * GAME_ATMOSPHERE_HEIGHT_RATIO,
+        });
         this.scene.add(this.sky.mesh);
         // 默认套用 editor 主题（编辑器实际生效的观感）
         this.applyTheme();
@@ -676,6 +686,7 @@ export class RenderCore {
                 meanSurfaceDirectionFromMatrices(bvhResult.bvh.boxes),
                 shadowBoundsFromSelectBoxes(bvhResult.bvh.boxes, PLANET_RADIUS)
             );
+            this.renderPass.setSunDirection(sunDirectionOf(this.planet.dirLight));
 
             this.data = data;
             this.replaceBundle({
@@ -766,6 +777,9 @@ export class RenderCore {
     private applyTheme(): void {
         // 天光/星空只属于 editor 主题；dark/light 保持 v1 的纯色背景
         this.sky.mesh.visible = this.skyEnabled;
+        // 大气必须跟着天光一起开关：关掉星空却保留大气，背景会变成一片没有星空的
+        // 大气渐变；反过来（有星空没有大气）则是 v1 的纯色太空。
+        this.renderPass.setAtmosphereEnabled(this.skyEnabled);
         this.scene.background = new Color(this.theme.sceneBackground);
         this.planet.sphereMaterial.color.setHex(this.theme.planet);
         // 网格是单 Mesh 着色器：主题色写 uGridColor
@@ -1182,6 +1196,9 @@ export class RenderCore {
         if (this.data === null) {
             // 清空也视为一次“换蓝图”：太阳回到默认方向
             this.planet.setSunDirection(null);
+            this.renderPass.setSunDirection(
+                sunDirectionOf(this.planet.dirLight)
+            );
             this.replaceBundle(null);
             this.callbacks.onRebuild?.({
                 reason,
@@ -1299,6 +1316,10 @@ export class RenderCore {
             this.planet.setSunDirection(
                 meanSurfaceDirectionFromMatrices(boxes),
                 shadowBounds
+            );
+            // 大气晨昏线与地表受光同步：方向取自刚写入的平行光
+            this.renderPass.setSunDirection(
+                sunDirectionOf(this.planet.dirLight)
             );
         } else {
             this.planet.setShadowBounds(shadowBounds);

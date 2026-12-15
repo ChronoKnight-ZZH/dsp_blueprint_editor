@@ -38,7 +38,9 @@ export interface SkyGradientOptions {
     /**
      * 大气层高度（世界单位：地表到大气顶）。
      *
-     * 默认 `0.02 × planetRadius`（R=200.2 时约 4.0），即沿用旧观感（光环在 1.02R 处）。
+     * 调用方应传游戏 manifest 的真实厚度（v14 约 `0.35 × planetRadius`，
+     * 见 `GAME_ATMOSPHERE_HEIGHT_RATIO`）。不传时用同一个比例兜底，
+     * 保证边缘光环始终落在 `planetRenderPass` 实际求交的大气外球上。
      * 调大 = 大气层更厚：星球边缘光环离地表更远、扩散更宽，地平线雾带/亮边也更宽。
      */
     atmosphereHeight?: number;
@@ -60,8 +62,13 @@ export interface SkyGradientOptions {
     nebulaStrength?: number;
 }
 
-/** 默认大气层高度占星球半径的比例（旧行为里边缘光环位于 1.02R） */
-const DEFAULT_ATMOSPHERE_RATIO = 0.05;
+/**
+ * 参考大气层高度占星球半径的比例（v14 manifest 的 `(270 − 200) / 200`）。
+ *
+ * 雾带/亮边的宽度公式是在这个厚度下调好的，`uAtmosphereScale` 以它为 1；
+ * 光环中心据此落在真正的大气顶（1 + 0.35 R）。
+ */
+const DEFAULT_ATMOSPHERE_RATIO = 0.35;
 const vertexShader = /* glsl */ `
 varying vec2 vNdc;
 void main() {
@@ -77,7 +84,7 @@ uniform vec3 uCameraPosition;
 uniform vec3 uUp;
 uniform float uPlanetRadius;
 uniform float uAtmosphereHeight;   // 归一化大气层高度：atmosphereHeight / planetRadius
-uniform float uAtmosphereScale;    // 相对默认高度（0.02R）的倍数，1 = 旧观感
+uniform float uAtmosphereScale;    // 相对参考厚度（0.35R）的倍数，1 = 调好的宽度
 
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
@@ -147,10 +154,10 @@ void main() {
     // ---- 大气：宽雾带 + 窄辉光 ----
     // 注意：这里一律用 x*x 而不是 pow(x, 2.0) —— elevation 会是负数，
     // GLSL 的 pow 在底数为负时是未定义行为（部分驱动会给出 NaN）
-    // 宽度反向随大气层高度缩放：hScale=1（默认 0.02R）时等价于旧的 6.76 / 81.0
+    // 宽度反向随大气层高度缩放：hScale=1（参考 0.35R）时即 6.76 / 81.0
     float hScale = uAtmosphereScale;
-    float hazeWidth = 6.76 / (hScale * hScale);        // 约 ±40° 的宽带（默认高度）
-    float rimWidth = 81.0 / (hScale * hScale);         // 约 ±12° 的亮边（默认高度）
+    float hazeWidth = 6.76 / (hScale * hScale);        // 约 ±40° 的宽带（参考厚度）
+    float rimWidth = 81.0 / (hScale * hScale);         // 约 ±12° 的亮边（参考厚度）
     float haze = exp(-elevation * elevation * hazeWidth);
     float rim = exp(-elevation * elevation * rimWidth);
 
@@ -177,7 +184,7 @@ void main() {
     float limb = closest / uPlanetRadius;
     // 只有相机确实拉远才画这圈光（贴着地面时由上面的雾带负责）
     float outside = smoothstep(1.15, 1.9, length(oc) / uPlanetRadius);
-    // 光环中心落在大气顶：limb = 1 + 归一化大气层高度（默认 1 + 0.02 = 旧值 1.02）；
+    // 光环中心落在大气顶：limb = 1 + 归一化大气层高度（v14 为 1.35）；
     // 再按高度缩放扩散宽度，让光环随大气层一起变厚/变薄
     float ringDelta = (limb - (1.0 + uAtmosphereHeight)) / hScale;
     // 内圈：贴着轮廓的一道亮边；外圈：往外柔和扩散的薄雾
@@ -206,7 +213,7 @@ export function createSkyGradient(
     options: SkyGradientOptions = {}
 ): SkyGradient {
     const planetRadius = options.planetRadius ?? 200.2;
-    // 大气层高度：世界单位（地表到大气顶），默认 0.02 × 半径 = 旧观感
+    // 大气层高度：世界单位（地表到大气顶），默认与 manifest 厚度同比例
     const atmosphereHeight =
         options.atmosphereHeight !== undefined && options.atmosphereHeight > 0
             ? options.atmosphereHeight

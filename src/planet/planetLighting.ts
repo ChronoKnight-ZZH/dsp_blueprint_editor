@@ -22,6 +22,18 @@ import type { ShadowMapType } from "three";
 /** 太阳强度：three 的光源 uniform 按 π 缩放，π 对应“单位白色直射光” */
 export const SUN_INTENSITY = Math.PI;
 
+/**
+ * 光源位置 − target = 世界空间太阳方向（指向太阳）。
+ *
+ * 原版把同一个向量同时交给平行光和大气 Pass（`M = b.position - x.position`，
+ * 见 index.js:24546），因此大气的昼/夜、日出散射必须用**这个**方向，
+ * 而不是蓝图中心的地表法线：后者少了 2.6R/1.8R/1.4R 的基向量偏移，
+ * 会让大气受光面和星球的受光面错开。
+ */
+export function sunDirectionOf(light: DirectionalLight): Vector3 {
+    return light.position.clone().sub(light.target.position).normalize();
+}
+
 /** 太阳相对蓝图中心的球面基偏移（以星球半径为单位），决定仰角与方位 */
 export const SUN_RADIAL_DISTANCE = 2.6;
 export const SUN_NORTH_DISTANCE = 1.8;

@@ -201,13 +201,17 @@ import {
 } from "@/lib/core/sceneCache";
 import { createPlanetScene } from "@/planet/planetScene";
 import { createPlanetRenderPass } from "@/planet/planetRenderPass";
-import { GAME_ATMOSPHERE_MANIFEST } from "@/planet/gameManifest";
+import {
+    GAME_ATMOSPHERE_HEIGHT_RATIO,
+    GAME_ATMOSPHERE_MANIFEST,
+} from "@/planet/gameManifest";
 import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
 import {
     configureRendererShadow,
     markShadowDirty,
     meanSurfaceDirectionFromMatrices,
     shadowBoundsFromSelectBoxes,
+    sunDirectionOf,
 } from "@/planet/planetLighting";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
 import type { BuildingModelRef } from "@/lib/core/types";
@@ -336,6 +340,10 @@ const planetPass = createPlanetRenderPass(renderer, {
     localPosition: planetFocus,
     atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
 });
+// 大气的昼/夜、日出散射必须与星球受光面用同一个太阳方向：取平行光
+// 「位置 − target」，与原版 `_SunDir` 一致（index.js:24546），而不是蓝图中心法线。
+// 之后每次换蓝图改太阳时同步（见下面的固定太阳 watchEffect）。
+planetPass.setSunDirection(sunDirectionOf(planetScene.dirLight));
 onUnmounted(() => planetPass.dispose());
 attachRenderer(root, renderer);
 // 固定太阳的阴影贴图：此处只负责打开 renderer 的 shadowMap。真正投影/接收
@@ -359,8 +367,12 @@ camera.far = 3000;
 camera.position.z = HOME_CAMERA_RADIUS;
 attachCamera(root, camera);
 
-// 天光/星空背景：平视时地平线上一条大气雾带 + 头顶星空；拉远时星球带一圈大气边缘光
-const sky = createSkyGradient({ planetRadius: PLANET_RADIUS });
+// 天光/星空背景：平视时地平线上一条大气雾带 + 头顶星空；拉远时星球带一圈大气边缘光。
+// 厚度取 manifest 的真实大气壳（0.35R），让边缘光环贴住大气 Pass 求交的外球。
+const sky = createSkyGradient({
+    planetRadius: PLANET_RADIUS,
+    atmosphereHeight: PLANET_RADIUS * GAME_ATMOSPHERE_HEIGHT_RATIO,
+});
 scene.add(sky.mesh);
 onUnmounted(() => {
     scene.remove(sky.mesh);
@@ -652,6 +664,8 @@ watchEffect(() => {
                 : meanSurfaceDirectionFromMatrices(boxes),
             bounds
         );
+        // 大气随即切换晨昏线：方向取自刚写入的平行光，避免与地表受光面错开
+        planetPass.setSunDirection(sunDirectionOf(planetScene.dirLight));
         markShadowDirty(renderer);
         return;
     }
