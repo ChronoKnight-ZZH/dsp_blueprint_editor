@@ -41,267 +41,43 @@
                     @click="activeTab = 'resource'"
                 ></div>
             </div>
-            <div v-if="activeTab === 'info'" class="info-panel">
-                <!-- 顶部：左侧字段区（图标布局 / 缩略图文字）+ 右侧缩略图卡片 + 下方作者 / 版本 / 新建属性 -->
-                <section class="info-head">
-                    <div class="info-fields">
-                        <div class="info-field-row">
-                            <div class="info-field">
-                                <label for="iconLayout">{{
-                                    t("图标布局")
-                                }}</label>
-                                <select
-                                    id="iconLayout"
-                                    :disabled="!data"
-                                    v-model="iconLayout"
-                                >
-                                    <option
-                                        v-for="[id, s] of allIconLayouts"
-                                        :key="id"
-                                        :value="id"
-                                    >
-                                        {{ s }}
-                                    </option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="info-field-row">
-                            <div class="info-field">
-                                <label for="shortDesc">{{
-                                    t("缩略图文字")
-                                }}</label>
-                                <input
-                                    type="text"
-                                    id="shortDesc"
-                                    :disabled="!data"
-                                    :value="data?.header.shortDesc"
-                                    @input="e => data!.header.shortDesc = (e.target as HTMLInputElement).value"
-                                />
-                            </div>
-                        </div>
-                    </div>
-                    <!-- 缩略图卡片：底图是游戏里的蓝图网格，图标叠在中间，文字压在底部 -->
-                    <div class="info-thumb-col">
-                        <div class="info-thumb">
-                            <BlueprintIcon
-                                bare
-                                class="info-thumb-icon"
-                                :layout-id="iconLayout"
-                                :icons="data?.header.icons"
-                                editable
-                                @edit="editHeaderIcon"
-                            />
-                            <div
-                                class="info-thumb-caption"
-                                :title="data?.header.shortDesc"
-                            >
-                                {{ data?.header.shortDesc }}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="info-meta-row">
-                        <div class="info-field">
-                            <label for="author">{{ t("作者") }}</label>
-                            <input
-                                type="text"
-                                id="author"
-                                :disabled="!data"
-                                :value="data?.header.author"
-                                @input="e => data!.header.author = (e.target as HTMLInputElement).value"
-                            />
-                        </div>
-                        <div class="info-field">
-                            <label for="bpVersion">{{ t("版本") }}</label>
-                            <input
-                                type="text"
-                                id="bpVersion"
-                                :disabled="!data"
-                                :value="data?.header.blueprintVersion"
-                                @input="e => data!.header.blueprintVersion = (e.target as HTMLInputElement).value"
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            class="prop-add"
-                            :title="t('新建属性')"
-                            :disabled="!data"
-                            @click="addProperty"
-                        >
-                            {{ t("新建属性") }}
-                        </button>
-                    </div>
-                    <IconPickerModal
-                        ref="iconPickerModal"
-                        @select="setHeaderIcon"
-                    />
-                </section>
-                <section v-if="data" class="info-props">
-                    <div class="properties-list">
-                        <div
-                            v-for="(p, i) in propertyPairs"
-                            :key="i"
-                            class="property-item"
-                        >
-                            <div class="property-name-row">
-                                <div class="prop-tag">
-                                    <input
-                                        type="text"
-                                        class="prop-name"
-                                        :value="p.name"
-                                        :placeholder="t('新属性')"
-                                        @input="e => updateProperty(i, 'name', (e.target as HTMLInputElement).value)"
-                                    />
-                                </div>
-                                <button
-                                    type="button"
-                                    class="prop-del"
-                                    :title="t('删除属性')"
-                                    @click="removeProperty(i)"
-                                >
-                                    ×
-                                </button>
-                            </div>
-                            <input
-                                type="text"
-                                class="prop-value"
-                                :value="p.value"
-                                :placeholder="t('属性内容')"
-                                @input="e => updateProperty(i, 'value', (e.target as HTMLInputElement).value)"
-                            />
-                        </div>
-                    </div>
-                </section>
-                <section class="info-section">
-                    <div class="info-section-head">
-                        <span class="info-section-title">{{
-                            t("蓝图介绍")
-                        }}</span>
-                    </div>
-                    <textarea
-                        class="info-desc"
-                        rows="2"
-                        id="desc"
-                        :disabled="!data"
-                        :value="data?.header.desc"
-                        @input="e => data!.header.desc = (e.target as HTMLInputElement).value"
-                    ></textarea>
-                </section>
-                <section v-if="data" class="info-section">
-                    <BuildingOverview
-                        variant="sidebar"
-                        @remove-by-item="removeBuildingsByItem"
-                    />
-                </section>
-                <section class="info-section info-code">
-                    <div class="info-section-head">
-                        <span class="info-section-title">{{
-                            t("代码分享")
-                        }}</span>
-                        <span class="info-section-meta">{{
-                            t("{count} 字节", {
-                                count: codeByteCountText,
-                            })
-                        }}</span>
-                        <button
-                            type="button"
-                            class="info-copy"
-                            @click="copy"
-                            :disabled="working || !bpStr"
-                        >
-                            {{ t("复制") }}
-                        </button>
-                    </div>
-                    <textarea
-                        class="bp-code"
-                        rows="3"
-                        id="bp-str"
-                        v-model="bpStrInput"
-                        :placeholder="isDragOver ? t('拖拽文件到此处打开') : ''"
-                        :class="{ 'drag-over': isDragOver }"
-                        @copy="onCopy"
-                        @cut="onCut"
-                        @paste="onPaste"
-                        @focus="encodeBp"
-                        @change="onTextChange"
-                        @dragover.prevent="onDragOver"
-                        @dragleave.prevent="onDragLeave"
-                        @drop.prevent="onDrop"
-                    >
-                    </textarea>
-                    <div class="info-code-actions">
-                        <button
-                            type="button"
-                            @click="onModeButton"
-                            :disabled="working"
-                        >
-                            {{
-                                placement.appMode === "edit"
-                                    ? t("保存")
-                                    : t("编辑")
-                            }}
-                        </button>
-                        <button
-                            type="button"
-                            @click="paste"
-                            :disabled="working"
-                        >
-                            {{ t("粘贴") }}
-                        </button>
-                        <button
-                            type="button"
-                            class="info-file-btn"
-                            @click="parseBp('')"
-                            :disabled="working"
-                        >
-                            {{ bpStr ? t("清空") : t("选择文件") }}
-                            <input
-                                v-if="!bpStr"
-                                @change="onBpFile"
-                                :disabled="working"
-                                type="file"
-                                accept=".txt,text/plain"
-                                id="blueprint-file"
-                            />
-                        </button>
-                        <a
-                            v-if="bpStr && data"
-                            class="button"
-                            @click="prepareSave"
-                            :href="bpUrl"
-                            :download="data.header.shortDesc + '.txt'"
-                        >
-                            {{ t("保存文件") }}
-                        </a>
-                    </div>
-                    <div class="error">{{ parseErrorMessage }}</div>
-                </section>
-                <section class="info-section info-meta">
-                    <div class="info-meta-item">
-                        <span class="info-meta-label">{{
-                            t("创建版本号")
-                        }}</span>
-                        <span class="info-meta-value">{{
-                            data?.header.gameVersion
-                        }}</span>
-                    </div>
-                    <div class="info-meta-item">
-                        <span class="info-meta-label">{{
-                            t("创建时间")
-                        }}</span>
-                        <span class="info-meta-value">{{
-                            data?.header.time.toLocaleString([], {
-                                timeZone: "UTC",
-                            })
-                        }}</span>
-                    </div>
-                </section>
+            <BlueprintInfoPanel
+                v-if="activeTab === 'info'"
+                :data="data"
+                :code-text="bpStrInput"
+                :code-bytes="codeByteCountText"
+                :has-code="!!bpStr"
+                :working="working"
+                :drag-over="isDragOver"
+                :parse-error="parseErrorMessage"
+                :app-mode="placement.appMode"
+                :save-url="bpUrl"
+                @update:code-text="bpStrInput = $event"
+                @change="onInfoChange"
+                @copy="copy"
+                @mode-button="onModeButton"
+                @paste="paste"
+                @clear="parseBp('')"
+                @prepare-save="prepareSave"
+                @file-change="onBpFile"
+                @code-focus="encodeBp"
+                @code-change="onTextChange"
+                @code-copy="onCopy"
+                @code-cut="onCut"
+                @code-paste="onPaste"
+                @code-dragover="onDragOver"
+                @code-dragleave="onDragLeave"
+                @code-drop="onDrop"
+                @remove-buildings-by-item="removeBuildingsByItem"
+            >
                 <!-- 选中建筑的详情（旧布局特有，新版工作台把它放在底部面板） -->
-                <section v-if="selectedBuilding !== null">
-                    <BuildingInfoPanel
-                        :building="selectedBuilding"
-                    />
-                </section>
-            </div>
+                <template #extra>
+                    <section v-if="selectedBuilding !== null">
+                        <BuildingInfoPanel :building="selectedBuilding" />
+                    </section>
+                </template>
+            </BlueprintInfoPanel>
+
             <div
                 class="operations-panel"
                 v-else-if="activeTab === 'operations'"
@@ -730,6 +506,7 @@ import {
     ref,
     shallowReactive,
     shallowRef,
+    triggerRef,
     watch,
     watchEffect,
 } from "vue";
@@ -762,9 +539,8 @@ import { buildingCategories } from "@/data/buildingCategories";
 import { isBelt } from "@/data/items";
 
 import BuildingInfoPanel from "@/components/BuildingInfoPanel.vue";
+import BlueprintInfoPanel from "@/components/BlueprintInfoPanel.vue";
 import SWStatus from "@/swStatus.vue";
-import BlueprintIcon from "@/components/BlueprintIcon.vue";
-import IconPickerModal from "@/components/IconPickerModal.vue";
 import ReplaceModal from "@/components/ReplaceModal.vue";
 import ProductionStats from "@/components/ProductionStats.vue";
 import ResourceExplorer from "@/components/ResourceExplorer.vue";
@@ -772,7 +548,6 @@ import GithubSettings from "@/components/GithubSettings.vue";
 import { createIndexedDbCache } from "@/resources/blueprintCache";
 import type { CachedBlueprintFile, OpenBlueprintPayload } from "@/resources/types";
 import { CommandQueue } from "@/render/command";
-import BuildingOverview from "@/components/BuildingOverview.vue";
 import BuildingPalette from "@/components/BuildingPalette.vue";
 import ShortcutHint from "@/components/ShortcutHint.vue";
 import TutorialModal from "@/components/TutorialModal.vue";
@@ -818,7 +593,6 @@ const lang = useLang();
 
 const renderer = ref<null | InstanceType<typeof BlueprintEditorImpl>>(null);
 const replaceModal = ref<null | InstanceType<typeof ReplaceModal>>(null);
-const iconPickerModal = ref<null | InstanceType<typeof IconPickerModal>>(null);
 const tutorialModal =
     ref<null | InstanceType<typeof TutorialModal>>(null);
 provide(rendererKey, renderer);
@@ -1223,9 +997,26 @@ const blueprintRevision = ref(0);
 const parseErrorMessage = ref("");
 const selectedBuildingIndex = ref(null as number | null);
 
+/**
+ * 队列按蓝图对象身份缓存：`data` 是 shallowRef，编辑标题/介绍等文本时
+ * `onInfoChange` 会 `triggerRef(data)` 刷新视图，但蓝图对象并未更换。
+ * 若每次重算都 new 一个队列，BlueprintEditor 的 `b` computed 会跟着重算，
+ * 导致每输入一个字就把整个 3D 场景重建一遍。
+ */
+let queueData: BlueprintData | null = null;
+let cachedQueue: CommandQueue | null = null;
 const commandQueue = computed(() => {
-    if (data.value === null) return null;
-    return new CommandQueue(data.value);
+    const bp = data.value;
+    if (bp === null) {
+        queueData = null;
+        cachedQueue = null;
+        return null;
+    }
+    if (bp !== queueData) {
+        queueData = bp;
+        cachedQueue = new CommandQueue(bp);
+    }
+    return cachedQueue;
 });
 provide(commandQueueKey, commandQueue);
 
@@ -1269,84 +1060,12 @@ const buildingInfo = computed(() => {
 });
 provide(buildingInfoKey, buildingInfo);
 
-const allIconLayouts = new Map<number, string>([
-    [1, "无"],
-    [10, "1-1"],
-    [11, "1-2"],
-    [20, "2-1"],
-    [21, "2-2"],
-    [22, "2-3"],
-    [23, "2-4"],
-    [24, "2-5"],
-    [30, "3-1"],
-    [31, "3-2"],
-    [32, "3-3"],
-    [33, "3-4"],
-    [40, "4-1"],
-    [41, "4-2"],
-    [50, "5-1"],
-    [51, "5-2"],
-]);
-const iconLayout = computed<number>({
-    get() {
-        return data.value?.header.layout ?? 0;
-    },
-    set(v) {
-        data.value!.header.layout = v;
-    },
-});
-
-const editingIconSlot = ref<number | null>(null);
-const editHeaderIcon = (index: number) => {
+/** 信息页共享组件的改动收口：刷新视图 + 标记代码过期 + 延后重算长度 */
+const onInfoChange = () => {
     if (!data.value) return;
-    editingIconSlot.value = index;
-    iconPickerModal.value?.open();
-};
-const setHeaderIcon = (iconId: number) => {
-    if (data.value && editingIconSlot.value !== null)
-        data.value.header.icons[editingIconSlot.value] = iconId;
-    editingIconSlot.value = null;
-};
-
-/** 将 properties 原始字符串解析为 [{ name, value }] 列表 */
-const propertyPairs = computed<{ name: string; value: string }[]>(() => {
-    const raw = data.value?.header.properties ?? "";
-    if (!raw) return [];
-    return raw
-        .split(";")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-        .map((s) => {
-            const idx = s.indexOf(":");
-            if (idx < 0) return { name: s, value: "" };
-            return { name: s.substring(0, idx), value: s.substring(idx + 1) };
-        });
-});
-
-const rebuildProperties = (pairs: { name: string; value: string }[]) => {
-    data.value!.header.properties = pairs
-        .map((p) => `${p.name}:${p.value};`)
-        .join("");
-};
-
-const updateProperty = (
-    index: number,
-    field: "name" | "value",
-    val: string
-) => {
-    const pairs = propertyPairs.value.map((p) => ({ ...p }));
-    pairs[index][field] = val;
-    rebuildProperties(pairs);
-};
-
-const addProperty = () => {
-    const pairs = [...propertyPairs.value, { name: "", value: "" }];
-    rebuildProperties(pairs);
-};
-
-const removeProperty = (index: number) => {
-    const pairs = propertyPairs.value.filter((_, i) => i !== index);
-    rebuildProperties(pairs);
+    triggerRef(data);
+    codeExpired.value = true;
+    scheduleCodeSize();
 };
 
 const encodeBp = () => {

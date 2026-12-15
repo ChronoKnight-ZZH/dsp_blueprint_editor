@@ -10,7 +10,12 @@
                 <g
                     v-if="props.editable"
                     class="icon-slot"
-                    @click="emit('edit', i)"
+                    role="button"
+                    tabindex="0"
+                    @click="onSlotClick(i, $event)"
+                    @contextmenu.prevent="emit('clear', i)"
+                    @keydown.delete.prevent="emit('clear', i)"
+                    @keydown.backspace.prevent="emit('clear', i)"
                 >
                     <image
                         v-if="iconUrls[i] !== null"
@@ -46,6 +51,27 @@
                         :width="l.w"
                         :height="l.w"
                     />
+                    <!-- 有图标时在槽位右上角给出清除按钮：右键 / Delete 同样可清除 -->
+                    <g
+                        v-if="iconUrls[i] !== null"
+                        class="icon-slot-clear"
+                        @click.stop="emit('clear', i)"
+                        @mousedown.stop
+                    >
+                        <circle
+                            :cx="l.x + l.w - 6"
+                            :cy="l.y + 6"
+                            r="6"
+                        />
+                        <text
+                            :x="l.x + l.w - 6"
+                            :y="l.y + 6"
+                            text-anchor="middle"
+                            dominant-baseline="central"
+                        >
+                            ×
+                        </text>
+                    </g>
                 </g>
                 <image
                     v-else-if="iconUrls[i] !== null"
@@ -196,8 +222,14 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    (event: "edit", index: number): void;
+    (event: "edit", index: number, anchor?: Element): void;
+    (event: "clear", index: number): void;
 }>();
+
+/** 把点击的槽位元素一并传出，供图标选择器贴边定位 */
+function onSlotClick(index: number, e: MouseEvent) {
+    emit("edit", index, (e.currentTarget as Element | null) ?? undefined);
+}
 
 const layout = computed(() => allLayouts.get(props.layoutId) ?? []);
 const iconUrls = ref<(string | null)[] | null>(null);
@@ -223,6 +255,41 @@ watchEffect(async () => {
 
     &.editable .icon-slot {
         cursor: pointer;
+
+        &:focus-visible {
+            outline: none;
+
+            .icon-slot-hit {
+                fill: rgba(255, 255, 255, 0.25);
+                stroke: white;
+                stroke-width: 1;
+            }
+        }
+    }
+
+    .icon-slot-clear {
+        opacity: 0;
+        transition: opacity 0.15s;
+
+        circle {
+            fill: rgba(12, 18, 26, 0.88);
+            stroke: rgba(255, 255, 255, 0.65);
+            stroke-width: 0.5;
+            cursor: pointer;
+        }
+
+        text {
+            fill: white;
+            font-size: 10px;
+            font-weight: 700;
+            pointer-events: none;
+        }
+    }
+
+    &.editable .icon-slot:hover .icon-slot-clear,
+    &.editable .icon-slot:focus-within .icon-slot-clear,
+    &.editable .icon-slot:focus-visible .icon-slot-clear {
+        opacity: 1;
     }
 
     .icon-slot-empty {

@@ -28,6 +28,7 @@ const EMPTY_INVENTORY: AssetInventory = {
     itemRecipe: [],
     tech: [],
     signal: [],
+    vein: [],
     inc: [],
 };
 
@@ -69,6 +70,7 @@ const modelNames: readonly string[] = inventory.models.map((path) =>
 const itemRecipePaths = new Set(inventory.itemRecipe);
 const techPaths = new Set(inventory.tech);
 const signalPaths = new Set(inventory.signal);
+const veinPaths = new Set(inventory.vein);
 const incPaths = new Set(inventory.inc);
 
 /** `assets/icons/models/<建筑目录>/<文件>.png` → `<建筑目录>/<文件>.png` */
@@ -118,6 +120,13 @@ export const assetResolver: AssetResolver = {
         const path = `icons/signal/signal-${signalId}.png`;
         if (!signalPaths.has(path))
             throw new Error(`找不到信号图标：${signalId}`);
+        return resolveAssetUrl(iconOutputPath(path));
+    },
+
+    async veinIconUrl(name: string): Promise<string> {
+        const path = `icons/vein/${name}.png`;
+        if (!veinPaths.has(path))
+            throw new Error(`找不到矿脉图标：${name}`);
         return resolveAssetUrl(iconOutputPath(path));
     },
 

@@ -13,7 +13,7 @@
  * 由运行时 `assetResolver.ts` 做前缀映射。
  *
  * @param {string} rootDir 仓库根目录
- * @returns {{ models: string[], itemRecipe: string[], tech: string[], signal: string[] }}
+ * @returns {{ models: string[], itemRecipe: string[], tech: string[], signal: string[], vein: string[], inc: string[] }}
  */
 
 const fs = require('fs');
@@ -42,6 +42,7 @@ function buildInventory(rootDir) {
         itemRecipe: iconList('item_recipe'),
         tech: iconList('tech'),
         signal: iconList('signal'),
+        vein: iconList('vein'),
         inc: iconList('inc'),
     };
 }

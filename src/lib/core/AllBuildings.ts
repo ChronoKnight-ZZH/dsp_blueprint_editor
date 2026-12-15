@@ -41,7 +41,8 @@ export class AllBuildings extends Object3D {
         public inserters: Inserters | null = null
     ) {
         super();
-        this.add(...objects);
+        // 空数组必须跳过：three 的 add() 无参调用会把 undefined 当作子对象并报错
+        if (objects.length > 0) this.add(...objects);
         this.add(iconsMesh);
         if (cargos) this.add(cargos);
         if (subscriptMesh) this.add(subscriptMesh);
