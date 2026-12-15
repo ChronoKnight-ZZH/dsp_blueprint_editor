@@ -574,14 +574,44 @@ const errors = computed<Record<string, string>>(() => {
         "最多 {n} 个字符（图标代码和表情也计入长度）": "最多 {n} 个字符（图标代码和表情也计入长度）",
         "此处不能包含换行或制表符": "此处不能包含换行或制表符",
         "文字包含不完整的 Unicode 字符": "文字包含不完整的 Unicode 字符",
-        "最多 {n} 项属性": "最多 {n} 项属性"
+        "最多 {n} 项属性": "最多 {n} 项属性",
+        "{count} 字节": "{count} 字节",
+        "版本": "版本",
+        "新建属性": "新建属性",
+        "新属性": "新属性",
+        "删除属性": "删除属性",
+        "属性内容": "属性内容",
+        "代码分享": "代码分享",
+        "复制": "复制",
+        "拖拽文件到此处打开": "拖拽文件到此处打开",
+        "保存": "保存",
+        "编辑": "编辑",
+        "粘贴": "粘贴",
+        "清空": "清空",
+        "选择文件": "选择文件",
+        "保存文件": "保存文件"
     },
     "en": {
         "原布局 {n}": "Original layout {n}",
         "最多 {n} 个字符（图标代码和表情也计入长度）": "At most {n} characters (icon codes and emoji count too)",
         "此处不能包含换行或制表符": "Line breaks and tabs are not allowed here",
         "文字包含不完整的 Unicode 字符": "Text contains an incomplete Unicode character",
-        "最多 {n} 项属性": "At most {n} properties"
+        "最多 {n} 项属性": "At most {n} properties",
+        "{count} 字节": "{count} bytes",
+        "版本": "Version",
+        "新建属性": "New Property",
+        "新属性": "New Property",
+        "删除属性": "Delete Property",
+        "属性内容": "Property Value",
+        "代码分享": "Share Code",
+        "复制": "Copy",
+        "拖拽文件到此处打开": "Drop file here to open",
+        "保存": "Save",
+        "编辑": "Edit",
+        "粘贴": "Paste",
+        "清空": "Clear",
+        "选择文件": "Select File",
+        "保存文件": "Save File"
     }
 }
 </i18n>

@@ -10,36 +10,18 @@
 -->
 <template>
     <div class="container">
-        <BlueprintEditor
-            ref="renderer"
-            v-model:selectedBuildingIndex="selectedBuildingIndex"
-            @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)"
-            @click-empty="palette?.collapse()"
-        />
+        <BlueprintEditor ref="renderer" v-model:selectedBuildingIndex="selectedBuildingIndex"
+            @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)" @click-empty="palette?.collapse()" />
         <div class="sidebar" :class="{ expanded: sidebarExpanded }">
             <!-- 吸顶：四个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
             <div class="tab-bar">
-                <div
-                    class="info-tab tab"
-                    :class="{ active: activeTab === 'info' }"
-                    @click="activeTab = 'info'"
-                ></div>
-                <div
-                    class="operations-tab tab"
-                    :class="{ active: activeTab === 'operations' }"
-                    @click="activeTab = 'operations'"
-                ></div>
-                <div
-                    class="stats-tab tab"
-                    :class="{ active: activeTab === 'stats' }"
-                    @click="activeTab = 'stats'"
-                ></div>
-                <div
-                    class="resource-tab tab"
-                    :class="{ active: activeTab === 'resource' }"
-                    :title="t('资源管理器')"
-                    @click="activeTab = 'resource'"
-                ></div>
+                <div class="info-tab tab" :class="{ active: activeTab === 'info' }" @click="activeTab = 'info'"></div>
+                <div class="operations-tab tab" :class="{ active: activeTab === 'operations' }"
+                    @click="activeTab = 'operations'"></div>
+                <div class="stats-tab tab" :class="{ active: activeTab === 'stats' }" @click="activeTab = 'stats'">
+                </div>
+                <div class="resource-tab tab" :class="{ active: activeTab === 'resource' }" :title="t('资源管理器')"
+                    @click="activeTab = 'resource'"></div>
             </div>
             <BlueprintInfoPanel
                 v-if="activeTab === 'info'"
@@ -89,25 +71,16 @@
                                 <img src="@/assets/icons/find_replace.svg" />
                                 {{ t("批量替换") }}
                             </button>
-                            <ReplaceModal
-                                :blueprint="data"
-                                ref="replaceModal"
-                            />
+                            <ReplaceModal :blueprint="data" ref="replaceModal" />
                         </li>
                         <li>
-                            <button
-                                @click="commandQueue!.undo()"
-                                :disabled="!commandQueue.canUndo()"
-                            >
+                            <button @click="commandQueue!.undo()" :disabled="!commandQueue.canUndo()">
                                 <img src="@/assets/icons/undo.svg" />
                                 {{ t("撤销") }}
                             </button>
                         </li>
                         <li>
-                            <button
-                                @click="commandQueue!.redo()"
-                                :disabled="!commandQueue.canRedo()"
-                            >
+                            <button @click="commandQueue!.redo()" :disabled="!commandQueue.canRedo()">
                                 <img src="@/assets/icons/redo.svg" />
                                 {{ t("重做") }}
                             </button>
@@ -116,65 +89,35 @@
                     <div v-else class="empty-hint">{{ t("请先打开蓝图") }}</div>
                     <li class="input-settings-li">
                         <section class="input-settings">
-                            <button
-                                type="button"
-                                class="advanced-toggle"
-                                :class="{ open: inputSettingsOpen }"
-                                @click="inputSettingsOpen = !inputSettingsOpen"
-                            >
+                            <button type="button" class="advanced-toggle" :class="{ open: inputSettingsOpen }"
+                                @click="inputSettingsOpen = !inputSettingsOpen">
                                 <span>{{ t("键鼠操作") }}</span>
-                                <span
-                                    class="switch-track decorative"
-                                    :class="{ on: inputSettingsOpen }"
-                                ></span>
+                                <span class="switch-track decorative" :class="{ on: inputSettingsOpen }"></span>
                             </button>
-                            <div
-                                v-show="inputSettingsOpen"
-                                class="input-settings-body"
-                            >
+                            <div v-show="inputSettingsOpen" class="input-settings-body">
                                 <!-- 区域一：相机 / 地图。滚轮滚动固定是缩放，
                                      这里的「滚轮」一律指按住滚轮拖动（中键） -->
                                 <div class="input-group">
                                     <div class="input-group-title">
                                         {{ t("相机 / 地图") }}
                                     </div>
-                                    <div
-                                        v-for="row in cameraRows"
-                                        :key="row.action"
-                                        class="input-row"
-                                    >
+                                    <div v-for="row in cameraRows" :key="row.action" class="input-row">
                                         <span class="input-label">
                                             {{ t(row.label) }}
                                         </span>
-                                        <select
-                                            class="input-device"
-                                            v-model="row.binding.device"
-                                        >
-                                            <option
-                                                v-for="device in INPUT_DEVICES"
-                                                :key="device"
-                                                :value="device"
-                                            >
+                                        <select class="input-device" v-model="row.binding.device">
+                                            <option v-for="device in INPUT_DEVICES" :key="device" :value="device">
                                                 {{ t(deviceText[device]) }}
                                             </option>
                                         </select>
-                                        <select
-                                            class="input-modifier"
-                                            v-model="row.binding.modifier"
-                                        >
-                                            <option
-                                                v-for="modifier in INPUT_MODIFIERS"
-                                                :key="modifier"
-                                                :value="modifier"
-                                            >
+                                        <select class="input-modifier" v-model="row.binding.modifier">
+                                            <option v-for="modifier in INPUT_MODIFIERS" :key="modifier"
+                                                :value="modifier">
                                                 {{ t(modifierText[modifier]) }}
                                             </option>
                                         </select>
                                     </div>
-                                    <div
-                                        v-if="inputConflict"
-                                        class="settings-hint conflict"
-                                    >
+                                    <div v-if="inputConflict" class="settings-hint conflict">
                                         {{
                                             t(
                                                 "操作冲突：同一按键已绑定多个操作，请为其中一项添加修饰键"
@@ -189,17 +132,11 @@
                                             </span>
                                             <span class="sensitivity-value">{{
                                                 rotateSpeedText
-                                            }}</span>
+                                                }}</span>
                                         </div>
-                                        <input
-                                            type="range"
-                                            :min="rotateSpeedMin"
-                                            :max="rotateSpeedMax"
-                                            :step="rotateSpeedStep"
-                                            v-model.number="
-                                                inputSettings.rotateSpeed
-                                            "
-                                        />
+                                        <input type="range" :min="rotateSpeedMin" :max="rotateSpeedMax"
+                                            :step="rotateSpeedStep" v-model.number="inputSettings.rotateSpeed
+                                                " />
                                         <div class="slider-ticks">
                                             <span>{{ rotateSpeedMin }}×</span>
                                             <span>{{ rotateSpeedMax }}×</span>
@@ -222,11 +159,7 @@
                                         {{ t("暂无可设置操作") }}
                                     </div>
                                 </div>
-                                <button
-                                    type="button"
-                                    class="input-reset"
-                                    @click="resetInputSettings"
-                                >
+                                <button type="button" class="input-reset" @click="resetInputSettings">
                                     {{ t("恢复默认") }}
                                 </button>
                             </div>
@@ -234,81 +167,50 @@
                     </li>
                     <li class="render-settings-li">
                         <section class="render-settings">
-                            <button
-                                type="button"
-                                class="advanced-toggle"
-                                :class="{ open: advancedOpen }"
-                                @click="advancedOpen = !advancedOpen"
-                            >
+                            <button type="button" class="advanced-toggle" :class="{ open: advancedOpen }"
+                                @click="advancedOpen = !advancedOpen">
                                 <span>{{ t("高级") }}</span>
-                                <span
-                                    class="switch-track decorative"
-                                    :class="{ on: advancedOpen }"
-                                ></span>
+                                <span class="switch-track decorative" :class="{ on: advancedOpen }"></span>
                             </button>
                             <div v-show="advancedOpen" class="advanced-body">
                                 <div class="option-row">
                                     <span>{{ t("展示真实模型") }}</span>
                                     <label class="switch">
-                                        <input
-                                            type="checkbox"
-                                            v-model="
-                                                renderSettings.showRealModels
-                                            "
-                                            :disabled="packBusy"
-                                        />
+                                        <input type="checkbox" v-model="renderSettings.showRealModels
+                                            " :disabled="packBusy" />
                                         <span class="switch-track"></span>
                                     </label>
                                 </div>
                                 <div class="option-row">
                                     <span>{{ t("开启贴图") }}</span>
                                     <label class="switch">
-                                        <input
-                                            type="checkbox"
-                                            v-model="
-                                                renderSettings.texturesEnabled
-                                            "
-                                            :disabled="packBusy"
-                                        />
+                                        <input type="checkbox" v-model="renderSettings.texturesEnabled
+                                            " :disabled="packBusy" />
                                         <span class="switch-track"></span>
                                     </label>
                                 </div>
-                                <div
-                                    class="channel-list"
-                                    :class="{
-                                        disabled:
-                                            !renderSettings.texturesEnabled,
-                                    }"
-                                >
-                                    <div
-                                        v-for="channel in textureChannels"
-                                        :key="channel.key"
-                                        class="channel-row"
-                                        :title="
-                                            channel.unavailable
+                                <div class="channel-list" :class="{
+                                    disabled:
+                                        !renderSettings.texturesEnabled,
+                                }">
+                                    <div v-for="channel in textureChannels" :key="channel.key" class="channel-row"
+                                        :title="channel.unavailable
                                                 ? t(
-                                                      '当前素材包未提供该通道贴图'
-                                                  )
+                                                    '当前素材包未提供该通道贴图'
+                                                )
                                                 : undefined
-                                        "
-                                    >
+                                            ">
                                         <span class="channel-name">
                                             {{ t(channel.label)
                                             }}<code>{{ channel.suffix }}</code>
                                         </span>
                                         <label class="switch">
-                                            <input
-                                                type="checkbox"
-                                                v-model="
-                                                    renderSettings.textures[
-                                                        channel.key
-                                                    ]
-                                                "
-                                                :disabled="
-                                                    !renderSettings.texturesEnabled ||
+                                            <input type="checkbox" v-model="renderSettings.textures[
+                                                channel.key
+                                                ]
+                                                " :disabled="!renderSettings.texturesEnabled ||
                                                     packBusy
-                                                "
-                                            />
+                                                    " />
                                             <span class="switch-track"></span>
                                         </label>
                                     </div>
@@ -316,37 +218,24 @@
                                 <div class="field-row">
                                     <label for="max-model-instances">{{
                                         t("渲染最大模型")
-                                    }}</label>
-                                    <input
-                                        id="max-model-instances"
-                                        type="text"
-                                        :value="maxModelText"
-                                        @change="commitMaxModel"
-                                    />
+                                        }}</label>
+                                    <input id="max-model-instances" type="text" :value="maxModelText"
+                                        @change="commitMaxModel" />
                                 </div>
                                 <div class="slider-row">
-                                    <input
-                                        type="range"
-                                        min="1"
-                                        :max="limitSliderMax + 1"
-                                        step="1"
-                                        :value="limitSliderValue"
-                                        @input="onLimitSliderInput"
-                                    />
+                                    <input type="range" min="1" :max="limitSliderMax + 1" step="1"
+                                        :value="limitSliderValue" @input="onLimitSliderInput" />
                                     <div class="slider-ticks">
                                         <span>1</span>
                                         <span>{{ t("无限") }}</span>
                                     </div>
                                 </div>
-                                <div
-                                    class="settings-hint"
-                                    :class="{ dirty: settingsDirty }"
-                                >
+                                <div class="settings-hint" :class="{ dirty: settingsDirty }">
                                     {{
                                         settingsDirty
                                             ? t(
-                                                  "设置已修改，重新导入蓝图后生效"
-                                              )
+                                                "设置已修改，重新导入蓝图后生效"
+                                            )
                                             : t("修改后需重新导入蓝图才能生效")
                                     }}
                                 </div>
@@ -355,38 +244,27 @@
                                         <span>{{ t("离线模型包") }}</span>
                                         <span class="pack-status">{{
                                             packStatusText
-                                        }}</span>
+                                            }}</span>
                                     </div>
                                     <div class="pack-actions">
-                                        <button
-                                            type="button"
-                                            class="pack-action"
-                                            :class="{
-                                                'is-downloading': packBusy,
-                                                'is-checking': packChecking,
-                                            }"
-                                            :disabled="packDisabled"
-                                            @click="
+                                        <button type="button" class="pack-action" :class="{
+                                            'is-downloading': packBusy,
+                                            'is-checking': packChecking,
+                                        }" :disabled="packDisabled" @click="
                                                 packBusy
                                                     ? cancelPackDownload()
                                                     : startPackDownload()
-                                            "
-                                        >
-                                            <span
-                                                v-if="
-                                                    packBusy || packChecking
-                                                "
-                                                class="pack-action-fill"
-                                                :style="
-                                                    packChecking
+                                                ">
+                                            <span v-if="
+                                                packBusy || packChecking
+                                            " class="pack-action-fill" :style="packChecking
                                                         ? undefined
                                                         : {
-                                                              width:
-                                                                  packPercent +
-                                                                  '%',
-                                                          }
-                                                "
-                                            ></span>
+                                                            width:
+                                                                packPercent +
+                                                                '%',
+                                                        }
+                                                    "></span>
                                             <span class="pack-action-label">
                                                 {{
                                                     packBusy
@@ -411,11 +289,7 @@
                     <li class="layout-settings-li">
                         <section class="layout-settings">
                             <span class="settings-hint">{{ t("界面布局") }}</span>
-                            <a
-                                href="#"
-                                class="layout-switch-link"
-                                @click.prevent="switchToWorkbench"
-                            >
+                            <a href="#" class="layout-switch-link" @click.prevent="switchToWorkbench">
                                 {{ t("切换到新版布局") }}
                             </a>
                         </section>
@@ -443,52 +317,27 @@
             </div>
             <!-- 资源管理器用 v-show：切换 tab 时保留树/最近文件/文本框状态，
                  懒初始化由 active 控制，首次激活才读缓存与额度 -->
-            <ResourceExplorer
-                v-show="activeTab === 'resource'"
-                class="legacy"
-                :active="activeTab === 'resource'"
-                :get-blueprint-text="getBlueprintText"
-                :has-blueprint="hasBlueprint"
-                :blueprint-revision="blueprintRevision"
-                @open-blueprint="onResourceBlueprintOpen"
-            />
+            <ResourceExplorer v-show="activeTab === 'resource'" class="legacy" :active="activeTab === 'resource'"
+                :get-blueprint-text="getBlueprintText" :has-blueprint="hasBlueprint"
+                :blueprint-revision="blueprintRevision" @open-blueprint="onResourceBlueprintOpen" />
             <footer>
                 {{ version }}
                 <SWStatus />
-                <span class="footer-links"><a href="https://github.com/ChronoKnight-ZZH/dsp_blueprint_editor" target="_blank">{{ t("GitHub") }}</a> · <a href="https://wj.qq.com/s2/27881383/xef3/" target="_blank">{{ t("反馈") }}</a></span>
+                <span class="footer-links"><a href="https://github.com/ChronoKnight-ZZH/dsp_blueprint_editor"
+                        target="_blank">{{
+                        t("GitHub") }}</a> · <a href="https://wj.qq.com/s2/27881383/xef3/" target="_blank">{{ t("反馈")
+                        }}</a></span>
             </footer>
         </div>
-        <button
-            class="expand-btn"
-            :class="{ expanded: sidebarExpanded, pinned: pinned }"
-            @click="toggleSidebar"
-        ></button>
-        <button
-            class="expand-btn"
-            :class="{ expanded: sidebarExpanded }"
-            @click="toggleSidebar"
-        ></button>
-        <button
-            class="pin-btn"
-            :class="{ active: pinned }"
-            :title="pinned ? t('解除固定') : t('固定面板')"
-            @click="togglePin"
-        ></button>
+        <button class="expand-btn" :class="{ expanded: sidebarExpanded, pinned: pinned }"
+            @click="toggleSidebar"></button>
+        <button class="expand-btn" :class="{ expanded: sidebarExpanded }" @click="toggleSidebar"></button>
+        <button class="pin-btn" :class="{ active: pinned }" :title="pinned ? t('解除固定') : t('固定面板')"
+            @click="togglePin"></button>
         <!-- 底部UI建筑面板 -->
-        <BuildingPalette
-            v-if="data && placement.appMode === 'edit'"
-            ref="palette"
-            class="legacy"
-            @import-photo="photoInput?.click()"
-            @open-rgba="rgbaOpen = true"
-        />
-        <input
-            ref="photoInput"
-            type="file"
-            accept="image/*"
-            style="display: none"
-            @change="onPhotoFile"
-        />
+        <BuildingPalette v-if="data && placement.appMode === 'edit'" ref="palette" class="legacy"
+            @import-photo="photoInput?.click()" @open-rgba="rgbaOpen = true" />
+        <input ref="photoInput" type="file" accept="image/*" style="display: none" @change="onPhotoFile" />
         <ReformColorDialog v-if="rgbaOpen" @close="rgbaOpen = false" />
         <ShortcutHint legacy @open-tutorial="tutorialModal?.open()" />
         <TutorialModal ref="tutorialModal" />
@@ -640,9 +489,9 @@ const cameraRows: {
     label: string;
     binding: InputBinding;
 }[] = [
-    { action: "pan", label: "拖动操作", binding: inputBindings.pan },
-    { action: "rotate", label: "视角操作", binding: inputBindings.rotate },
-];
+        { action: "pan", label: "拖动操作", binding: inputBindings.pan },
+        { action: "rotate", label: "视角操作", binding: inputBindings.rotate },
+    ];
 
 /** 输入选项文案；「滚轮」= 按住滚轮拖动（滚轮滚动固定是缩放） */
 const deviceText: Record<InputDevice, string> = {
@@ -690,14 +539,14 @@ const textureChannels: {
     label: string;
     unavailable?: boolean;
 }[] = [
-    { key: "albedo", suffix: "-a", label: "反照率" },
-    { key: "normal", suffix: "-n", label: "法线" },
-    { key: "spec", suffix: "-s", label: "高光/粗糙" },
-    { key: "emissive", suffix: "-e", label: "自发光" },
-    { key: "effect", suffix: "-eff", label: "特效", unavailable: true },
-    { key: "dirt", suffix: "-dirt", label: "污渍", unavailable: true },
-    { key: "glass", suffix: "-glass", label: "玻璃", unavailable: true },
-];
+        { key: "albedo", suffix: "-a", label: "反照率" },
+        { key: "normal", suffix: "-n", label: "法线" },
+        { key: "spec", suffix: "-s", label: "高光/粗糙" },
+        { key: "emissive", suffix: "-e", label: "自发光" },
+        { key: "effect", suffix: "-eff", label: "特效", unavailable: true },
+        { key: "dirt", suffix: "-dirt", label: "污渍", unavailable: true },
+        { key: "glass", suffix: "-glass", label: "玻璃", unavailable: true },
+    ];
 
 /** 滑动条数值上限；再往右那一档代表「无限」 */
 const limitSliderMax = 2048;
@@ -1882,13 +1731,11 @@ body {
     }
 
     $tag-cut: 10px;
-    $tag-clip: polygon(
-        0 0,
-        100% 0,
-        100% calc(100% - #{$tag-cut}),
-        calc(100% - #{$tag-cut}) 100%,
-        0 100%
-    );
+    $tag-clip: polygon(0 0,
+            100% 0,
+            100% calc(100% - #{$tag-cut}),
+            calc(100% - #{$tag-cut}) 100%,
+            0 100%);
 
     .property-name-row .prop-tag {
         flex: 0 1 72%;
@@ -2013,8 +1860,7 @@ body {
         grid-area: meta;
         display: grid;
         grid-template-columns:
-            minmax(0, 1.4fr) minmax(0, 1fr)
-            clamp(88px, 18%, 120px);
+            minmax(0, 1.4fr) minmax(0, 1fr) clamp(88px, 18%, 120px);
         align-items: end;
         gap: 8px;
         min-width: 0;
@@ -2058,8 +1904,7 @@ body {
         align-items: center;
         justify-content: center;
         box-sizing: border-box;
-        background: url(@/assets/icons/ui-blueprint-file-220px.png) center / 100%
-            100% no-repeat;
+        background: url(@/assets/icons/ui-blueprint-file-220px.png) center / 100% 100% no-repeat;
     }
 
     .info-thumb-icon {
@@ -2112,11 +1957,16 @@ body {
         color: #d0d0d0;
     }
 
-    /* 复制按钮顶到标题行最右 */
+    /* 保存/编辑、粘贴与复制按钮统一尺寸 */
+    .info-action-btn,
     .info-copy {
-        margin-left: auto;
         padding: 2px 12px;
         white-space: nowrap;
+    }
+
+    /* 操作按钮整组顶到标题行最右 */
+    .info-code .info-section-head button:first-of-type {
+        margin-left: auto;
     }
 
     .info-desc {
@@ -2157,6 +2007,13 @@ body {
         align-items: stretch;
         gap: 4px;
         margin-top: 6px;
+
+        /* 仅「选择文件」时占满整行；出现「清空」与「保存文件」时各占一半 */
+        > button,
+        > a {
+            flex: 1 1 0;
+            min-width: 0;
+        }
     }
 
     /* 「选择文件」把 file input 铺满按钮当点击热区 */
@@ -2242,7 +2099,7 @@ ul.operations {
     flex-direction: column;
     flex: auto;
 
-    > li {
+    >li {
         display: block;
         list-style: none;
         border-bottom: 1px solid #fff6;
@@ -2272,7 +2129,7 @@ ul.operations {
 .select-li {
     display: flex;
 
-    > select {
+    >select {
         margin-left: 5px;
         flex: 1 100px;
     }
@@ -2311,18 +2168,18 @@ ul.operations {
     }
 }
 
-ul.operations > li.render-settings-li {
+ul.operations>li.render-settings-li {
     border-bottom: 0;
     padding: 2px 0;
 }
 
-ul.operations > li.github-settings-li {
+ul.operations>li.github-settings-li {
     border-bottom: 0;
     padding: 2px 0;
 }
 
 /* ---------- 布局切换入口（旧版壳独有） ---------- */
-ul.operations > li.layout-settings-li {
+ul.operations>li.layout-settings-li {
     border-bottom: 0;
     padding: 2px 0;
 }
@@ -2419,7 +2276,7 @@ ul.operations > li.layout-settings-li {
         display: none;
     }
 
-    input:checked + .switch-track {
+    input:checked+.switch-track {
         background: #64a0dc;
 
         &::after {
@@ -2427,7 +2284,7 @@ ul.operations > li.layout-settings-li {
         }
     }
 
-    input:disabled + .switch-track {
+    input:disabled+.switch-track {
         opacity: 0.4;
     }
 }
@@ -2504,7 +2361,7 @@ ul.operations > li.layout-settings-li {
 }
 
 /* ---------- 键鼠操作设置 ---------- */
-ul.operations > li.input-settings-li {
+ul.operations>li.input-settings-li {
     border-bottom: 0;
     padding: 2px 0;
 }
@@ -2627,12 +2484,10 @@ ul.operations > li.input-settings-li {
     }
 
     &.is-downloading .pack-action-fill {
-        background: linear-gradient(
-            90deg,
-            rgba(77, 143, 204, 0.55),
-            rgba(143, 214, 255, 0.85),
-            rgba(77, 143, 204, 0.55)
-        );
+        background: linear-gradient(90deg,
+                rgba(77, 143, 204, 0.55),
+                rgba(143, 214, 255, 0.85),
+                rgba(77, 143, 204, 0.55));
         background-size: 200% 100%;
         animation: pack-action-flow 1.2s linear infinite;
     }
@@ -2663,6 +2518,7 @@ ul.operations > li.input-settings-li {
     from {
         background-position: 0 0;
     }
+
     to {
         background-position: -200% 0;
     }
@@ -2672,6 +2528,7 @@ ul.operations > li.input-settings-li {
     from {
         transform: translateX(-100%);
     }
+
     to {
         transform: translateX(290%);
     }
