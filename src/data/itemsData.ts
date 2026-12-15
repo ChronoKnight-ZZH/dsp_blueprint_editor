@@ -2,7 +2,7 @@ import { Item } from "./types";
 
 /**
  * 图标数据表
- * 包含所有物品和建筑的详细信息，包括模型、网格大小、名称、图标和是否生产能力
+ * 包含所有物品和建筑的详细信息，包括模型、网格大小、名称、图标、纯图标码、分组和是否生产能力
  */
 export const items: Item[] = [
     {
@@ -11,6 +11,8 @@ export const items: Item[] = [
         grid: [1, 1, 1],
         name: "铁矿",
         icon: "iron-ore",
+        tag: "\\tiek;",
+        category: "item",
         productive: true,
     },
     {
@@ -19,6 +21,8 @@ export const items: Item[] = [
         grid: [1, 1, 2],
         name: "铜矿",
         icon: "copper-ore",
+        tag: "\\tongk;",
+        category: "item",
         productive: true,
     },
     {
@@ -27,6 +31,8 @@ export const items: Item[] = [
         grid: [1, 1, 5],
         name: "硅石",
         icon: "silicium-ore",
+        tag: "\\guik;",
+        category: "item",
         productive: true,
     },
     {
@@ -35,6 +41,8 @@ export const items: Item[] = [
         grid: [1, 1, 6],
         name: "钛石",
         icon: "titanium-ore",
+        tag: "\\taik;",
+        category: "item",
         productive: true,
     },
     {
@@ -43,6 +51,8 @@ export const items: Item[] = [
         grid: [1, 1, 3],
         name: "石矿",
         icon: "stone-ore",
+        tag: "\\shik;",
+        category: "item",
         productive: true,
     },
     {
@@ -51,6 +61,8 @@ export const items: Item[] = [
         grid: [1, 1, 4],
         name: "煤矿",
         icon: "coal-ore",
+        tag: "\\meik;",
+        category: "item",
         productive: true,
     },
     {
@@ -59,6 +71,8 @@ export const items: Item[] = [
         grid: [1, 7, 14],
         name: "木材",
         icon: "wood",
+        tag: "\\mc;",
+        category: "item",
         productive: true,
     },
     {
@@ -67,6 +81,8 @@ export const items: Item[] = [
         grid: [1, 8, 14],
         name: "植物燃料",
         icon: "plant-fuel",
+        tag: "\\zwrl;",
+        category: "item",
         productive: true,
     },
     {
@@ -75,6 +91,8 @@ export const items: Item[] = [
         grid: [1, 6, 14],
         name: "可燃冰",
         icon: "gas-hydrate",
+        tag: "\\krb;",
+        category: "item",
         productive: true,
     },
     {
@@ -83,6 +101,8 @@ export const items: Item[] = [
         grid: [1, 1, 14],
         name: "金伯利矿石",
         icon: "diamond-ore",
+        tag: "\\jblk;",
+        category: "item",
         productive: true,
     },
     {
@@ -91,6 +111,8 @@ export const items: Item[] = [
         grid: [1, 2, 14],
         name: "分形硅石",
         icon: "fractal-silica",
+        tag: "\\fxgs;",
+        category: "item",
         productive: true,
     },
     {
@@ -99,6 +121,8 @@ export const items: Item[] = [
         grid: [1, 3, 14],
         name: "光栅石",
         icon: "grating-ore",
+        tag: "\\gss;",
+        category: "item",
         productive: true,
     },
     {
@@ -107,6 +131,8 @@ export const items: Item[] = [
         grid: [1, 4, 14],
         name: "刺笋结晶",
         icon: "bamboo-crystal",
+        tag: "\\csjj;",
+        category: "item",
         productive: true,
     },
     {
@@ -115,6 +141,8 @@ export const items: Item[] = [
         grid: [1, 5, 14],
         name: "单极磁石",
         icon: "mono-mag-ore",
+        tag: "\\djcs;",
+        category: "item",
         productive: true,
     },
     {
@@ -123,6 +151,8 @@ export const items: Item[] = [
         grid: [1, 2, 1],
         name: "铁块",
         icon: "iron-plate",
+        tag: "\\tieb;",
+        category: "item",
         productive: true,
     },
     {
@@ -131,6 +161,8 @@ export const items: Item[] = [
         grid: [1, 2, 2],
         name: "铜块",
         icon: "copper-plate",
+        tag: "\\tongb;",
+        category: "item",
         productive: true,
     },
     {
@@ -139,6 +171,8 @@ export const items: Item[] = [
         grid: [1, 2, 5],
         name: "高纯硅块",
         icon: "silicium-single-crystal",
+        tag: "\\guib;",
+        category: "item",
         productive: true,
     },
     {
@@ -147,6 +181,8 @@ export const items: Item[] = [
         grid: [1, 2, 6],
         name: "钛块",
         icon: "titanium-plate",
+        tag: "\\taib;",
+        category: "item",
         productive: true,
     },
     {
@@ -155,6 +191,8 @@ export const items: Item[] = [
         grid: [1, 2, 3],
         name: "石材",
         icon: "stone-brick",
+        tag: "\\shic;",
+        category: "item",
         productive: true,
     },
     {
@@ -163,6 +201,8 @@ export const items: Item[] = [
         grid: [1, 2, 4],
         name: "高能石墨",
         icon: "graphite",
+        tag: "\\gnsm;",
+        category: "item",
         productive: true,
     },
     {
@@ -171,6 +211,8 @@ export const items: Item[] = [
         grid: [1, 4, 1],
         name: "钢材",
         icon: "steel-plate",
+        tag: "\\gangc;",
+        category: "item",
         productive: true,
     },
     {
@@ -179,6 +221,8 @@ export const items: Item[] = [
         grid: [1, 3, 6],
         name: "钛合金",
         icon: "titanium-alloy",
+        tag: "\\thj;",
+        category: "item",
         productive: true,
     },
     {
@@ -187,6 +231,8 @@ export const items: Item[] = [
         grid: [1, 3, 3],
         name: "玻璃",
         icon: "glass",
+        tag: "\\boli;",
+        category: "item",
         productive: true,
     },
     {
@@ -195,6 +241,8 @@ export const items: Item[] = [
         grid: [1, 5, 9],
         name: "钛化玻璃",
         icon: "titan-glass",
+        tag: "\\thbl;",
+        category: "item",
         productive: true,
     },
     {
@@ -203,6 +251,8 @@ export const items: Item[] = [
         grid: [1, 4, 3],
         name: "棱镜",
         icon: "prism",
+        tag: "\\lj;",
+        category: "item",
         productive: true,
     },
     {
@@ -211,6 +261,8 @@ export const items: Item[] = [
         grid: [1, 3, 4],
         name: "金刚石",
         icon: "diamond",
+        tag: "\\jgs;",
+        category: "item",
         productive: true,
     },
     {
@@ -219,6 +271,8 @@ export const items: Item[] = [
         grid: [1, 3, 5],
         name: "晶格硅",
         icon: "silicium-high-purity",
+        tag: "\\jgg;",
+        category: "item",
         productive: true,
     },
     {
@@ -227,6 +281,8 @@ export const items: Item[] = [
         grid: [1, 5, 1],
         name: "齿轮",
         icon: "gear-wheel",
+        tag: "\\chil;",
+        category: "item",
         productive: true,
     },
     {
@@ -235,6 +291,8 @@ export const items: Item[] = [
         grid: [1, 3, 1],
         name: "磁铁",
         icon: "magnet",
+        tag: "\\ctie;",
+        category: "item",
         productive: true,
     },
     {
@@ -243,6 +301,8 @@ export const items: Item[] = [
         grid: [1, 3, 2],
         name: "磁线圈",
         icon: "magnetism-wire",
+        tag: "\\cxq;",
+        category: "item",
         productive: true,
     },
     {
@@ -251,6 +311,8 @@ export const items: Item[] = [
         grid: [1, 4, 4],
         name: "电动机",
         icon: "electric-motor",
+        tag: "\\hmd;",
+        category: "item",
         productive: true,
     },
     {
@@ -259,6 +321,8 @@ export const items: Item[] = [
         grid: [1, 5, 4],
         name: "电磁涡轮",
         icon: "mag-turbine",
+        tag: "\\lvmd;",
+        category: "item",
         productive: true,
     },
     {
@@ -267,6 +331,8 @@ export const items: Item[] = [
         grid: [1, 6, 4],
         name: "超级磁场环",
         icon: "hyper-magnetism-ring",
+        tag: "\\lanmd;",
+        category: "item",
         productive: true,
     },
     {
@@ -275,6 +341,8 @@ export const items: Item[] = [
         grid: [1, 6, 5],
         name: "粒子容器",
         icon: "partical-capacitor",
+        tag: "\\lzrq;",
+        category: "item",
         productive: true,
     },
     {
@@ -283,6 +351,8 @@ export const items: Item[] = [
         grid: [1, 4, 8],
         name: "奇异物质",
         icon: "strange-matter-generator",
+        tag: "\\qywz;",
+        category: "item",
         productive: true,
     },
     {
@@ -291,6 +361,8 @@ export const items: Item[] = [
         grid: [1, 4, 2],
         name: "电路板",
         icon: "circuit-board",
+        tag: "\\dlb;",
+        category: "item",
         productive: true,
     },
     {
@@ -299,6 +371,8 @@ export const items: Item[] = [
         grid: [1, 5, 5],
         name: "处理器",
         icon: "processor",
+        tag: "\\clq;",
+        category: "item",
         productive: true,
     },
     {
@@ -307,6 +381,8 @@ export const items: Item[] = [
         grid: [1, 5, 11],
         name: "量子芯片",
         icon: "quantum-processor",
+        tag: "\\lzxp;",
+        category: "item",
         productive: true,
     },
     {
@@ -315,6 +391,8 @@ export const items: Item[] = [
         grid: [1, 4, 5],
         name: "微晶元件",
         icon: "micro-component",
+        tag: "\\wjyj;",
+        category: "item",
         productive: true,
     },
     {
@@ -323,6 +401,8 @@ export const items: Item[] = [
         grid: [1, 5, 10],
         name: "位面过滤器",
         icon: "plane-filter",
+        tag: "\\wmglq;",
+        category: "item",
         productive: true,
     },
     {
@@ -331,6 +411,8 @@ export const items: Item[] = [
         grid: [1, 4, 11],
         name: "粒子宽带",
         icon: "particle-wide-band",
+        tag: "\\lzkd;",
+        category: "item",
         productive: true,
     },
     {
@@ -339,6 +421,8 @@ export const items: Item[] = [
         grid: [1, 5, 2],
         name: "电浆激发器",
         icon: "plasma-generator",
+        tag: "\\djjfq;",
+        category: "item",
         productive: true,
     },
     {
@@ -347,6 +431,8 @@ export const items: Item[] = [
         grid: [1, 5, 3],
         name: "光子合并器",
         icon: "photo-shifter",
+        tag: "\\gzhbq;",
+        category: "item",
         productive: true,
     },
     {
@@ -355,6 +441,8 @@ export const items: Item[] = [
         grid: [1, 7, 8],
         name: "太阳帆",
         icon: "solar-collector",
+        tag: "\\tyf;",
+        category: "item",
         productive: true,
     },
     {
@@ -363,6 +451,8 @@ export const items: Item[] = [
         grid: [1, 1, 7],
         name: "水",
         icon: "water",
+        tag: "\\shui;",
+        category: "item",
         productive: true,
     },
     {
@@ -371,6 +461,8 @@ export const items: Item[] = [
         grid: [1, 1, 8],
         name: "原油",
         icon: "oil",
+        tag: "\\yyou;",
+        category: "item",
         productive: true,
     },
     {
@@ -379,6 +471,8 @@ export const items: Item[] = [
         grid: [1, 2, 8],
         name: "精炼油",
         icon: "refined-oil",
+        tag: "\\jlyou;",
+        category: "item",
         productive: true,
     },
     {
@@ -387,6 +481,8 @@ export const items: Item[] = [
         grid: [1, 2, 7],
         name: "硫酸",
         icon: "sulphuric-acid",
+        tag: "\\lsuan;",
+        category: "item",
         productive: true,
     },
     {
@@ -395,6 +491,8 @@ export const items: Item[] = [
         grid: [1, 1, 9],
         name: "氢",
         icon: "hydrogen",
+        tag: "\\qing;",
+        category: "item",
         productive: true,
     },
     {
@@ -403,6 +501,8 @@ export const items: Item[] = [
         grid: [1, 1, 10],
         name: "重氢",
         icon: "deuterium",
+        tag: "\\zqing;",
+        category: "item",
         productive: true,
     },
     {
@@ -411,6 +511,8 @@ export const items: Item[] = [
         grid: [1, 1, 11],
         name: "反物质",
         icon: "anti-matter",
+        tag: "\\fwz;",
+        category: "item",
         productive: true,
     },
     {
@@ -419,6 +521,8 @@ export const items: Item[] = [
         grid: [1, 1, 13],
         name: "临界光子",
         icon: "photon-capacitor-full",
+        tag: "\\ljgz;",
+        category: "item",
         productive: true,
     },
     {
@@ -427,6 +531,8 @@ export const items: Item[] = [
         grid: [1, 2, 9],
         name: "氢燃料棒",
         icon: "hydrogen-energy-fuel",
+        tag: "\\lanb;",
+        category: "item",
         productive: true,
     },
     {
@@ -435,6 +541,8 @@ export const items: Item[] = [
         grid: [1, 2, 10],
         name: "氘核燃料棒",
         icon: "deuterium-energy-fuel",
+        tag: "\\lvb;",
+        category: "item",
         productive: true,
     },
     {
@@ -443,6 +551,8 @@ export const items: Item[] = [
         grid: [1, 2, 11],
         name: "反物质燃料棒",
         icon: "antimatter-energy-fuel",
+        tag: "\\heib;",
+        category: "item",
         productive: true,
     },
     {
@@ -451,6 +561,8 @@ export const items: Item[] = [
         grid: [1, 2, 12],
         name: "奇异湮灭燃料棒",
         icon: "virtual-energy-fuel",
+        tag: "\\huangb;",
+        category: "item",
         productive: true,
     },
     {
@@ -459,6 +571,8 @@ export const items: Item[] = [
         grid: [1, 3, 8],
         name: "塑料",
         icon: "plastic",
+        tag: "\\sul;",
+        category: "item",
         productive: true,
     },
     {
@@ -467,6 +581,8 @@ export const items: Item[] = [
         grid: [1, 3, 10],
         name: "石墨烯",
         icon: "graphene",
+        tag: "\\smx;",
+        category: "item",
         productive: true,
     },
     {
@@ -475,6 +591,8 @@ export const items: Item[] = [
         grid: [1, 4, 10],
         name: "碳纳米管",
         icon: "nanotube",
+        tag: "\\tnmg;",
+        category: "item",
         productive: true,
     },
     {
@@ -483,6 +601,8 @@ export const items: Item[] = [
         grid: [1, 3, 9],
         name: "有机晶体",
         icon: "crystal-rubber",
+        tag: "\\yjjt;",
+        category: "item",
         productive: true,
     },
     {
@@ -491,6 +611,8 @@ export const items: Item[] = [
         grid: [1, 4, 9],
         name: "钛晶石",
         icon: "titan-crystal",
+        tag: "\\taijs;",
+        category: "item",
         productive: true,
     },
     {
@@ -499,6 +621,8 @@ export const items: Item[] = [
         grid: [1, 5, 8],
         name: "卡西米尔晶体",
         icon: "casimir-crystal",
+        tag: "\\kxme;",
+        category: "item",
         productive: true,
     },
     {
@@ -507,6 +631,8 @@ export const items: Item[] = [
         grid: [1, 3, 7],
         name: "燃烧单元",
         icon: "explosive",
+        tag: "\\rsdy;",
+        category: "item",
         productive: true,
     },
     {
@@ -515,6 +641,8 @@ export const items: Item[] = [
         grid: [1, 4, 7],
         name: "爆破单元",
         icon: "high-explosive",
+        tag: "\\bpdy;",
+        category: "item",
         productive: true,
     },
     {
@@ -523,6 +651,8 @@ export const items: Item[] = [
         grid: [1, 5, 7],
         name: "晶石爆破单元",
         icon: "particle-explosive",
+        tag: "\\jsbpdy;",
+        category: "item",
         productive: true,
     },
     {
@@ -531,6 +661,8 @@ export const items: Item[] = [
         grid: [1, 7, 5],
         name: "引力透镜",
         icon: "gravity-lens",
+        tag: "\\yltj;",
+        category: "item",
         productive: true,
     },
     {
@@ -539,6 +671,8 @@ export const items: Item[] = [
         grid: [1, 7, 6],
         name: "黑雾引力透镜",
         icon: "darkfog-lens",
+        tag: "\\hyltj;",
+        category: "item",
         productive: true,
     },
     {
@@ -547,6 +681,8 @@ export const items: Item[] = [
         grid: [1, 7, 4],
         name: "空间翘曲器",
         icon: "space-warper",
+        tag: "\\qqq;",
+        category: "item",
         productive: true,
     },
     {
@@ -555,6 +691,8 @@ export const items: Item[] = [
         grid: [1, 3, 11],
         name: "湮灭约束球",
         icon: "fusion-capacitor",
+        tag: "\\ymysq;",
+        category: "item",
         productive: true,
     },
     {
@@ -563,6 +701,8 @@ export const items: Item[] = [
         grid: [1, 6, 1],
         name: "动力引擎",
         icon: "engine",
+        tag: "\\dlyq;",
+        category: "item",
         productive: true,
     },
     {
@@ -571,6 +711,8 @@ export const items: Item[] = [
         grid: [1, 6, 2],
         name: "推进器2",
         icon: "fuel-thruster",
+        tag: "\\tjq;",
+        category: "item",
         productive: true,
     },
     {
@@ -579,6 +721,8 @@ export const items: Item[] = [
         grid: [1, 6, 3],
         name: "加力推进器",
         icon: "ion-thruster",
+        tag: "\\jltjq;",
+        category: "item",
         productive: true,
     },
     {
@@ -587,6 +731,8 @@ export const items: Item[] = [
         grid: [1, 7, 1],
         name: "配送运输机",
         icon: "delivery-drone",
+        tag: "\\psysj;",
+        category: "item",
         productive: true,
     },
     {
@@ -595,6 +741,8 @@ export const items: Item[] = [
         grid: [1, 7, 2],
         name: "物流运输机",
         icon: "logistic-drone",
+        tag: "\\wlysj;",
+        category: "item",
         productive: true,
     },
     {
@@ -603,6 +751,8 @@ export const items: Item[] = [
         grid: [1, 7, 3],
         name: "星际物流运输船",
         icon: "logistic-vessel",
+        tag: "\\wlysc;",
+        category: "item",
         productive: true,
     },
     {
@@ -611,6 +761,8 @@ export const items: Item[] = [
         grid: [1, 7, 9],
         name: "框架材料",
         icon: "frame-material",
+        tag: "\\kjcl;",
+        category: "item",
         productive: true,
     },
     {
@@ -619,6 +771,8 @@ export const items: Item[] = [
         grid: [1, 7, 10],
         name: "戴森球组件",
         icon: "dyson-sphere-component",
+        tag: "\\dsqzj;",
+        category: "item",
         productive: true,
     },
     {
@@ -627,6 +781,8 @@ export const items: Item[] = [
         grid: [1, 7, 11],
         name: "小型运载火箭",
         icon: "rocket",
+        tag: "\\yzhj;",
+        category: "item",
         productive: true,
     },
     {
@@ -635,6 +791,8 @@ export const items: Item[] = [
         grid: [1, 7, 7],
         name: "地基",
         icon: "terrain-tool",
+        tag: "\\diji;",
+        category: "item",
         productive: true,
     },
     {
@@ -643,6 +801,8 @@ export const items: Item[] = [
         grid: [1, 4, 6],
         name: "增产剂 Mk.I",
         icon: "accelerator-1",
+        tag: "\\zcj1;",
+        category: "item",
         productive: true,
     },
     {
@@ -651,6 +811,8 @@ export const items: Item[] = [
         grid: [1, 5, 6],
         name: "增产剂 Mk.II",
         icon: "accelerator-2",
+        tag: "\\zcj2;",
+        category: "item",
         productive: true,
     },
     {
@@ -659,6 +821,8 @@ export const items: Item[] = [
         grid: [1, 6, 6],
         name: "增产剂 Mk.III",
         icon: "accelerator-3",
+        tag: "\\zcj3;",
+        category: "item",
         productive: true,
     },
     {
@@ -667,6 +831,8 @@ export const items: Item[] = [
         grid: [1, 3, 12],
         name: "机枪弹箱",
         icon: "bullet",
+        tag: "\\zd1;",
+        category: "item",
         productive: true,
     },
     {
@@ -675,6 +841,8 @@ export const items: Item[] = [
         grid: [1, 4, 12],
         name: "钛化弹箱",
         icon: "bullet-titanium",
+        tag: "\\zd2;",
+        category: "item",
         productive: true,
     },
     {
@@ -683,6 +851,8 @@ export const items: Item[] = [
         grid: [1, 5, 12],
         name: "超合金弹箱",
         icon: "bullet-alloy",
+        tag: "\\zd3;",
+        category: "item",
         productive: true,
     },
     {
@@ -691,6 +861,8 @@ export const items: Item[] = [
         grid: [1, 5, 13],
         name: "炮弹组",
         icon: "cannonball",
+        tag: "\\pdz1;",
+        category: "item",
         productive: true,
     },
     {
@@ -699,6 +871,8 @@ export const items: Item[] = [
         grid: [1, 6, 13],
         name: "高爆炮弹组",
         icon: "cannonball-cluster",
+        tag: "\\pdz2;",
+        category: "item",
         productive: true,
     },
     {
@@ -707,6 +881,8 @@ export const items: Item[] = [
         grid: [1, 7, 13],
         name: "晶石炮弹组",
         icon: "cannonball-alloy",
+        tag: "\\pdz3;",
+        category: "item",
         productive: true,
     },
     {
@@ -715,6 +891,8 @@ export const items: Item[] = [
         grid: [1, 6, 12],
         name: "等离子胶囊",
         icon: "capsule-energy",
+        tag: "\\dlzjn;",
+        category: "item",
         productive: true,
     },
     {
@@ -723,6 +901,8 @@ export const items: Item[] = [
         grid: [1, 7, 12],
         name: "反物质胶囊",
         icon: "capsule-antimatter",
+        tag: "\\fwzjn;",
+        category: "item",
         productive: true,
     },
     {
@@ -731,6 +911,8 @@ export const items: Item[] = [
         grid: [1, 2, 13],
         name: "导弹组",
         icon: "missile",
+        tag: "\\dd1;",
+        category: "item",
         productive: true,
     },
     {
@@ -739,6 +921,8 @@ export const items: Item[] = [
         grid: [1, 3, 13],
         name: "超音速导弹组",
         icon: "missile-supersonic",
+        tag: "\\dd2;",
+        category: "item",
         productive: true,
     },
     {
@@ -747,6 +931,8 @@ export const items: Item[] = [
         grid: [1, 4, 13],
         name: "引力导弹组",
         icon: "missile-graviton",
+        tag: "\\dd3;",
+        category: "item",
         productive: true,
     },
     {
@@ -755,6 +941,8 @@ export const items: Item[] = [
         grid: [1, 8, 12],
         name: "电磁干扰胶囊",
         icon: "em-disturb",
+        tag: "\\grjn1;",
+        category: "item",
         productive: true,
     },
     {
@@ -763,6 +951,8 @@ export const items: Item[] = [
         grid: [1, 8, 13],
         name: "电磁压制胶囊",
         icon: "em-suppress",
+        tag: "\\grjn2;",
+        category: "item",
         productive: true,
     },
     {
@@ -771,6 +961,8 @@ export const items: Item[] = [
         grid: [1, 6, 7],
         name: "原型机",
         icon: "fighter-shield",
+        tag: "\\zdj0;",
+        category: "item",
         productive: true,
     },
     {
@@ -779,6 +971,8 @@ export const items: Item[] = [
         grid: [1, 6, 8],
         name: "精准无人机",
         icon: "fighter-plasma",
+        tag: "\\zdj1;",
+        category: "item",
         productive: true,
     },
     {
@@ -787,6 +981,8 @@ export const items: Item[] = [
         grid: [1, 6, 9],
         name: "攻击无人机",
         icon: "fighter-laser",
+        tag: "\\zdj2;",
+        category: "item",
         productive: true,
     },
     {
@@ -795,6 +991,8 @@ export const items: Item[] = [
         grid: [1, 6, 10],
         name: "护卫舰",
         icon: "warship-plasma",
+        tag: "\\hwj;",
+        category: "item",
         productive: true,
     },
     {
@@ -803,6 +1001,8 @@ export const items: Item[] = [
         grid: [1, 6, 11],
         name: "驱逐舰",
         icon: "warship-laser",
+        tag: "\\qzj;",
+        category: "item",
         productive: true,
     },
     {
@@ -811,6 +1011,8 @@ export const items: Item[] = [
         grid: [1, 8, 7],
         name: "黑雾矩阵",
         icon: "memory",
+        tag: "\\heit;",
+        category: "item",
         productive: true,
     },
     {
@@ -819,6 +1021,8 @@ export const items: Item[] = [
         grid: [1, 8, 9],
         name: "硅基神经元",
         icon: "silicon-neuron",
+        tag: "\\gjsjy;",
+        category: "item",
         productive: true,
     },
     {
@@ -827,6 +1031,8 @@ export const items: Item[] = [
         grid: [1, 8, 11],
         name: "物质重组器",
         icon: "reassembler",
+        tag: "\\wzczq;",
+        category: "item",
         productive: true,
     },
     {
@@ -835,6 +1041,8 @@ export const items: Item[] = [
         grid: [1, 8, 10],
         name: "负熵奇点",
         icon: "negentropy",
+        tag: "\\fsqd;",
+        category: "item",
         productive: true,
     },
     {
@@ -843,6 +1051,8 @@ export const items: Item[] = [
         grid: [1, 1, 12],
         name: "虚粒子",
         icon: "virtual-particle",
+        tag: "\\hxs;",
+        category: "item",
         productive: true,
     },
     {
@@ -851,6 +1061,8 @@ export const items: Item[] = [
         grid: [1, 8, 8],
         name: "能量碎片",
         icon: "energy-fragment",
+        tag: "\\nlsp;",
+        category: "item",
         productive: true,
     },
     {
@@ -859,6 +1071,8 @@ export const items: Item[] = [
         grid: [2, 2, 1],
         name: "低速传送带",
         icon: "belt-1",
+        tag: "\\csd1;",
+        category: "building",
     },
     {
         id: 2002,
@@ -866,6 +1080,8 @@ export const items: Item[] = [
         grid: [2, 2, 2],
         name: "高速传送带",
         icon: "belt-2",
+        tag: "\\csd2;",
+        category: "building",
     },
     {
         id: 2003,
@@ -873,6 +1089,8 @@ export const items: Item[] = [
         grid: [2, 2, 3],
         name: "极速传送带",
         icon: "belt-3",
+        tag: "\\csd3;",
+        category: "building",
     },
     {
         id: 2011,
@@ -880,6 +1098,8 @@ export const items: Item[] = [
         grid: [2, 3, 1],
         name: "低速分拣器",
         icon: "inserter-1",
+        tag: "\\fjq1;",
+        category: "building",
     },
     {
         id: 2012,
@@ -887,6 +1107,8 @@ export const items: Item[] = [
         grid: [2, 3, 2],
         name: "高速分拣器",
         icon: "inserter-2",
+        tag: "\\fjq2;",
+        category: "building",
     },
     {
         id: 2013,
@@ -894,6 +1116,8 @@ export const items: Item[] = [
         grid: [2, 3, 3],
         name: "极速分拣器",
         icon: "inserter-3",
+        tag: "\\fjq3;",
+        category: "building",
     },
     {
         id: 2014,
@@ -901,6 +1125,8 @@ export const items: Item[] = [
         grid: [2, 3, 4],
         name: "集装分拣器",
         icon: "inserter-4",
+        tag: "\\fjq4;",
+        category: "building",
     },
     {
         id: 2020,
@@ -908,6 +1134,8 @@ export const items: Item[] = [
         grid: [2, 2, 4],
         name: "四向分流器",
         icon: "splitter-4dir",
+        tag: "\\sxflq;",
+        category: "building",
     },
     {
         id: 2040,
@@ -915,6 +1143,8 @@ export const items: Item[] = [
         grid: [2, 2, 5],
         name: "自动集装机",
         icon: "piler",
+        tag: "\\zdjzj;",
+        category: "building",
     },
     {
         id: 2030,
@@ -922,6 +1152,8 @@ export const items: Item[] = [
         grid: [2, 2, 6],
         name: "流速器",
         icon: "monitor",
+        tag: "\\lsq;",
+        category: "building",
     },
     {
         id: 2313,
@@ -929,6 +1161,8 @@ export const items: Item[] = [
         grid: [2, 2, 7],
         name: "喷涂机",
         icon: "spray-coater",
+        tag: "\\ptj;",
+        category: "building",
     },
     {
         id: 2107,
@@ -936,6 +1170,8 @@ export const items: Item[] = [
         grid: [2, 2, 11],
         name: "物流配送器",
         icon: "delivery-machine",
+        tag: "\\wlpsq;",
+        category: "building",
     },
     {
         id: 2101,
@@ -943,6 +1179,8 @@ export const items: Item[] = [
         grid: [2, 2, 8],
         name: "小型储物仓",
         icon: "storage-1",
+        tag: "\\cwc1;",
+        category: "building",
     },
     {
         id: 2102,
@@ -950,6 +1188,8 @@ export const items: Item[] = [
         grid: [2, 2, 9],
         name: "大型储物仓",
         icon: "storage-2",
+        tag: "\\cwc2;",
+        category: "building",
     },
     {
         id: 2106,
@@ -957,6 +1197,8 @@ export const items: Item[] = [
         grid: [2, 2, 10],
         name: "储液罐",
         icon: "storage-tank",
+        tag: "\\cyg;",
+        category: "building",
     },
     {
         id: 2303,
@@ -964,6 +1206,8 @@ export const items: Item[] = [
         grid: [2, 4, 4],
         name: "制造台 Mk.I",
         icon: "assembler-1",
+        tag: "\\zzt1;",
+        category: "building",
     },
     {
         id: 2304,
@@ -971,6 +1215,8 @@ export const items: Item[] = [
         grid: [2, 4, 5],
         name: "制造台 Mk.II",
         icon: "assembler-2",
+        tag: "\\zzt2;",
+        category: "building",
     },
     {
         id: 2305,
@@ -978,6 +1224,8 @@ export const items: Item[] = [
         grid: [2, 4, 6],
         name: "制造台 Mk.III",
         icon: "assembler-3",
+        tag: "\\zzt3;",
+        category: "building",
     },
     {
         id: 2318,
@@ -985,6 +1233,8 @@ export const items: Item[] = [
         grid: [2, 4, 7],
         name: "制造台 Mk.IV",
         icon: "assembler-4",
+        tag: "\\zzt4;",
+        category: "building",
     },
     {
         id: 2201,
@@ -992,6 +1242,8 @@ export const items: Item[] = [
         grid: [2, 1, 1],
         name: "电力感应塔",
         icon: "tesla-coil",
+        tag: "\\dlgyt;",
+        category: "building",
     },
     {
         id: 2202,
@@ -999,6 +1251,8 @@ export const items: Item[] = [
         grid: [2, 1, 2],
         name: "无线输电塔",
         icon: "charging-pole",
+        tag: "\\wxsdt;",
+        category: "building",
     },
     {
         id: 2212,
@@ -1006,6 +1260,8 @@ export const items: Item[] = [
         grid: [2, 1, 3],
         name: "卫星配电站",
         icon: "orbital-substation",
+        tag: "\\wxpdz;",
+        category: "building",
     },
     {
         id: 2203,
@@ -1013,6 +1269,8 @@ export const items: Item[] = [
         grid: [2, 1, 4],
         name: "风力涡轮机",
         icon: "wind-turbine",
+        tag: "\\flwlj;",
+        category: "building",
     },
     {
         id: 2204,
@@ -1020,6 +1278,8 @@ export const items: Item[] = [
         grid: [2, 1, 5],
         name: "火力发电厂",
         icon: "fuel-plant",
+        tag: "\\hlfdc;",
+        category: "building",
     },
     {
         id: 2211,
@@ -1027,6 +1287,8 @@ export const items: Item[] = [
         grid: [2, 1, 8],
         name: "微型聚变发电站",
         icon: "fusion-power-station",
+        tag: "\\jbfdz;",
+        category: "building",
     },
     {
         id: 2213,
@@ -1034,6 +1296,8 @@ export const items: Item[] = [
         grid: [2, 1, 7],
         name: "地热发电站",
         icon: "geothermal-power-station",
+        tag: "\\dire;",
+        category: "building",
     },
     {
         id: 2301,
@@ -1041,6 +1305,8 @@ export const items: Item[] = [
         grid: [2, 3, 5],
         name: "采矿机",
         icon: "mining-drill",
+        tag: "\\ckj1;",
+        category: "building",
     },
     {
         id: 2316,
@@ -1048,6 +1314,8 @@ export const items: Item[] = [
         grid: [2, 3, 6],
         name: "大型采矿机",
         icon: "mining-drill-mk2",
+        tag: "\\ckj2;",
+        category: "building",
     },
     {
         id: 2306,
@@ -1055,6 +1323,8 @@ export const items: Item[] = [
         grid: [2, 3, 7],
         name: "抽水站",
         icon: "water-pump",
+        tag: "\\csz;",
+        category: "building",
     },
     {
         id: 2302,
@@ -1062,6 +1332,8 @@ export const items: Item[] = [
         grid: [2, 4, 1],
         name: "电弧熔炉",
         icon: "smelter",
+        tag: "\\rongl1;",
+        category: "building",
     },
     {
         id: 2315,
@@ -1069,6 +1341,8 @@ export const items: Item[] = [
         grid: [2, 4, 2],
         name: "位面熔炉",
         icon: "smelter-2",
+        tag: "\\rongl2;",
+        category: "building",
     },
     {
         id: 2319,
@@ -1076,6 +1350,8 @@ export const items: Item[] = [
         grid: [2, 4, 3],
         name: "熔炉 Mk.III",
         icon: "smelter-3",
+        tag: "\\rongl3;",
+        category: "building",
     },
     {
         id: 2307,
@@ -1083,6 +1359,8 @@ export const items: Item[] = [
         grid: [2, 3, 8],
         name: "原油萃取站",
         icon: "oil-extractor",
+        tag: "\\yycqz;",
+        category: "building",
     },
     {
         id: 2308,
@@ -1090,6 +1368,8 @@ export const items: Item[] = [
         grid: [2, 3, 9],
         name: "原油精炼厂",
         icon: "oil-refinery",
+        tag: "\\yyjlc;",
+        category: "building",
     },
     {
         id: 2309,
@@ -1097,6 +1377,8 @@ export const items: Item[] = [
         grid: [2, 3, 11],
         name: "化工厂",
         icon: "chemical-plant",
+        tag: "\\hgc1;",
+        category: "building",
     },
     {
         id: 2317,
@@ -1104,6 +1386,8 @@ export const items: Item[] = [
         grid: [2, 3, 12],
         name: "化工厂 Mk.II",
         icon: "chemical-plant-2",
+        tag: "\\hgc2;",
+        category: "building",
     },
     {
         id: 2314,
@@ -1111,6 +1395,8 @@ export const items: Item[] = [
         grid: [2, 3, 10],
         name: "分馏塔",
         icon: "fractionator",
+        tag: "\\flt;",
+        category: "building",
     },
     {
         id: 2205,
@@ -1118,6 +1404,8 @@ export const items: Item[] = [
         grid: [2, 1, 6],
         name: "太阳能板",
         icon: "solar-panel",
+        tag: "\\tynb;",
+        category: "building",
     },
     {
         id: 2206,
@@ -1125,6 +1413,8 @@ export const items: Item[] = [
         grid: [2, 1, 10],
         name: "蓄电器",
         icon: "accumulator",
+        tag: "\\xdq;",
+        category: "building",
     },
     {
         id: 2207,
@@ -1132,6 +1422,8 @@ export const items: Item[] = [
         grid: [2, 1, 11],
         name: "蓄电器（满）",
         icon: "accumulator-full",
+        tag: "\\mxdq;",
+        category: "building",
     },
     {
         id: 2311,
@@ -1139,6 +1431,8 @@ export const items: Item[] = [
         grid: [2, 4, 11],
         name: "电磁轨道弹射器",
         icon: "em-rail-ejector",
+        tag: "\\gdtsq;",
+        category: "building",
     },
     {
         id: 2208,
@@ -1146,6 +1440,8 @@ export const items: Item[] = [
         grid: [2, 1, 12],
         name: "射线接收站",
         icon: "ray-receiver",
+        tag: "\\sxjsz;",
+        category: "building",
     },
     {
         id: 2312,
@@ -1153,6 +1449,8 @@ export const items: Item[] = [
         grid: [2, 4, 12],
         name: "垂直发射井",
         icon: "vertical-launching-silo",
+        tag: "\\czfsj;",
+        category: "building",
     },
     {
         id: 2209,
@@ -1160,6 +1458,8 @@ export const items: Item[] = [
         grid: [2, 1, 9],
         name: "能量枢纽",
         icon: "energy-exchanger",
+        tag: "\\nlsn;",
+        category: "building",
     },
     {
         id: 2310,
@@ -1167,6 +1467,8 @@ export const items: Item[] = [
         grid: [2, 3, 13],
         name: "微型粒子对撞机",
         icon: "hadron-collider",
+        tag: "\\lzdzj;",
+        category: "building",
     },
     {
         id: 2210,
@@ -1174,6 +1476,8 @@ export const items: Item[] = [
         grid: [2, 1, 13],
         name: "人造恒星",
         icon: "fusion-reactor",
+        tag: "\\xty;",
+        category: "building",
     },
     {
         id: 2103,
@@ -1181,6 +1485,8 @@ export const items: Item[] = [
         grid: [2, 2, 12],
         name: "物流运输站",
         icon: "logistic-station",
+        tag: "\\wlysz1;",
+        category: "building",
     },
     {
         id: 2104,
@@ -1188,6 +1494,8 @@ export const items: Item[] = [
         grid: [2, 2, 13],
         name: "星际物流运输站",
         icon: "interstellar-logistic-station",
+        tag: "\\wlysz2;",
+        category: "building",
     },
     {
         id: 2105,
@@ -1195,6 +1503,8 @@ export const items: Item[] = [
         grid: [2, 2, 14],
         name: "轨道采集器",
         icon: "orbital-collector",
+        tag: "\\gdcjq;",
+        category: "building",
     },
     {
         id: 2901,
@@ -1202,6 +1512,8 @@ export const items: Item[] = [
         grid: [2, 4, 8],
         name: "矩阵研究站",
         icon: "lab",
+        tag: "\\jzyjz1;",
+        category: "building",
     },
     {
         id: 2902,
@@ -1209,6 +1521,8 @@ export const items: Item[] = [
         grid: [2, 4, 9],
         name: "矩阵研究站 Mk.II",
         icon: "lab-2",
+        tag: "\\jzyjz2;",
+        category: "building",
     },
     {
         id: 3001,
@@ -1216,6 +1530,8 @@ export const items: Item[] = [
         grid: [2, 5, 1],
         name: "高斯机枪塔",
         icon: "turret-gauss",
+        tag: "\\jqt;",
+        category: "building",
     },
     {
         id: 3002,
@@ -1223,6 +1539,8 @@ export const items: Item[] = [
         grid: [2, 5, 4],
         name: "高频激光塔",
         icon: "turret-laser",
+        tag: "\\jgt;",
+        category: "building",
     },
     {
         id: 3003,
@@ -1230,6 +1548,8 @@ export const items: Item[] = [
         grid: [2, 5, 3],
         name: "聚爆加农炮",
         icon: "turret-cannon",
+        tag: "\\jnp;",
+        category: "building",
     },
     {
         id: 3004,
@@ -1237,6 +1557,8 @@ export const items: Item[] = [
         grid: [2, 5, 5],
         name: "磁化电浆炮",
         icon: "turret-plasma",
+        tag: "\\djp;",
+        category: "building",
     },
     {
         id: 3005,
@@ -1244,6 +1566,8 @@ export const items: Item[] = [
         grid: [2, 5, 2],
         name: "导弹防御塔",
         icon: "turret-missile",
+        tag: "\\ddt;",
+        category: "building",
     },
     {
         id: 3006,
@@ -1251,6 +1575,8 @@ export const items: Item[] = [
         grid: [2, 5, 8],
         name: "干扰塔",
         icon: "turret-disturb",
+        tag: "\\grt;",
+        category: "building",
     },
     {
         id: 3007,
@@ -1258,6 +1584,8 @@ export const items: Item[] = [
         grid: [2, 5, 9],
         name: "信标",
         icon: "turret-signal",
+        tag: "\\xht;",
+        category: "building",
     },
     {
         id: 3008,
@@ -1265,6 +1593,8 @@ export const items: Item[] = [
         grid: [2, 5, 10],
         name: "护盾发生器",
         icon: "turret-shield",
+        tag: "\\hdfsq;",
+        category: "building",
     },
     {
         id: 3009,
@@ -1272,6 +1602,8 @@ export const items: Item[] = [
         grid: [2, 5, 7],
         name: "战场分析基站",
         icon: "battle-base",
+        tag: "\\fxjz;",
+        category: "building",
     },
     {
         id: 3010,
@@ -1279,6 +1611,8 @@ export const items: Item[] = [
         grid: [2, 5, 6],
         name: "地面电浆炮",
         icon: "turret-plasma-ground",
+        tag: "\\djt;",
+        category: "building",
     },
     {
         id: 2401,
@@ -1286,6 +1620,8 @@ export const items: Item[] = [
         grid: [2, 4, 10],
         name: "全息信标",
         icon: "lighthouse",
+        tag: "\\qxxb;",
+        category: "building",
     },
     {
         id: 6001,
@@ -1293,6 +1629,8 @@ export const items: Item[] = [
         grid: [1, 8, 1],
         name: "电磁矩阵",
         icon: "t-matrix",
+        tag: "\\lant;",
+        category: "item",
         productive: true,
     },
     {
@@ -1301,6 +1639,8 @@ export const items: Item[] = [
         grid: [1, 8, 2],
         name: "能量矩阵",
         icon: "e-matrix",
+        tag: "\\hongt;",
+        category: "item",
         productive: true,
     },
     {
@@ -1309,6 +1649,8 @@ export const items: Item[] = [
         grid: [1, 8, 3],
         name: "结构矩阵",
         icon: "c-matrix",
+        tag: "\\huangt;",
+        category: "item",
         productive: true,
     },
     {
@@ -1317,6 +1659,8 @@ export const items: Item[] = [
         grid: [1, 8, 4],
         name: "信息矩阵",
         icon: "i-matrix",
+        tag: "\\zit;",
+        category: "item",
         productive: true,
     },
     {
@@ -1325,6 +1669,8 @@ export const items: Item[] = [
         grid: [1, 8, 5],
         name: "引力矩阵",
         icon: "g-matrix",
+        tag: "\\lvt;",
+        category: "item",
         productive: true,
     },
     {
@@ -1333,6 +1679,8 @@ export const items: Item[] = [
         grid: [1, 8, 6],
         name: "宇宙矩阵",
         icon: "u-matrix",
+        tag: "\\bait;",
+        category: "item",
         productive: true,
     },
 ];

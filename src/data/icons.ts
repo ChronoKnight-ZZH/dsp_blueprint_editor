@@ -1,6 +1,7 @@
 import { assetResolver } from "@lib/asset-resolver";
 import { itemsMap } from "./items";
 import { recipesMap } from "./recipes";
+import { veinsMap } from "./veins";
 
 /**
  * 图标 URL。
@@ -20,6 +21,10 @@ export async function techIconUrl(techId: number): Promise<string> {
 
 export async function signalIconUrl(signalId: number): Promise<string> {
     return assetResolver.signalIconUrl(signalId);
+}
+
+export async function veinIconUrl(name: string): Promise<string> {
+    return assetResolver.veinIconUrl(name);
 }
 
 /** 货物箭头贴图（inc-N）URL；贴图不存在时 reject */
@@ -44,6 +49,9 @@ export function techIconId(techId: number) {
 
 export function iconUrl(iconId: number) {
     if (iconId < 1000) return signalIconUrl(iconId);
+    // 矿脉使用 icons.tsv 的统一 ID 段（12001 起），必须先于物品段判断
+    if (iconId >= 12000 && iconId < 13000)
+        return veinIconUrl(veinsMap.get(iconId)!.icon);
     if (iconId < 20000) return itemRecipeIconUrl(itemsMap.get(iconId)!.icon);
     if (iconId < 40000)
         return itemRecipeIconUrl(recipesMap.get(iconId - 20000)!.icon!);

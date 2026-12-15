@@ -3,12 +3,14 @@ import { itemsMap } from "./items";
 
 /**
  * 配方数据表
- * 包含所有配方的详细信息，包括 ID、名称、耗时、输入物品、输出物品和网格大小
+ * 包含所有配方的详细信息，包括 ID、名称、纯图标码、分组、耗时、输入物品、输出物品和网格大小
  */
 export const recipes: Recipe[] = [
     {
         id: 1,
         name: "铁块",
+        tag: "\\tieb;",
+        category: "recipe",
         time: 60,
         from: [{ item: itemsMap.get(1001)!, count: 1 }],
         to: [{ item: itemsMap.get(1101)!, count: 1 }],
@@ -17,6 +19,8 @@ export const recipes: Recipe[] = [
     {
         id: 3,
         name: "铜块",
+        tag: "\\tongb;",
+        category: "recipe",
         time: 60,
         from: [{ item: itemsMap.get(1002)!, count: 1 }],
         to: [{ item: itemsMap.get(1104)!, count: 1 }],
@@ -25,6 +29,8 @@ export const recipes: Recipe[] = [
     {
         id: 59,
         name: "高纯硅块",
+        tag: "\\guib;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1003)!, count: 2 }],
         to: [{ item: itemsMap.get(1105)!, count: 1 }],
@@ -33,6 +39,8 @@ export const recipes: Recipe[] = [
     {
         id: 65,
         name: "钛块",
+        tag: "\\taib;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1004)!, count: 2 }],
         to: [{ item: itemsMap.get(1106)!, count: 1 }],
@@ -41,6 +49,8 @@ export const recipes: Recipe[] = [
     {
         id: 4,
         name: "石材",
+        tag: "\\shic;",
+        category: "recipe",
         time: 60,
         from: [{ item: itemsMap.get(1005)!, count: 1 }],
         to: [{ item: itemsMap.get(1108)!, count: 1 }],
@@ -49,6 +59,8 @@ export const recipes: Recipe[] = [
     {
         id: 17,
         name: "高能石墨",
+        tag: "\\gnsm;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1006)!, count: 2 }],
         to: [{ item: itemsMap.get(1109)!, count: 1 }],
@@ -57,6 +69,8 @@ export const recipes: Recipe[] = [
     {
         id: 16,
         name: "等离子精炼",
+        tag: "\\dlzjl;",
+        category: "recipe",
         time: 240,
         from: [{ item: itemsMap.get(1007)!, count: 2 }],
         to: [
@@ -69,6 +83,8 @@ export const recipes: Recipe[] = [
     {
         id: 31,
         name: "石墨烯",
+        tag: "\\smx;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1109)!, count: 3 },
@@ -80,6 +96,8 @@ export const recipes: Recipe[] = [
     {
         id: 23,
         name: "塑料",
+        tag: "\\sul;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1114)!, count: 2 },
@@ -91,6 +109,8 @@ export const recipes: Recipe[] = [
     {
         id: 106,
         name: "增产剂 Mk.I",
+        tag: "\\zcj1;",
+        category: "recipe",
         time: 30,
         from: [{ item: itemsMap.get(1006)!, count: 1 }],
         to: [{ item: itemsMap.get(1141)!, count: 1 }],
@@ -99,6 +119,8 @@ export const recipes: Recipe[] = [
     {
         id: 107,
         name: "增产剂 Mk.II",
+        tag: "\\zcj2;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1141)!, count: 2 },
@@ -110,6 +132,8 @@ export const recipes: Recipe[] = [
     {
         id: 108,
         name: "增产剂 Mk.III",
+        tag: "\\zcj3;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1142)!, count: 2 },
@@ -121,6 +145,8 @@ export const recipes: Recipe[] = [
     {
         id: 136,
         name: "机枪弹箱",
+        tag: "\\zd1;",
+        category: "recipe",
         time: 60,
         from: [{ item: itemsMap.get(1104)!, count: 3 }],
         to: [{ item: itemsMap.get(1601)!, count: 1 }],
@@ -129,6 +155,8 @@ export const recipes: Recipe[] = [
     {
         id: 144,
         name: "导弹组",
+        tag: "\\dd1;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1104)!, count: 6 },
@@ -142,6 +170,8 @@ export const recipes: Recipe[] = [
     {
         id: 2,
         name: "磁铁",
+        tag: "\\ctie;",
+        category: "recipe",
         time: 90,
         from: [{ item: itemsMap.get(1001)!, count: 1 }],
         to: [{ item: itemsMap.get(1102)!, count: 1 }],
@@ -150,6 +180,8 @@ export const recipes: Recipe[] = [
     {
         id: 6,
         name: "磁线圈",
+        tag: "\\cxq;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1102)!, count: 2 },
@@ -161,6 +193,8 @@ export const recipes: Recipe[] = [
     {
         id: 37,
         name: "晶格硅",
+        tag: "\\jgg;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1105)!, count: 1 }],
         to: [{ item: itemsMap.get(1113)!, count: 1 }],
@@ -169,6 +203,8 @@ export const recipes: Recipe[] = [
     {
         id: 66,
         name: "钛合金",
+        tag: "\\thj;",
+        category: "recipe",
         time: 720,
         from: [
             { item: itemsMap.get(1106)!, count: 4 },
@@ -181,6 +217,8 @@ export const recipes: Recipe[] = [
     {
         id: 57,
         name: "玻璃",
+        tag: "\\boli;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1005)!, count: 2 }],
         to: [{ item: itemsMap.get(1110)!, count: 1 }],
@@ -189,6 +227,8 @@ export const recipes: Recipe[] = [
     {
         id: 60,
         name: "金刚石",
+        tag: "\\jgs;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1109)!, count: 1 }],
         to: [{ item: itemsMap.get(1112)!, count: 1 }],
@@ -197,6 +237,8 @@ export const recipes: Recipe[] = [
     {
         id: 58,
         name: "X射线裂解",
+        tag: "\\xsxlj;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1114)!, count: 1 },
@@ -213,6 +255,8 @@ export const recipes: Recipe[] = [
     {
         id: 32,
         name: "石墨烯（高效）",
+        tag: "\\rsmx;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1011)!, count: 2 }],
         to: [
@@ -225,6 +269,8 @@ export const recipes: Recipe[] = [
     {
         id: 25,
         name: "有机晶体",
+        tag: "\\yjjt;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1115)!, count: 2 },
@@ -237,6 +283,8 @@ export const recipes: Recipe[] = [
     {
         id: 133,
         name: "燃烧单元",
+        tag: "\\rsdy;",
+        category: "recipe",
         time: 180,
         from: [{ item: itemsMap.get(1006)!, count: 3 }],
         to: [{ item: itemsMap.get(1128)!, count: 1 }],
@@ -245,6 +293,8 @@ export const recipes: Recipe[] = [
     {
         id: 134,
         name: "爆破单元",
+        tag: "\\bpdy;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1128)!, count: 2 },
@@ -257,6 +307,8 @@ export const recipes: Recipe[] = [
     {
         id: 135,
         name: "晶石爆破单元",
+        tag: "\\jsbpdy;",
+        category: "recipe",
         time: 1440,
         from: [
             { item: itemsMap.get(1129)!, count: 8 },
@@ -269,6 +321,8 @@ export const recipes: Recipe[] = [
     {
         id: 137,
         name: "钛化弹箱",
+        tag: "\\zd2;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1601)!, count: 1 },
@@ -280,6 +334,8 @@ export const recipes: Recipe[] = [
     {
         id: 145,
         name: "超音速导弹组",
+        tag: "\\dd2;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1609)!, count: 2 },
@@ -293,6 +349,8 @@ export const recipes: Recipe[] = [
     {
         id: 63,
         name: "钢材",
+        tag: "\\gangc;",
+        category: "recipe",
         time: 180,
         from: [{ item: itemsMap.get(1101)!, count: 3 }],
         to: [{ item: itemsMap.get(1103)!, count: 1 }],
@@ -301,6 +359,8 @@ export const recipes: Recipe[] = [
     {
         id: 97,
         name: "电动机",
+        tag: "\\hmd;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 2 },
@@ -313,6 +373,8 @@ export const recipes: Recipe[] = [
     {
         id: 62,
         name: "晶格硅（高效）",
+        tag: "\\rjgg;",
+        category: "recipe",
         time: 90,
         from: [{ item: itemsMap.get(1013)!, count: 1 }],
         to: [{ item: itemsMap.get(1113)!, count: 2 }],
@@ -322,6 +384,8 @@ export const recipes: Recipe[] = [
     {
         id: 30,
         name: "钛化玻璃",
+        tag: "\\thbl;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(1110)!, count: 2 },
@@ -334,6 +398,8 @@ export const recipes: Recipe[] = [
     {
         id: 11,
         name: "棱镜",
+        tag: "\\lj;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1110)!, count: 3 }],
         to: [{ item: itemsMap.get(1111)!, count: 2 }],
@@ -342,6 +408,8 @@ export const recipes: Recipe[] = [
     {
         id: 61,
         name: "金刚石（高效）",
+        tag: "\\rjgs;",
+        category: "recipe",
         time: 90,
         from: [{ item: itemsMap.get(1012)!, count: 1 }],
         to: [{ item: itemsMap.get(1112)!, count: 2 }],
@@ -351,6 +419,8 @@ export const recipes: Recipe[] = [
     {
         id: 121,
         name: "重整精炼",
+        tag: "\\czjl;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1114)!, count: 2 },
@@ -365,6 +435,8 @@ export const recipes: Recipe[] = [
     {
         id: 26,
         name: "钛晶石",
+        tag: "\\taijs;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1117)!, count: 1 },
@@ -376,6 +448,8 @@ export const recipes: Recipe[] = [
     {
         id: 54,
         name: "有机晶体（原始）",
+        tag: "\\ryjjt;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1030)!, count: 20 },
@@ -389,6 +463,8 @@ export const recipes: Recipe[] = [
     {
         id: 105,
         name: "动力引擎",
+        tag: "\\dlyq;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1202)!, count: 1 },
@@ -400,6 +476,8 @@ export const recipes: Recipe[] = [
     {
         id: 20,
         name: "推进器",
+        tag: "\\tjq;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1103)!, count: 2 },
@@ -411,6 +489,8 @@ export const recipes: Recipe[] = [
     {
         id: 21,
         name: "加力推进器",
+        tag: "\\jltjq;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1107)!, count: 5 },
@@ -422,6 +502,8 @@ export const recipes: Recipe[] = [
     {
         id: 138,
         name: "超合金弹箱",
+        tag: "\\zd3;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1602)!, count: 1 },
@@ -433,6 +515,8 @@ export const recipes: Recipe[] = [
     {
         id: 146,
         name: "引力导弹组",
+        tag: "\\dd3;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1610)!, count: 3 },
@@ -445,6 +529,8 @@ export const recipes: Recipe[] = [
     {
         id: 5,
         name: "齿轮",
+        tag: "\\chil;",
+        category: "recipe",
         time: 60,
         from: [{ item: itemsMap.get(1101)!, count: 1 }],
         to: [{ item: itemsMap.get(1201)!, count: 1 }],
@@ -453,6 +539,8 @@ export const recipes: Recipe[] = [
     {
         id: 98,
         name: "电磁涡轮",
+        tag: "\\lvmd;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1203)!, count: 2 },
@@ -464,6 +552,8 @@ export const recipes: Recipe[] = [
     {
         id: 34,
         name: "硅石",
+        tag: "\\guik;",
+        category: "recipe",
         time: 600,
         from: [{ item: itemsMap.get(1005)!, count: 10 }],
         to: [{ item: itemsMap.get(1003)!, count: 1 }],
@@ -472,6 +562,8 @@ export const recipes: Recipe[] = [
     {
         id: 50,
         name: "电路板",
+        tag: "\\dlb;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1101)!, count: 2 },
@@ -483,6 +575,8 @@ export const recipes: Recipe[] = [
     {
         id: 28,
         name: "卡西米尔晶体",
+        tag: "\\kxme;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1118)!, count: 1 },
@@ -495,6 +589,8 @@ export const recipes: Recipe[] = [
     {
         id: 99,
         name: "粒子容器",
+        tag: "\\lzrq;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1204)!, count: 2 },
@@ -507,6 +603,8 @@ export const recipes: Recipe[] = [
     {
         id: 115,
         name: "重氢分馏",
+        tag: "\\rzqfl;",
+        category: "recipe",
         time: 1,
         from: [{ item: itemsMap.get(1120)!, count: 100 }],
         to: [{ item: itemsMap.get(1121)!, count: 1 }],
@@ -516,6 +614,8 @@ export const recipes: Recipe[] = [
     {
         id: 33,
         name: "碳纳米管",
+        tag: "\\tnmg;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1123)!, count: 3 },
@@ -527,6 +627,8 @@ export const recipes: Recipe[] = [
     {
         id: 35,
         name: "碳纳米管（高效）",
+        tag: "\\rtnmg;",
+        category: "recipe",
         time: 240,
         from: [{ item: itemsMap.get(1015)!, count: 6 }],
         to: [{ item: itemsMap.get(1124)!, count: 2 }],
@@ -536,6 +638,8 @@ export const recipes: Recipe[] = [
     {
         id: 123,
         name: "配送运输机",
+        tag: "\\psysj;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 2 },
@@ -548,6 +652,8 @@ export const recipes: Recipe[] = [
     {
         id: 94,
         name: "物流运输机",
+        tag: "\\wlysj;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1101)!, count: 5 },
@@ -560,6 +666,8 @@ export const recipes: Recipe[] = [
     {
         id: 96,
         name: "星际物流运输船",
+        tag: "\\wlysc;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1107)!, count: 10 },
@@ -572,6 +680,8 @@ export const recipes: Recipe[] = [
     {
         id: 142,
         name: "等离子胶囊",
+        tag: "\\dlzjn;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1123)!, count: 1 },
@@ -584,6 +694,8 @@ export const recipes: Recipe[] = [
     {
         id: 139,
         name: "炮弹组",
+        tag: "\\pdz1;",
+        category: "recipe",
         time: 90,
         from: [
             { item: itemsMap.get(1104)!, count: 9 },
@@ -595,6 +707,8 @@ export const recipes: Recipe[] = [
     {
         id: 12,
         name: "电浆激发器",
+        tag: "\\djjfq;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1202)!, count: 4 },
@@ -606,6 +720,8 @@ export const recipes: Recipe[] = [
     {
         id: 103,
         name: "超级磁场环",
+        tag: "\\lanmd;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1204)!, count: 2 },
@@ -618,6 +734,8 @@ export const recipes: Recipe[] = [
     {
         id: 36,
         name: "粒子宽带",
+        tag: "\\lzkd;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1124)!, count: 2 },
@@ -630,6 +748,8 @@ export const recipes: Recipe[] = [
     {
         id: 51,
         name: "处理器",
+        tag: "\\clq;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1301)!, count: 2 },
@@ -641,6 +761,8 @@ export const recipes: Recipe[] = [
     {
         id: 29,
         name: "卡西米尔晶体（高效）",
+        tag: "\\rkxme;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1014)!, count: 8 },
@@ -654,6 +776,8 @@ export const recipes: Recipe[] = [
     {
         id: 100,
         name: "粒子容器（高效）",
+        tag: "\\rlzrq;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1016)!, count: 10 },
@@ -666,6 +790,8 @@ export const recipes: Recipe[] = [
     {
         id: 40,
         name: "重氢",
+        tag: "\\zqing;",
+        category: "recipe",
         time: 150,
         from: [{ item: itemsMap.get(1120)!, count: 10 }],
         to: [{ item: itemsMap.get(1121)!, count: 5 }],
@@ -675,6 +801,8 @@ export const recipes: Recipe[] = [
     {
         id: 24,
         name: "硫酸",
+        tag: "\\lsuan;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1114)!, count: 6 },
@@ -687,6 +815,8 @@ export const recipes: Recipe[] = [
     {
         id: 70,
         name: "太阳帆",
+        tag: "\\tyf;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1123)!, count: 1 },
@@ -698,6 +828,8 @@ export const recipes: Recipe[] = [
     {
         id: 80,
         name: "框架材料",
+        tag: "\\kjcl;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1124)!, count: 4 },
@@ -710,6 +842,8 @@ export const recipes: Recipe[] = [
     {
         id: 81,
         name: "戴森球组件",
+        tag: "\\dsqzj;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1125)!, count: 3 },
@@ -722,6 +856,8 @@ export const recipes: Recipe[] = [
     {
         id: 83,
         name: "小型运载火箭",
+        tag: "\\yzhj;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1502)!, count: 2 },
@@ -734,6 +870,8 @@ export const recipes: Recipe[] = [
     {
         id: 143,
         name: "反物质胶囊",
+        tag: "\\fwzjn;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1607)!, count: 1 },
@@ -747,6 +885,8 @@ export const recipes: Recipe[] = [
     {
         id: 140,
         name: "高爆炮弹组",
+        tag: "\\pdz2;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1604)!, count: 1 },
@@ -759,6 +899,8 @@ export const recipes: Recipe[] = [
     {
         id: 68,
         name: "光子合并器",
+        tag: "\\gzhbq;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1111)!, count: 2 },
@@ -770,6 +912,8 @@ export const recipes: Recipe[] = [
     {
         id: 69,
         name: "光子合并器（高效）",
+        tag: "\\rgzhbq;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1014)!, count: 1 },
@@ -782,6 +926,8 @@ export const recipes: Recipe[] = [
     {
         id: 53,
         name: "微晶元件",
+        tag: "\\wjyj;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1105)!, count: 2 },
@@ -793,6 +939,8 @@ export const recipes: Recipe[] = [
     {
         id: 52,
         name: "量子芯片",
+        tag: "\\lzxp;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1303)!, count: 2 },
@@ -804,6 +952,8 @@ export const recipes: Recipe[] = [
     {
         id: 101,
         name: "引力透镜",
+        tag: "\\yltj;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1112)!, count: 4 },
@@ -815,6 +965,8 @@ export const recipes: Recipe[] = [
     {
         id: 162,
         name: "黑雾引力透镜",
+        tag: "\\hyltj;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1209)!, count: 1 },
@@ -826,6 +978,8 @@ export const recipes: Recipe[] = [
     {
         id: 38,
         name: "位面过滤器",
+        tag: "\\wmglq;",
+        category: "recipe",
         time: 720,
         from: [
             { item: itemsMap.get(1126)!, count: 1 },
@@ -837,6 +991,8 @@ export const recipes: Recipe[] = [
     {
         id: 42,
         name: "湮灭约束球",
+        tag: "\\ymysq;",
+        category: "recipe",
         time: 1200,
         from: [
             { item: itemsMap.get(1206)!, count: 1 },
@@ -848,6 +1004,8 @@ export const recipes: Recipe[] = [
     {
         id: 19,
         name: "氢燃料棒",
+        tag: "\\tqrlb;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1106)!, count: 1 },
@@ -859,6 +1017,8 @@ export const recipes: Recipe[] = [
     {
         id: 41,
         name: "氘核燃料棒",
+        tag: "\\lvb;",
+        category: "recipe",
         time: 720,
         from: [
             { item: itemsMap.get(1107)!, count: 1 },
@@ -871,6 +1031,8 @@ export const recipes: Recipe[] = [
     {
         id: 44,
         name: "反物质燃料棒",
+        tag: "\\heib;",
+        category: "recipe",
         time: 1440,
         from: [
             { item: itemsMap.get(1122)!, count: 12 },
@@ -885,6 +1047,8 @@ export const recipes: Recipe[] = [
     {
         id: 156,
         name: "奇异湮灭燃料棒",
+        tag: "\\huangb;",
+        category: "recipe",
         time: 1920,
         from: [
             { item: itemsMap.get(1803)!, count: 8 },
@@ -898,6 +1062,8 @@ export const recipes: Recipe[] = [
     {
         id: 158,
         name: "电磁干扰胶囊",
+        tag: "\\grjn1;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1204)!, count: 1 },
@@ -910,6 +1076,8 @@ export const recipes: Recipe[] = [
     {
         id: 141,
         name: "晶石炮弹组",
+        tag: "\\pdz3;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1605)!, count: 1 },
@@ -922,6 +1090,8 @@ export const recipes: Recipe[] = [
     {
         id: 147,
         name: "地面战斗机-E型",
+        tag: "\\zdj0;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 3 },
@@ -935,6 +1105,8 @@ export const recipes: Recipe[] = [
     {
         id: 148,
         name: "地面战斗机-A型",
+        tag: "\\tzdja;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(5101)!, count: 1 },
@@ -948,6 +1120,8 @@ export const recipes: Recipe[] = [
     {
         id: 149,
         name: "地面战斗机-F型",
+        tag: "\\tzdjf;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(5101)!, count: 1 },
@@ -961,6 +1135,8 @@ export const recipes: Recipe[] = [
     {
         id: 150,
         name: "太空战斗机-A型",
+        tag: "\\thwj;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(1107)!, count: 5 },
@@ -974,6 +1150,8 @@ export const recipes: Recipe[] = [
     {
         id: 151,
         name: "太空战斗机-F型",
+        tag: "\\tqzj;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1125)!, count: 20 },
@@ -987,6 +1165,8 @@ export const recipes: Recipe[] = [
     {
         id: 104,
         name: "奇异物质",
+        tag: "\\qywz;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1206)!, count: 2 },
@@ -999,6 +1179,8 @@ export const recipes: Recipe[] = [
     {
         id: 78,
         name: "空间翘曲器",
+        tag: "\\qqq;",
+        category: "recipe",
         time: 600,
         from: [{ item: itemsMap.get(1209)!, count: 1 }],
         to: [{ item: itemsMap.get(1210)!, count: 1 }],
@@ -1007,6 +1189,8 @@ export const recipes: Recipe[] = [
     {
         id: 79,
         name: "空间翘曲器（高级）",
+        tag: "\\rqqq;",
+        category: "recipe",
         time: 600,
         from: [{ item: itemsMap.get(6005)!, count: 1 }],
         to: [{ item: itemsMap.get(1210)!, count: 8 }],
@@ -1016,6 +1200,8 @@ export const recipes: Recipe[] = [
     {
         id: 74,
         name: "光子物质化",
+        tag: "\\zncc;",
+        category: "recipe",
         time: 120,
         from: [{ item: itemsMap.get(1208)!, count: 2 }],
         to: [
@@ -1029,6 +1215,8 @@ export const recipes: Recipe[] = [
     {
         id: 159,
         name: "电磁压制胶囊",
+        tag: "\\grjn2;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1612)!, count: 2 },
@@ -1041,6 +1229,8 @@ export const recipes: Recipe[] = [
     {
         id: 112,
         name: "地基",
+        tag: "\\diji;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1108)!, count: 3 },
@@ -1052,6 +1242,8 @@ export const recipes: Recipe[] = [
     {
         id: 9,
         name: "电磁矩阵",
+        tag: "\\lant;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1202)!, count: 1 },
@@ -1063,6 +1255,8 @@ export const recipes: Recipe[] = [
     {
         id: 18,
         name: "能量矩阵",
+        tag: "\\hongt;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1109)!, count: 2 },
@@ -1074,6 +1268,8 @@ export const recipes: Recipe[] = [
     {
         id: 27,
         name: "结构矩阵",
+        tag: "\\huangt;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1112)!, count: 1 },
@@ -1085,6 +1281,8 @@ export const recipes: Recipe[] = [
     {
         id: 55,
         name: "信息矩阵",
+        tag: "\\zit;",
+        category: "recipe",
         time: 600,
         from: [
             { item: itemsMap.get(1303)!, count: 2 },
@@ -1096,6 +1294,8 @@ export const recipes: Recipe[] = [
     {
         id: 102,
         name: "引力矩阵",
+        tag: "\\lvt;",
+        category: "recipe",
         time: 1440,
         from: [
             { item: itemsMap.get(1209)!, count: 1 },
@@ -1107,6 +1307,8 @@ export const recipes: Recipe[] = [
     {
         id: 75,
         name: "宇宙矩阵",
+        tag: "\\bait;",
+        category: "recipe",
         time: 900,
         from: [
             { item: itemsMap.get(6001)!, count: 1 },
@@ -1122,6 +1324,8 @@ export const recipes: Recipe[] = [
     {
         id: 8,
         name: "电力感应塔",
+        tag: "\\dlgyt;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1101)!, count: 2 },
@@ -1133,6 +1337,8 @@ export const recipes: Recipe[] = [
     {
         id: 13,
         name: "无线输电塔",
+        tag: "\\wxsdt;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(2201)!, count: 1 },
@@ -1144,6 +1350,8 @@ export const recipes: Recipe[] = [
     {
         id: 73,
         name: "卫星配电站",
+        tag: "\\wxpdz;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(2202)!, count: 1 },
@@ -1156,6 +1364,8 @@ export const recipes: Recipe[] = [
     {
         id: 7,
         name: "风力涡轮机",
+        tag: "\\flwlj;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1101)!, count: 6 },
@@ -1168,6 +1378,8 @@ export const recipes: Recipe[] = [
     {
         id: 64,
         name: "火力发电厂",
+        tag: "\\hlfdc;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(1101)!, count: 10 },
@@ -1181,6 +1393,8 @@ export const recipes: Recipe[] = [
     {
         id: 67,
         name: "太阳能板",
+        tag: "\\tynb;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1104)!, count: 10 },
@@ -1193,6 +1407,8 @@ export const recipes: Recipe[] = [
     {
         id: 76,
         name: "蓄电器",
+        tag: "\\xdq;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1101)!, count: 6 },
@@ -1205,6 +1421,8 @@ export const recipes: Recipe[] = [
     {
         id: 118,
         name: "地热发电站",
+        tag: "\\dire;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1103)!, count: 15 },
@@ -1218,6 +1436,8 @@ export const recipes: Recipe[] = [
     {
         id: 113,
         name: "微型聚变发电站",
+        tag: "\\jbfdz;",
+        category: "recipe",
         time: 600,
         from: [
             { item: itemsMap.get(1107)!, count: 12 },
@@ -1231,6 +1451,8 @@ export const recipes: Recipe[] = [
     {
         id: 77,
         name: "能量枢纽",
+        tag: "\\nlsn;",
+        category: "recipe",
         time: 900,
         from: [
             { item: itemsMap.get(1107)!, count: 40 },
@@ -1244,6 +1466,8 @@ export const recipes: Recipe[] = [
     {
         id: 72,
         name: "射线接收站",
+        tag: "\\sxjsz;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1103)!, count: 20 },
@@ -1258,6 +1482,8 @@ export const recipes: Recipe[] = [
     {
         id: 43,
         name: "人造恒星",
+        tag: "\\xty;",
+        category: "recipe",
         time: 1800,
         from: [
             { item: itemsMap.get(1107)!, count: 20 },
@@ -1271,6 +1497,8 @@ export const recipes: Recipe[] = [
     {
         id: 84,
         name: "低速传送带",
+        tag: "\\csd1;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1101)!, count: 2 },
@@ -1282,6 +1510,8 @@ export const recipes: Recipe[] = [
     {
         id: 89,
         name: "高速传送带",
+        tag: "\\csd2;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(2001)!, count: 3 },
@@ -1293,6 +1523,8 @@ export const recipes: Recipe[] = [
     {
         id: 92,
         name: "极速传送带",
+        tag: "\\csd3;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(2002)!, count: 3 },
@@ -1305,6 +1537,8 @@ export const recipes: Recipe[] = [
     {
         id: 87,
         name: "四向分流器",
+        tag: "\\sxflq;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 3 },
@@ -1317,6 +1551,8 @@ export const recipes: Recipe[] = [
     {
         id: 120,
         name: "自动集装机",
+        tag: "\\zdjzj;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1103)!, count: 3 },
@@ -1330,6 +1566,8 @@ export const recipes: Recipe[] = [
     {
         id: 117,
         name: "流速器",
+        tag: "\\lsj;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 3 },
@@ -1343,6 +1581,8 @@ export const recipes: Recipe[] = [
     {
         id: 109,
         name: "喷涂机",
+        tag: "\\ptj;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1103)!, count: 4 },
@@ -1356,6 +1596,8 @@ export const recipes: Recipe[] = [
     {
         id: 86,
         name: "小型储物仓",
+        tag: "\\cwc1;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 4 },
@@ -1367,6 +1609,8 @@ export const recipes: Recipe[] = [
     {
         id: 91,
         name: "大型储物仓",
+        tag: "\\cwc2;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1103)!, count: 8 },
@@ -1378,6 +1622,8 @@ export const recipes: Recipe[] = [
     {
         id: 114,
         name: "储液罐",
+        tag: "\\cyg;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 8 },
@@ -1390,6 +1636,8 @@ export const recipes: Recipe[] = [
     {
         id: 122,
         name: "物流配送器",
+        tag: "\\wlpsq;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1101)!, count: 8 },
@@ -1402,6 +1650,8 @@ export const recipes: Recipe[] = [
     {
         id: 93,
         name: "物流运输站",
+        tag: "\\wlysz1;",
+        category: "recipe",
         time: 1200,
         from: [
             { item: itemsMap.get(1103)!, count: 40 },
@@ -1415,6 +1665,8 @@ export const recipes: Recipe[] = [
     {
         id: 95,
         name: "星际物流运输站",
+        tag: "\\wlysz2;",
+        category: "recipe",
         time: 1800,
         from: [
             { item: itemsMap.get(2103)!, count: 1 },
@@ -1427,6 +1679,8 @@ export const recipes: Recipe[] = [
     {
         id: 111,
         name: "轨道采集器",
+        tag: "\\gdcjq;",
+        category: "recipe",
         time: 1800,
         from: [
             { item: itemsMap.get(2104)!, count: 1 },
@@ -1440,6 +1694,8 @@ export const recipes: Recipe[] = [
     {
         id: 85,
         name: "低速分拣器",
+        tag: "\\fjq1;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(1101)!, count: 1 },
@@ -1451,6 +1707,8 @@ export const recipes: Recipe[] = [
     {
         id: 88,
         name: "高速分拣器",
+        tag: "\\fjq2;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(2011)!, count: 2 },
@@ -1462,6 +1720,8 @@ export const recipes: Recipe[] = [
     {
         id: 90,
         name: "极速分拣器",
+        tag: "\\fjq3;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(2012)!, count: 2 },
@@ -1473,6 +1733,8 @@ export const recipes: Recipe[] = [
     {
         id: 160,
         name: "集装分拣器",
+        tag: "\\fjq4;",
+        category: "recipe",
         time: 60,
         from: [
             { item: itemsMap.get(2013)!, count: 2 },
@@ -1485,6 +1747,8 @@ export const recipes: Recipe[] = [
     {
         id: 48,
         name: "采矿机",
+        tag: "\\ckj1;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1101)!, count: 4 },
@@ -1498,6 +1762,8 @@ export const recipes: Recipe[] = [
     {
         id: 119,
         name: "大型采矿机",
+        tag: "\\ckj2;",
+        category: "recipe",
         time: 1200,
         from: [
             { item: itemsMap.get(1107)!, count: 20 },
@@ -1512,6 +1778,8 @@ export const recipes: Recipe[] = [
     {
         id: 49,
         name: "抽水站",
+        tag: "\\csz;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1101)!, count: 8 },
@@ -1525,6 +1793,8 @@ export const recipes: Recipe[] = [
     {
         id: 14,
         name: "原油萃取站",
+        tag: "\\yycqz;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1103)!, count: 12 },
@@ -1538,6 +1808,8 @@ export const recipes: Recipe[] = [
     {
         id: 15,
         name: "原油精炼厂",
+        tag: "\\yyjlc;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1103)!, count: 10 },
@@ -1551,6 +1823,8 @@ export const recipes: Recipe[] = [
     {
         id: 110,
         name: "分馏塔",
+        tag: "\\flt;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1103)!, count: 8 },
@@ -1564,6 +1838,8 @@ export const recipes: Recipe[] = [
     {
         id: 22,
         name: "化工厂",
+        tag: "\\hgc1;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(1103)!, count: 8 },
@@ -1577,6 +1853,8 @@ export const recipes: Recipe[] = [
     {
         id: 124,
         name: "化工厂 Mk.II",
+        tag: "\\hgc2;",
+        category: "recipe",
         time: 600,
         from: [
             { item: itemsMap.get(2309)!, count: 1 },
@@ -1590,6 +1868,8 @@ export const recipes: Recipe[] = [
     {
         id: 39,
         name: "微型粒子对撞机",
+        tag: "\\lzdzj;",
+        category: "recipe",
         time: 900,
         from: [
             { item: itemsMap.get(1107)!, count: 20 },
@@ -1604,6 +1884,8 @@ export const recipes: Recipe[] = [
     {
         id: 56,
         name: "电弧熔炉",
+        tag: "\\rongl1;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1101)!, count: 4 },
@@ -1617,6 +1899,8 @@ export const recipes: Recipe[] = [
     {
         id: 116,
         name: "位面熔炉",
+        tag: "\\rongl2;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(2302)!, count: 1 },
@@ -1630,6 +1914,8 @@ export const recipes: Recipe[] = [
     {
         id: 155,
         name: "熔炉 Mk.III",
+        tag: "\\rongl3;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(2315)!, count: 1 },
@@ -1643,6 +1929,8 @@ export const recipes: Recipe[] = [
     {
         id: 45,
         name: "制造台 Mk.I",
+        tag: "\\zzt1;",
+        category: "recipe",
         time: 120,
         from: [
             { item: itemsMap.get(1101)!, count: 4 },
@@ -1655,6 +1943,8 @@ export const recipes: Recipe[] = [
     {
         id: 46,
         name: "制造台 Mk.II",
+        tag: "\\zzt2;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(2303)!, count: 1 },
@@ -1667,6 +1957,8 @@ export const recipes: Recipe[] = [
     {
         id: 47,
         name: "制造台 Mk.III",
+        tag: "\\zzt3;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(2304)!, count: 1 },
@@ -1679,6 +1971,8 @@ export const recipes: Recipe[] = [
     {
         id: 154,
         name: "制造台 Mk.IV",
+        tag: "\\zzt4;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(2305)!, count: 1 },
@@ -1692,6 +1986,8 @@ export const recipes: Recipe[] = [
     {
         id: 10,
         name: "矩阵研究站",
+        tag: "\\jzyjz1;",
+        category: "recipe",
         time: 180,
         from: [
             { item: itemsMap.get(1101)!, count: 8 },
@@ -1705,6 +2001,8 @@ export const recipes: Recipe[] = [
     {
         id: 153,
         name: "矩阵研究站 Mk.II",
+        tag: "\\jzyjz2;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(2901)!, count: 1 },
@@ -1718,6 +2016,8 @@ export const recipes: Recipe[] = [
     {
         id: 71,
         name: "电磁轨道弹射器",
+        tag: "\\gdtsq;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1103)!, count: 20 },
@@ -1731,6 +2031,8 @@ export const recipes: Recipe[] = [
     {
         id: 82,
         name: "垂直发射井",
+        tag: "\\czfsj;",
+        category: "recipe",
         time: 1800,
         from: [
             { item: itemsMap.get(1107)!, count: 80 },
@@ -1744,6 +2046,8 @@ export const recipes: Recipe[] = [
     {
         id: 125,
         name: "高斯机枪塔",
+        tag: "\\jqt;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1101)!, count: 8 },
@@ -1757,6 +2061,8 @@ export const recipes: Recipe[] = [
     {
         id: 129,
         name: "导弹防御塔",
+        tag: "\\ddt;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1103)!, count: 8 },
@@ -1770,6 +2076,8 @@ export const recipes: Recipe[] = [
     {
         id: 127,
         name: "聚爆加农炮",
+        tag: "\\jnp;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(1103)!, count: 10 },
@@ -1783,6 +2091,8 @@ export const recipes: Recipe[] = [
     {
         id: 126,
         name: "高频激光塔",
+        tag: "\\jgt;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1103)!, count: 9 },
@@ -1796,6 +2106,8 @@ export const recipes: Recipe[] = [
     {
         id: 128,
         name: "磁化电浆炮",
+        tag: "\\djp;",
+        category: "recipe",
         time: 600,
         from: [
             { item: itemsMap.get(1107)!, count: 20 },
@@ -1810,6 +2122,8 @@ export const recipes: Recipe[] = [
     {
         id: 157,
         name: "地面电浆炮",
+        tag: "\\djp2;",
+        category: "recipe",
         time: 480,
         from: [
             { item: itemsMap.get(1103)!, count: 15 },
@@ -1823,6 +2137,8 @@ export const recipes: Recipe[] = [
     {
         id: 152,
         name: "战场分析基站",
+        tag: "\\fxjz;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(1103)!, count: 12 },
@@ -1836,6 +2152,8 @@ export const recipes: Recipe[] = [
     {
         id: 130,
         name: "干扰塔",
+        tag: "\\grt;",
+        category: "recipe",
         time: 300,
         from: [
             { item: itemsMap.get(1104)!, count: 12 },
@@ -1849,6 +2167,8 @@ export const recipes: Recipe[] = [
     {
         id: 131,
         name: "信标",
+        tag: "\\xht;",
+        category: "recipe",
         time: 360,
         from: [
             { item: itemsMap.get(2202)!, count: 2 },
@@ -1861,6 +2181,8 @@ export const recipes: Recipe[] = [
     {
         id: 132,
         name: "护盾发生器",
+        tag: "\\hdfsq;",
+        category: "recipe",
         time: 600,
         from: [
             { item: itemsMap.get(1103)!, count: 20 },
@@ -1874,6 +2196,8 @@ export const recipes: Recipe[] = [
     {
         id: 161,
         name: "全息信标",
+        tag: "\\qxxb;",
+        category: "recipe",
         time: 240,
         from: [
             { item: itemsMap.get(1101)!, count: 3 },
