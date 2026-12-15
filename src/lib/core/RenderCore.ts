@@ -44,6 +44,21 @@ import {
 import { createPlanetScene } from "@/planet/planetScene";
 import type { PlanetSceneParts } from "@/planet/planetScene";
 import { buildBuildings, applyRenderDelta } from "./buildBuildings";
+import { createPlanetRenderPass } from "@/planet/planetRenderPass";
+import { GAME_ATMOSPHERE_MANIFEST } from "@/planet/gameManifest";
+import type {
+    PlanetRenderPass,
+    PlanetPassRenderer,
+} from "@/planet/planetRenderPass";
+import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
+import type { PlanetSurfaceHandle } from "@/planet/planetSurface";
+import {
+    configureRendererShadow,
+    markShadowDirty,
+    meanSurfaceDirectionFromMatrices,
+    shadowBoundsFromSelectBoxes,
+} from "@/planet/planetLighting";
+import type { ShadowCapableRenderer } from "@/planet/planetLighting";
 import { buildBVH } from "./buildBVH";
 import { cachedFindPos, cachedTransforms } from "./sceneCache";
 import { AllBuildings } from "./AllBuildings";
@@ -58,7 +73,9 @@ import type {
 } from "../preview/types";
 
 /** 渲染器最小接口：真实 `WebGLRenderer` 结构上满足，单测可注入 stub */
-export interface WebGLRendererLike extends TextureSink {
+export interface WebGLRendererLike
+    extends TextureSink,
+        ShadowCapableRenderer {
     domElement: HTMLCanvasElement;
     capabilities: { getMaxAnisotropy(): number };
     setPixelRatio(value: number): void;
@@ -86,6 +103,11 @@ export interface RenderCoreOptions {
     keyboardTarget?: HTMLElement | null;
     autoResize?: boolean;
     pixelRatio?: number;
+    /**
+     * 星球地表贴图 URL；省略时用内置 `texture-3522.png`，`null` = 纯色地表。
+     * 传 CDN / 本地自定义图片即可在不重新构建的情况下换地表。
+     */
+    planetSurfaceUrl?: string | null;
     /** 测试注入：jsdom 无 WebGL */
     createRenderer?: (canvas: HTMLCanvasElement) => WebGLRendererLike;
     /**
@@ -180,8 +202,14 @@ export class RenderCore {
     /** 相机内部字段；对外经 `get camera()` 暴露（同名会触发 duplicate identifier） */
     private readonly _camera: PerspectiveCamera;
     private readonly renderer: WebGLRendererLike;
+    /** 统一屏幕管线：场景 → 线性 RT → 全屏 Pass（为大气提供深度） */
+    private readonly renderPass: PlanetRenderPass;
     private readonly controls: PlanetMapControls;
+    /** 大气 Pass 的观察中心（球心局部空间）：逐帧跟随 controls.anchor。 */
+    private readonly atmosphereFocus = new Vector3(0, 0, 1);
     private readonly planet: PlanetSceneParts;
+    /** 地表贴图句柄（异步加载；dispose 时撤下 map 并释放纹理） */
+    private readonly planetSurface: PlanetSurfaceHandle;
     /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
     private readonly sky: SkyGradient;
     private readonly iconTexture: IconTexture;
@@ -278,12 +306,25 @@ export class RenderCore {
             options.createRenderer !== undefined
                 ? options.createRenderer(canvas)
                 : (new WebGLRenderer({
-                      antialias: true,
+                      // MSAA 在 planetRenderPass 的 RT 里完成，画布只画全屏四边形
+                      antialias: false,
                       canvas,
                   }) as unknown as WebGLRendererLike);
         this.renderer.setPixelRatio(this.pixelRatio);
         // 生产期关闭逐 program 自检（同步屏障），与编辑器保持同一套配置
         configureRenderer(this.renderer);
+        // 固定太阳的阴影贴图：两条渲染路径（编辑器 / 库）共用同一套开关。
+        configureRendererShadow(this.renderer);
+        // 统一屏幕管线：真实 renderer 结构上满足 PlanetPassRenderer。
+        // 大气材质参数直接取游戏 manifest（src/data/manifest.json）。
+        this.renderPass = createPlanetRenderPass(
+            this.renderer as unknown as PlanetPassRenderer,
+            {
+                planetRadius: PLANET_RADIUS,
+                localPosition: this.atmosphereFocus,
+                atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
+            }
+        );
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
         // 才有按本机 GPU 能力配置好的转码器（见 src/models/ktx2.ts）。
         setKtx2Renderer(this.renderer);
@@ -292,6 +333,11 @@ export class RenderCore {
         this.scene = new Scene();
         this.planet = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
         this.scene.add(this.planet.root);
+        // 地表贴图：默认内置资源，可通过 `planetSurfaceUrl` 覆盖（null = 纯色）
+        this.planetSurface = applyPlanetSurfaceTexture(
+            this.planet.sphereMaterial,
+            { url: options.planetSurfaceUrl }
+        );
         // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
         this.sky = createSkyGradient({ planetRadius: PLANET_RADIUS });
         this.scene.add(this.sky.mesh);
@@ -493,6 +539,11 @@ export class RenderCore {
             transforms,
             unknownModelIndexes: bvhResult.unknownModelIndexes,
         };
+        // 删除建筑同样改变阴影范围与投影集合
+        this.planet.setShadowBounds(
+            shadowBoundsFromSelectBoxes(bvhResult.bvh.boxes, PLANET_RADIUS)
+        );
+        markShadowDirty(this.renderer);
         this.callbacks.onRebuild?.({
             reason: "data",
             buildingCount: data.buildings.length,
@@ -537,6 +588,9 @@ export class RenderCore {
         }
         this.data = null;
         this.clearSelection();
+        // 正式场景被清空、预览层又不投影：必须重画 shadow map，否则星球上会
+        // 残留已删除建筑的影子（按需更新模式下不会自动刷新）。
+        markShadowDirty(this.renderer);
     }
 
     /**
@@ -616,6 +670,12 @@ export class RenderCore {
                 reapplyMaterials: false,
             });
             const bvhResult = buildBVH(transforms, data.buildings);
+
+            // 对齐提交等价于“换蓝图”：太阳方向与阴影范围都按对齐后的矩阵确定
+            this.planet.setSunDirection(
+                meanSurfaceDirectionFromMatrices(bvhResult.bvh.boxes),
+                shadowBoundsFromSelectBoxes(bvhResult.bvh.boxes, PLANET_RADIUS)
+            );
 
             this.data = data;
             this.replaceBundle({
@@ -708,7 +768,8 @@ export class RenderCore {
         this.sky.mesh.visible = this.skyEnabled;
         this.scene.background = new Color(this.theme.sceneBackground);
         this.planet.sphereMaterial.color.setHex(this.theme.planet);
-        this.planet.gridMaterial.color.setHex(this.theme.grid);
+        // 网格是单 Mesh 着色器：主题色写 uGridColor
+        this.planet.setGridColor(this.theme.grid);
     }
 
     /**
@@ -718,13 +779,13 @@ export class RenderCore {
      * 在 rAF 之外直接读 canvas 会拿到空白图。v1 就是这么写的。
      */
     toDataURL(): string {
-        this.renderer.render(this.scene, this._camera);
+        this.renderPass.render(this.scene, this._camera);
         return this.renderer.domElement.toDataURL();
     }
 
     /** 导出当前画面为 Blob（对齐 v1 `toBlob`） */
     toBlob(): Promise<Blob | null> {
-        this.renderer.render(this.scene, this._camera);
+        this.renderPass.render(this.scene, this._camera);
         return new Promise<Blob | null>((resolve) =>
             this.renderer.domElement.toBlob(resolve)
         );
@@ -1052,9 +1113,12 @@ export class RenderCore {
         this.selectBoxGeometry.dispose();
         this.selectBoxMaterial.dispose();
         this.sky.dispose();
+        this.planetSurface.dispose();
         this.planet.dispose();
         this.scene.clear();
 
+        // RT / 全屏 Pass 必须在 renderer.dispose() 之前释放
+        this.renderPass.dispose();
         this.renderer.dispose();
         if (this.renderer.domElement.parentNode === this.container)
             this.container.removeChild(this.renderer.domElement);
@@ -1116,6 +1180,8 @@ export class RenderCore {
     private rebuildScene(reason: RebuildReason): void {
         const started = Date.now();
         if (this.data === null) {
+            // 清空也视为一次“换蓝图”：太阳回到默认方向
+            this.planet.setSunDirection(null);
             this.replaceBundle(null);
             this.callbacks.onRebuild?.({
                 reason,
@@ -1178,6 +1244,7 @@ export class RenderCore {
                 return;
             }
 
+            this.applyRebuildLighting(bvhResult.bvh.boxes, reason);
             this.replaceBundle(nextBundle);
             this.callbacks.onRebuild?.(info);
         } catch (e) {
@@ -1213,8 +1280,29 @@ export class RenderCore {
             next.buildings.dispose();
             return;
         }
+        this.applyRebuildLighting(next.bvh.boxes, info.reason);
         this.replaceBundle(next);
         this.callbacks.onRebuild?.(info);
+    }
+
+    /**
+     * 固定太阳与阴影范围：
+     * - 换蓝图（load）才重算方向；编辑（data）/设置/模型到达重建沿用原方向。
+     * - 覆盖范围（正交半宽）每次重建都重新拟合，保证新增建筑仍在阴影相机内。
+     */
+    private applyRebuildLighting(
+        boxes: Iterable<Matrix4>,
+        reason: RebuildReason
+    ): void {
+        const shadowBounds = shadowBoundsFromSelectBoxes(boxes, PLANET_RADIUS);
+        if (reason === "load") {
+            this.planet.setSunDirection(
+                meanSurfaceDirectionFromMatrices(boxes),
+                shadowBounds
+            );
+        } else {
+            this.planet.setShadowBounds(shadowBounds);
+        }
     }
 
     private replaceBundle(next: SceneBundle | null): void {
@@ -1230,6 +1318,9 @@ export class RenderCore {
         // 越界项自动清除（避免高亮贴到错误的建筑上）
         if (this.selectedIndexesState.length > 0)
             this.setSelectedIndexes(this.selectedIndexesState);
+        // 投影建筑集合变了：下一帧重画一次 shadow map（按需更新，见 planetLighting）。
+        // 放在这里可以覆盖 load / data / settings / models 与“清空”全部路径。
+        markShadowDirty(this.renderer);
     }
 
     private applySize(width: number, height: number): void {
@@ -1295,12 +1386,10 @@ export class RenderCore {
             }
 
             const cameraUpdated = this.controls.update();
-            this.planet.dirLight.position.copy(this._camera.position);
-            // 网格 LOD：按相机到球心的距离切换细线可见性（双阈值迟滞在 planetScene 内部）
-            this.planet.updateGridLOD(this._camera.position.length());
+            this.atmosphereFocus.copy(this.controls.anchor);
             // 增量预览：每帧一次"跟随收敛"（无预览时是空操作）
             this.preview?.tick(time);
-            this.renderer.render(this.scene, this._camera);
+            this.renderPass.render(this.scene, this._camera);
             if (cameraUpdated) {
                 this._cameraVersion++;
                 this.callbacks.onCameraChange?.();

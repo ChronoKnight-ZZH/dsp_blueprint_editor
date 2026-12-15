@@ -28,7 +28,8 @@ import {
  *
  * 实现：全屏四边形直接写 NDC，不经过相机/模型矩阵，与 FOV、宽高比无关；
  * 片元里反投影出视线方向，所有效果都是「视线方向 + 相机位置」的解析函数。
- * 颜色按 sRGB 直接写（不做线性转换），想调色直接改 hex。
+ * 颜色运算仍在“sRGB 观感空间”，末尾统一 `sRGBToLinear` 写入线性 RT，
+ * 由 `planetRenderPass` 编码回 sRGB（见该文件的色彩空间说明）。
  */
 
 export interface SkyGradientOptions {
@@ -113,6 +114,16 @@ float noise3(vec3 p) {
         f.z);
 }
 
+// sRGB → 线性：本 shader 的颜色是按 sRGB 直觉调出来的，而场景现在渲染到
+// **线性** RT（planetRenderPass），最终由 Pass 统一编码回 sRGB。
+vec3 sRGBToLinear(vec3 value) {
+    return mix(
+        pow((value + 0.055) / 1.055, vec3(2.4)),
+        value / 12.92,
+        vec3(lessThanEqual(value, vec3(0.04045)))
+    );
+}
+
 // 一层星：按方向向量切 3D 格子，哈希命中阈值的格子放一颗星
 float starLayer(vec3 dir, float scale, float threshold, float size) {
     vec3 p = dir * scale;
@@ -174,8 +185,11 @@ void main() {
     float halo = exp(-ringDelta * ringDelta * 10.0);
     color += uGlow * (ring + halo * 0.22) * outside * uAtmosphere;
 
-    // 这里不做线性→sRGB 转换，写进去的值就是最终显示值，按 sRGB 直觉调色即可
-    gl_FragColor = vec4(color, 1.0);
+    // 渲染到线性 RT：先把“按 sRGB 直觉调好的颜色”转回线性，最终由
+    // planetRenderPass 统一编码回 sRGB；观感与原实现一致。
+    // （超过 1 的部分在原实现里也会被画布截断，这里同样先 clamp。）
+    color = clamp(color, 0.0, 1.0);
+    gl_FragColor = vec4(sRGBToLinear(color), 1.0);
 }
 `;
 

@@ -200,6 +200,15 @@ import {
     cachedReforms,
 } from "@/lib/core/sceneCache";
 import { createPlanetScene } from "@/planet/planetScene";
+import { createPlanetRenderPass } from "@/planet/planetRenderPass";
+import { GAME_ATMOSPHERE_MANIFEST } from "@/planet/gameManifest";
+import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
+import {
+    configureRendererShadow,
+    markShadowDirty,
+    meanSurfaceDirectionFromMatrices,
+    shadowBoundsFromSelectBoxes,
+} from "@/planet/planetLighting";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
 import type { BuildingModelRef } from "@/lib/core/types";
 import type { BlueprintBuilding } from "@/blueprint/parser";
@@ -283,11 +292,22 @@ const placement = usePlacement();
 
 const scene = new Scene();
 const planetScene = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
-const dirLight = planetScene.dirLight;
 scene.add(planetScene.root);
 
+// 地表贴图：异步加载，先于 `planetScene.dispose()` 释放（撤下 material.map）
+const planetSurface = applyPlanetSurfaceTexture(planetScene.sphereMaterial);
+onUnmounted(() => planetSurface.dispose());
+
+// 星球球体 / 网格 / 固定太阳的 shadow map 都由 `planetScene` 持有。
+// 在 `attachRenderer` 之前注册卸载回调：Vue 按注册顺序执行钩子，
+// 保证先释放场景资源，再让 renderer.dispose() 收尾。
+onUnmounted(() => {
+    scene.remove(planetScene.root);
+    planetScene.dispose();
+});
+
 // 网格线随编辑状态变色：预览原色 / 放置绿 / 删除红 / 地基蓝。
-// 粗线与细线取同一个颜色，细线仍保持自己的半透明（见 `createPlanetScene`）。
+// 单网格着色器只有一个 uGridColor，不再区分粗/细两套材质。
 watchEffect(() => {
     let color = 0xf0f0f0;
     if (placement.appMode === "edit") {
@@ -295,15 +315,32 @@ watchEffect(() => {
         else if (placement.mode === "reforming") color = 0x40a0ff;
         else color = 0x50fa50;
     }
-    planetScene.gridMaterial.color.setHex(color);
-    planetScene.fineGridMaterial?.color.setHex(color);
+    planetScene.setGridColor(color);
 });
 
 const root: Ref<HTMLDivElement | null> = ref(null);
-const renderer = new WebGLRenderer({ antialias: true });
+// MSAA 已由 planetRenderPass 的离屏 RT 完成；画布只画一张全屏四边形，
+// 再开默认帧缓冲的 antialias 只会多一份多重采样显存。
+const renderer = new WebGLRenderer({ antialias: false });
 // 生产期关闭逐 program 自检（同步屏障）；开发期保留诊断（见 rendererConfig.ts）
 configureRenderer(renderer);
+// 统一屏幕管线：场景先渲染到「线性颜色 + 深度」RT，再由全屏 Pass 编码到画布，
+// 为后续大气 Pass 提供可采样的场景深度。
+// 必须在 attachRenderer 之前创建并注册卸载回调：Vue 按注册顺序执行钩子，
+// 保证先释放 Pass 的 RT，再让 renderer.dispose() 收尾。
+// 大气材质只读游戏 manifest（src/data/manifest.json）的真实参数。
+// 观察中心用可复用的 Vector3，逐帧跟随相机的球面锚点，供昼/夜与日出散射判断。
+const planetFocus = new Vector3(0, 0, 1);
+const planetPass = createPlanetRenderPass(renderer, {
+    planetRadius: PLANET_RADIUS,
+    localPosition: planetFocus,
+    atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
+});
+onUnmounted(() => planetPass.dispose());
 attachRenderer(root, renderer);
+// 固定太阳的阴影贴图：此处只负责打开 renderer 的 shadowMap。真正投影/接收
+// 由模型与星球各自设置 castShadow / receiveShadow（见 planetLighting 注释）。
+configureRendererShadow(renderer);
 
 // 建筑材质：贴图各向异性过滤 + 程序化中性环境反射。
 // 环境反射只挂到建筑材质（material.envMap），不设 scene.environment，
@@ -465,6 +502,8 @@ watch(b, async (next) => {
             scene.remove(previous.buildings);
             previous.buildings.dispose();
             if (previous.reforms) scene.remove(previous.reforms);
+            // 旧建筑已释放；即使新场景为空也要清掉它们的深度，避免残留影子
+            markShadowDirty(renderer);
         }
         return;
     }
@@ -514,6 +553,8 @@ watch(b, async (next) => {
         if (previous.reforms !== null && previous.reforms !== next.reforms)
             scene.remove(previous.reforms);
     }
+    // 投影建筑变了：下一帧重画一次 shadow map（按需更新，见 planetLighting）
+    markShadowDirty(renderer);
 });
 
 /**
@@ -573,6 +614,7 @@ watch(
             queue,
             sceneVersion: snapshot.sceneVersion,
         };
+        markShadowDirty(renderer);
     }
 );
 
@@ -585,6 +627,36 @@ onUnmounted(() => {
         if (activeBundle.reforms) scene.remove(activeBundle.reforms);
         activeBundle = null;
     }
+});
+
+// 固定太阳：**只在载入/切换蓝图时**确定方向，编辑操作一律沿用。
+// 太阳方向由建筑群中心决定；若跟着每次重建重算，删除/新增一栋建筑就会让整份
+// 蓝图的受光面旋转，看起来像“太阳跟着编辑跑”。这里以 `commandQueue` 的身份
+// （每次载入蓝图都会新建一份）作为“换蓝图”的信号，编辑只改同一个队列的内部数据。
+//
+// 阴影覆盖范围则允许每次重建更新：新增/删除建筑会改变蓝图外接范围，
+// 只调 shadow camera 的 extent，不改变太阳角度。
+let sunBlueprintQueue: unknown = undefined;
+watchEffect(() => {
+    const queue = commandQueue.value;
+    const boxes = b.value?.bvh.boxes;
+    const bounds =
+        boxes === undefined
+            ? []
+            : shadowBoundsFromSelectBoxes(boxes, PLANET_RADIUS);
+    if (queue !== sunBlueprintQueue) {
+        sunBlueprintQueue = queue;
+        planetScene.setSunDirection(
+            boxes === undefined
+                ? null
+                : meanSurfaceDirectionFromMatrices(boxes),
+            bounds
+        );
+        markShadowDirty(renderer);
+        return;
+    }
+    planetScene.setShadowBounds(bounds);
+    markShadowDirty(renderer);
 });
 
 {
@@ -604,6 +676,11 @@ onUnmounted(() => {
         }
         selectBox.matrix.copy(b.value.bvh.boxes[props.selectedBuildingIndex]);
         scene.add(selectBox);
+    });
+    onUnmounted(() => {
+        scene.remove(selectBox);
+        geometry.dispose();
+        material.dispose();
     });
 }
 
@@ -2920,10 +2997,8 @@ onMounted(() => {
         lastTimeStamp = time;
         requestAnimationFrame(animate);
         const cameraUpdated = c.update();
-        dirLight.position.copy(camera.position);
-        // 网格 LOD：按相机到球心的距离切换细线可见性
-        planetScene.updateGridLOD(camera.position.length());
-        renderer.render(scene, camera);
+        planetFocus.copy(c.anchor);
+        planetPass.render(scene, camera);
         if (cameraUpdated) {
             cameraPosVersion.value++;
         }

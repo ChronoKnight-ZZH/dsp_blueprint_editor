@@ -1,8 +1,12 @@
 import { createApp } from "vue";
 import i18n from "./i18n";
 import { readLayoutMode } from "./editor/layoutMode";
+import { preloadItemRecipeIcons } from "./data/icons";
 // 工作台配色变量（标题栏 / 侧栏 / 状态栏）的单一来源
 import "./styles/workbench.scss";
+
+// 页面加载时就把物品 / 配方选择面板的图标拉进缓存，避免首次打开面板时逐个加载
+void preloadItemRecipeIcons();
 
 /**
  * 按 localStorage 的布局开关分流挂载。

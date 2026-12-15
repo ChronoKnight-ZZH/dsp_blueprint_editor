@@ -54,6 +54,13 @@ export interface ViewerOptions {
      */
     precompile?: boolean;
     /**
+     * 星球地表贴图 URL。
+     *
+     * 省略：使用内置 `texture-3522.png`；传 `null`：纯色地表；
+     * 传自定义 URL：运行换图（无需重新构建）。
+     */
+    planetSurfaceUrl?: string | null;
+    /**
      * 键盘平移 / 转向（WASD、Q/E）的事件目标。default: container
      *
      * 传 `null` 关闭全部键盘控制；键盘未关闭时 `N`（重置视角）是全局快捷键，

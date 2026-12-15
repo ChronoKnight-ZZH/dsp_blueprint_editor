@@ -17,6 +17,9 @@ export function debugMat(m: Matrix4) {
     console.log("scale      ", scale);
 }
 
+/** 像素比上限（与 `RenderCore` 的 `DEFAULT_PIXEL_RATIO_MAX` 对齐） */
+export const MAX_PIXEL_RATIO = 2;
+
 export function attachRenderer(
     el: Ref<Element | null>,
     renderer: WebGLRenderer
@@ -29,7 +32,11 @@ export function attachRenderer(
         const rect = node.getBoundingClientRect();
         // 侧栏切换的瞬间容器可能是 0 尺寸，跳过避免 three 报「尺寸为 0」
         if (rect.width <= 0 || rect.height <= 0) return;
-        renderer.setPixelRatio(window.devicePixelRatio);
+        // 像素比上限：离屏 RT 与全屏 Pass 的显存/带宽按 DPR² 增长，4K/200%
+        // 下不设上限会直接把 RT 撑到数百 MB（与库模式保持一致）。
+        renderer.setPixelRatio(
+            Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
+        );
         renderer.setSize(rect.width, rect.height);
     };
 
