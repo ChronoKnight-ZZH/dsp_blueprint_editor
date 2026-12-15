@@ -24,6 +24,7 @@
  * ── 可选高级字段 ─────────────────────────────────────────────────────────
  *   color ：真实模型（GLB）的着色，十六进制 0xRRGGBB，渲染时乘到材质上；
  *           缺省 = 不着色。目前制造台 4 个 + 熔炉 3 个先沿用了元数据表的配色。
+ *           受下方 `MODEL_COLOR_ENABLED` 总开关控制，关掉后表里的 color 全部失效。
  *   upAxis：GLB 的「上」方向轴，glTF 标准是 'y'（默认），个别模型可能是 'z'
  *   align ：'height'（默认，按元数据盒高度等比缩放）| 'none'（保持原始比例）
  */
@@ -164,7 +165,19 @@ export const modelTransform: Readonly<Record<number, ModelTransform>> = {
     664: { x: 0, y: 0, z: -2, pitch: 0, yaw: 0, roll: 0, scale: 2.2 }, // 全息信标 · lighthouse.glb
 };
 
+/**
+ * 模型着色总开关：
+ * - false：关闭所有真实模型（GLB）的着色，忽略表内 color，保留模型自身材质颜色
+ * - true ：按表内 color 着色
+ */
+export const MODEL_COLOR_ENABLED = false;
+
 /** 取某个建筑模型的变换；未登记时返回全 0（不抛错） */
 export function modelTransformOf(modelIndex: number): Readonly<ModelTransform> {
-    return modelTransform[modelIndex] ?? ZERO_MODEL_TRANSFORM;
+    const t = modelTransform[modelIndex];
+    if (t === undefined) return ZERO_MODEL_TRANSFORM;
+    if (MODEL_COLOR_ENABLED || t.color === undefined) return t;
+    const rest: ModelTransform = { ...t };
+    delete rest.color;
+    return rest;
 }
