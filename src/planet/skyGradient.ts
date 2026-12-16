@@ -94,6 +94,7 @@ uniform vec3 uNebula;
 uniform float uStar;
 uniform float uAtmosphere;
 uniform float uNebulaStrength;
+uniform float uPlanetRimEnabled;
 
 varying vec2 vNdc;
 
@@ -190,7 +191,8 @@ void main() {
     // 内圈：贴着轮廓的一道亮边；外圈：往外柔和扩散的薄雾
     float ring = exp(-ringDelta * ringDelta * 100.0);
     float halo = exp(-ringDelta * ringDelta * 10.0);
-    color += uGlow * (ring + halo * 0.22) * outside * uAtmosphere;
+    color += uGlow * (ring + halo * 0.22) * outside * uAtmosphere *
+        uPlanetRimEnabled;
 
     // 渲染到线性 RT：先把“按 sRGB 直觉调好的颜色”转回线性，最终由
     // planetRenderPass 统一编码回 sRGB；观感与原实现一致。
@@ -202,6 +204,8 @@ void main() {
 
 export interface SkyGradient {
     mesh: Mesh<BufferGeometry, ShaderMaterial>;
+    /** 真实散射模式开启时关闭背景中的旧星球光环，星空与星云仍保留。 */
+    setPlanetRimEnabled(enabled: boolean): void;
     dispose(): void;
 }
 
@@ -246,6 +250,7 @@ export function createSkyGradient(
             uStar: { value: options.starBrightness ?? 3.0 },
             uAtmosphere: { value: options.atmosphereStrength ?? 0.3 },
             uNebulaStrength: { value: options.nebulaStrength ?? 1.5 },
+            uPlanetRimEnabled: { value: 1 },
         },
         vertexShader,
         fragmentShader,
@@ -278,6 +283,9 @@ export function createSkyGradient(
 
     return {
         mesh,
+        setPlanetRimEnabled(enabled) {
+            material.uniforms.uPlanetRimEnabled.value = enabled ? 1 : 0;
+        },
         dispose() {
             geometry.dispose();
             material.dispose();

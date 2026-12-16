@@ -78,6 +78,9 @@ export type {
     // 主题
     ThemeName,
     ThemeColors,
+    RealisticPlanetOptions,
+    RealisticPlanetOptionsInput,
+    RealisticPlanetSurfaceMode,
 } from "./types";
 
 // 宿主做「按 id 取建筑 / 自己渲染建筑名」时常需要这两个类型

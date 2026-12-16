@@ -2,6 +2,13 @@ import type { Matrix4 } from "three";
 import type { BlueprintArea, BlueprintData } from "@/blueprint/parser";
 import type { ViewerRenderSettings } from "@/render/renderSettingsTypes";
 import type { PreviewAnimationMode } from "./preview/types";
+import type { RealisticPlanetOptionsInput } from "@/planet/realisticPlanetOptions";
+
+export type {
+    RealisticPlanetOptions,
+    RealisticPlanetOptionsInput,
+    RealisticPlanetSurfaceMode,
+} from "@/planet/realisticPlanetOptions";
 
 /**
  * 公开类型定义。
@@ -60,6 +67,11 @@ export interface ViewerOptions {
      * 传自定义 URL：运行换图（无需重新构建）。
      */
     planetSurfaceUrl?: string | null;
+    /**
+     * 可选的真实大气与程序化云层参数。省略或 `enabled: false` 时保持旧 Manifest 外观；
+     * 该模式首版不加载外部云图，且云层按场景深度截断。
+     */
+    realisticPlanet?: RealisticPlanetOptionsInput;
     /**
      * 键盘平移 / 转向（WASD、Q/E）的事件目标。default: container
      *

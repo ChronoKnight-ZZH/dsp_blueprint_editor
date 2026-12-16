@@ -277,6 +277,7 @@ setSettingsProvider(() => getAppliedRenderSettings());
 
 const props = defineProps<{
     selectedBuildingIndex: number | null;
+    realisticPlanetEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -339,6 +340,7 @@ const planetPass = createPlanetRenderPass(renderer, {
     planetRadius: PLANET_RADIUS,
     localPosition: planetFocus,
     atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
+    realisticPlanet: { enabled: false },
 });
 // 大气的昼/夜、日出散射必须与星球受光面用同一个太阳方向：取平行光
 // 「位置 − target」，与原版 `_SunDir` 一致（index.js:24546），而不是蓝图中心法线。
@@ -373,6 +375,15 @@ const sky = createSkyGradient({
     planetRadius: PLANET_RADIUS,
     atmosphereHeight: PLANET_RADIUS * GAME_ATMOSPHERE_HEIGHT_RATIO,
 });
+watch(
+    () => props.realisticPlanetEnabled === true,
+    (enabled) => {
+        planetPass.setRealisticPlanetOptions({ enabled });
+        planetSurface.setMode(enabled ? "realistic" : "legacy");
+        sky.setPlanetRimEnabled(!enabled);
+    },
+    { immediate: true }
+);
 scene.add(sky.mesh);
 onUnmounted(() => {
     scene.remove(sky.mesh);

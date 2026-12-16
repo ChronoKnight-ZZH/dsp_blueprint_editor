@@ -53,6 +53,8 @@ import type {
     PlanetRenderPass,
     PlanetPassRenderer,
 } from "@/planet/planetRenderPass";
+import type { RealisticPlanetOptionsInput } from "@/planet/realisticPlanetOptions";
+import { resolveRealisticPlanetOptions } from "@/planet/realisticPlanetOptions";
 import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
 import type { PlanetSurfaceHandle } from "@/planet/planetSurface";
 import {
@@ -112,6 +114,8 @@ export interface RenderCoreOptions {
      * 传 CDN / 本地自定义图片即可在不重新构建的情况下换地表。
      */
     planetSurfaceUrl?: string | null;
+    /** 可选真实大气与程序化云层；省略时保留旧 Manifest 外观。 */
+    realisticPlanet?: RealisticPlanetOptionsInput;
     /** 测试注入：jsdom 无 WebGL */
     createRenderer?: (canvas: HTMLCanvasElement) => WebGLRendererLike;
     /**
@@ -214,6 +218,8 @@ export class RenderCore {
     private readonly planet: PlanetSceneParts;
     /** 地表贴图句柄（异步加载；dispose 时撤下 map 并释放纹理） */
     private readonly planetSurface: PlanetSurfaceHandle;
+    /** 是否按真实模式显示程序化海陆图；主题 tint 不能覆盖海陆颜色。 */
+    private readonly realisticPlanetSurfaceEnabled: boolean;
     /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
     private readonly sky: SkyGradient;
     private readonly iconTexture: IconTexture;
@@ -273,6 +279,9 @@ export class RenderCore {
     private selectedIndexesState: number[] = [];
 
     constructor(options: RenderCoreOptions) {
+        const realisticPlanet = resolveRealisticPlanetOptions(
+            options.realisticPlanet
+        );
         this.container = options.container;
         this.settings = { ...options.settings };
         this.precompileEnabled = options.precompile === true;
@@ -319,6 +328,9 @@ export class RenderCore {
         configureRenderer(this.renderer);
         // 固定太阳的阴影贴图：两条渲染路径（编辑器 / 库）共用同一套开关。
         configureRendererShadow(this.renderer);
+        this.realisticPlanetSurfaceEnabled = realisticPlanet.enabled &&
+            realisticPlanet.surface.enabled &&
+            realisticPlanet.surface.mode === "realistic";
         // 统一屏幕管线：真实 renderer 结构上满足 PlanetPassRenderer。
         // 大气材质参数直接取游戏 manifest（src/data/manifest.json）。
         this.renderPass = createPlanetRenderPass(
@@ -327,6 +339,7 @@ export class RenderCore {
                 planetRadius: PLANET_RADIUS,
                 localPosition: this.atmosphereFocus,
                 atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
+                realisticPlanet,
             }
         );
         // GLB 贴图已改为 KTX2：把渲染器交给 ktx2 模块，GLTFLoader 解析时
@@ -342,7 +355,10 @@ export class RenderCore {
         // 地表贴图：默认内置资源，可通过 `planetSurfaceUrl` 覆盖（null = 纯色）
         this.planetSurface = applyPlanetSurfaceTexture(
             this.planet.sphereMaterial,
-            { url: options.planetSurfaceUrl }
+            {
+                url: options.planetSurfaceUrl,
+                mode: this.realisticPlanetSurfaceEnabled ? "realistic" : "legacy",
+            }
         );
         // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
         // 厚度取 manifest 的真实大气壳，边缘光环才能贴住大气 Pass 求交的外球
@@ -350,6 +366,10 @@ export class RenderCore {
             planetRadius: PLANET_RADIUS,
             atmosphereHeight: PLANET_RADIUS * GAME_ATMOSPHERE_HEIGHT_RATIO,
         });
+        this.sky.setPlanetRimEnabled(
+            !(realisticPlanet.enabled && realisticPlanet.atmosphere.enabled &&
+                realisticPlanet.atmosphere.mode === "scattering")
+        );
         this.scene.add(this.sky.mesh);
         // 默认套用 editor 主题（编辑器实际生效的观感）
         this.applyTheme();
@@ -781,7 +801,9 @@ export class RenderCore {
         // 大气渐变；反过来（有星空没有大气）则是 v1 的纯色太空。
         this.renderPass.setAtmosphereEnabled(this.skyEnabled);
         this.scene.background = new Color(this.theme.sceneBackground);
-        this.planet.sphereMaterial.color.setHex(this.theme.planet);
+        this.planet.sphereMaterial.color.setHex(
+            this.realisticPlanetSurfaceEnabled ? 0xffffff : this.theme.planet
+        );
         // 网格是单 Mesh 着色器：主题色写 uGridColor
         this.planet.setGridColor(this.theme.grid);
     }

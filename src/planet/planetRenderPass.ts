@@ -50,6 +50,14 @@ import {
     validateAtmosphereManifest,
 } from "./atmosphereManifest";
 import type { AtmosphereManifest } from "./atmosphereManifest";
+import {
+    DEFAULT_REALISTIC_PLANET_OPTIONS,
+    resolveRealisticPlanetOptions,
+} from "./realisticPlanetOptions";
+import type {
+    RealisticPlanetOptions,
+    RealisticPlanetOptionsInput,
+} from "./realisticPlanetOptions";
 
 // 公开类型从本模块再导出：调用方（gameManifest / 测试）只需要认 Pass 的 API。
 export type {
@@ -57,6 +65,13 @@ export type {
     AtmosphereFloatKey,
     AtmosphereColorKey,
 } from "./atmosphereManifest";
+export type {
+    RealisticPlanetOptions,
+    RealisticPlanetOptionsInput,
+    RealisticAtmosphereMode,
+    RealisticPlanetQuality,
+    RealisticPlanetSurfaceMode,
+} from "./realisticPlanetOptions";
 
 /** 主相机需要提供 near/far（PerspectiveCamera / OrthographicCamera 均满足） */
 export type PlanetPassCamera = Camera & { near: number; far: number };
@@ -75,6 +90,8 @@ export interface PlanetRenderPass {
     setAtmosphereEnabled(enabled: boolean): void;
     /** 固定太阳方向（世界空间，指向太阳） */
     setSunDirection(direction: Vector3): void;
+    /** 更新可选真实大气和程序化云层参数；缺省配置不会启用新效果。 */
+    setRealisticPlanetOptions(options: RealisticPlanetOptionsInput): void;
     dispose(): void;
 }
 
@@ -87,6 +104,8 @@ export interface PlanetRenderPassOptions {
     localPosition?: Vector3;
     /** 游戏 manifest 的大气材质：`manifest.environment.atmosphere`。 */
     atmosphereManifest: AtmosphereManifest;
+    /** 可选真实大气和程序化云层；缺省时保持原 Manifest 渲染路径。 */
+    realisticPlanet?: RealisticPlanetOptionsInput;
     /** 可选 OverlayPass，插入 AtmospherePass 之后。 */
     overlayPass?: Pass;
     /** 可选 GradePass，插入 OverlayPass 之后、OutputPass 之前。 */
@@ -142,6 +161,26 @@ uniform float uDistanceControl;
 uniform float uIntensityControl;
 uniform float uSunRiseScatterPower;
 uniform float uAtmosphereEnabled;
+uniform float uRealisticPlanetEnabled;
+uniform float uRealisticAtmosphereEnabled;
+uniform float uScatteringMode;
+uniform float uRealisticAtmosphereHeight;
+uniform float uRayleighStrength;
+uniform float uMieStrength;
+uniform float uMieAnisotropy;
+uniform float uRimIntensity;
+uniform float uRealisticExposure;
+uniform float uCloudsEnabled;
+uniform float uCloudBottomHeight;
+uniform float uCloudTopHeight;
+uniform float uCloudDensity;
+uniform float uCloudCoverage;
+uniform float uCloudOpacity;
+uniform float uCloudRotation;
+uniform float uCloudNearFadeStart;
+uniform float uCloudNearFadeEnd;
+uniform float uAtmosphereSteps;
+uniform float uCloudSteps;
 // 原始 manifest 中 _SunColorAdd 在 float 表里，GLSL 也按标量使用。
 uniform float uSunColorAdd;
 
@@ -318,6 +357,205 @@ vec4 atmosphere(vec3 ray, float sceneDistance) {
     return result;
 }
 
+// 新模式只在行星可见的射线路径上积分；所有距离均为以球心为原点的世界单位。
+bool raySphere(vec3 origin, vec3 direction, float radius,
+    out float nearDistance, out float farDistance) {
+    float b = dot(origin, direction);
+    float c = dot(origin, origin) - radius * radius;
+    float discriminant = b * b - c;
+    if (discriminant < 0.0) {
+        nearDistance = 0.0;
+        farDistance = 0.0;
+        return false;
+    }
+    float root = sqrt(max(discriminant, 0.0));
+    nearDistance = -b - root;
+    farDistance = -b + root;
+    return farDistance >= 0.0;
+}
+
+float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise(vec3 p) {
+    vec3 cell = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(cell);
+    float n100 = hash31(cell + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(cell + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(cell + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(cell + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(cell + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(cell + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(cell + vec3(1.0, 1.0, 1.0));
+    return mix(
+        mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+        mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+        f.z);
+}
+
+float cloudFbm(vec3 p) {
+    float result = 0.0;
+    float amplitude = 0.5;
+    for (int octave = 0; octave < 3; octave++) {
+        result += valueNoise(p) * amplitude;
+        p = p * 2.03 + vec3(17.1, 9.2, 13.7);
+        amplitude *= 0.5;
+    }
+    return result / 0.875;
+}
+
+float cloudDensityAt(vec3 position, float planetRadius) {
+    float altitude = length(position) - planetRadius;
+    float bottom = uCloudBottomHeight;
+    float top = uCloudTopHeight;
+    float vertical = smoothstep(bottom, bottom + 0.25, altitude) *
+        (1.0 - smoothstep(top - 0.35, top, altitude));
+    if (vertical <= 0.001) return 0.0;
+
+    float cosine = cos(uCloudRotation);
+    float sine = sin(uCloudRotation);
+    vec3 localPosition = vec3(
+        cosine * position.x - sine * position.z,
+        position.y,
+        sine * position.x + cosine * position.z);
+    float broad = cloudFbm(localPosition * 0.012);
+    float detail = cloudFbm(localPosition * 0.036 + vec3(4.7, 2.1, 8.3));
+    float shape = broad + (detail - 0.5) * 0.22;
+    float threshold = 1.0 - uCloudCoverage;
+    float coverage = smoothstep(threshold, min(threshold + 0.2, 1.2), shape);
+    return coverage * vertical * uCloudDensity;
+}
+
+void realisticClouds(vec3 ray, float sceneDistance, inout vec3 color) {
+    float planetRadius = uPlanetRadius.x;
+    float outerNear;
+    float outerFar;
+    if (!raySphere(uCameraPosition, ray, planetRadius + uCloudTopHeight,
+        outerNear, outerFar)) return;
+
+    float innerNear;
+    float innerFar;
+    bool hitsInner = raySphere(
+        uCameraPosition, ray, planetRadius + uCloudBottomHeight,
+        innerNear, innerFar);
+    float startDistance = max(outerNear, 0.0);
+    float endDistance = min(outerFar, sceneDistance);
+
+    float groundNear;
+    float groundFar;
+    if (raySphere(uCameraPosition, ray, planetRadius, groundNear, groundFar) &&
+        groundNear > 0.0) {
+        endDistance = min(endDistance, groundNear);
+    }
+    if (hitsInner && innerNear > startDistance) {
+        endDistance = min(endDistance, innerNear);
+    }
+    if (endDistance <= startDistance) return;
+
+    float cameraHeight = max(length(uCameraPosition) - planetRadius, 0.0);
+    float nearFade = 1.0 - smoothstep(
+        uCloudNearFadeStart, uCloudNearFadeEnd, cameraHeight);
+    float stepLength = (endDistance - startDistance) / max(uCloudSteps, 1.0);
+    float opticalDepth = 0.0;
+    float lightingTotal = 0.0;
+    float densityTotal = 0.0;
+    for (int step = 0; step < 16; step++) {
+        if (float(step) >= uCloudSteps) break;
+        float distanceAlongRay = startDistance + (float(step) + 0.5) * stepLength;
+        vec3 samplePosition = uCameraPosition + ray * distanceAlongRay;
+        float density = cloudDensityAt(samplePosition, planetRadius);
+        if (density <= 0.001) continue;
+        float sunFacing = max(dot(normalize(samplePosition), uSunDirection), 0.0);
+        float light = 0.3 + 0.7 * sunFacing;
+        opticalDepth += density * stepLength * 0.42;
+        lightingTotal += light * density;
+        densityTotal += density;
+    }
+    float alpha = (1.0 - exp(-opticalDepth * uCloudOpacity)) * nearFade;
+    if (alpha <= 0.001 || densityTotal <= 0.001) return;
+    float lighting = lightingTotal / densityTotal;
+    vec3 cloudColor = mix(
+        vec3(0.22, 0.29, 0.4), vec3(0.92, 0.95, 1.0), lighting);
+    color = mix(color, cloudColor, alpha);
+}
+
+void realisticAtmosphere(vec3 ray, float sceneDistance, inout vec3 color) {
+    float planetRadius = uPlanetRadius.x;
+    float atmosphereHeight = uRealisticAtmosphereHeight;
+    if (length(uCameraPosition) <= planetRadius) return;
+
+    float atmosphereNear;
+    float atmosphereFar;
+    if (!raySphere(uCameraPosition, ray, planetRadius + atmosphereHeight,
+        atmosphereNear, atmosphereFar)) return;
+    float startDistance = max(atmosphereNear, 0.0);
+    float endDistance = min(atmosphereFar, sceneDistance);
+    float groundNear;
+    float groundFar;
+    if (raySphere(uCameraPosition, ray, planetRadius, groundNear, groundFar) &&
+        groundNear > 0.0) {
+        endDistance = min(endDistance, groundNear);
+    }
+    if (endDistance <= startDistance) return;
+
+    float stepLength = (endDistance - startDistance) / max(uAtmosphereSteps, 1.0);
+    float scaleRayleigh = max(atmosphereHeight * 0.25, 0.05);
+    float scaleMie = max(atmosphereHeight * 0.08, 0.03);
+    float opticalR = 0.0;
+    float opticalM = 0.0;
+    vec3 scattered = vec3(0.0);
+    float cosineAngle = clamp(dot(ray, uSunDirection), -1.0, 1.0);
+    float phaseRayleigh = 3.0 / (16.0 * 3.14159265) *
+        (1.0 + cosineAngle * cosineAngle);
+    float g = uMieAnisotropy;
+    float phaseMie = (1.0 - g * g) /
+        (4.0 * 3.14159265 * pow(max(1.0 + g * g - 2.0 * g * cosineAngle, 0.001), 1.5));
+    vec3 betaRayleigh = vec3(0.003, 0.008, 0.021) * uRayleighStrength;
+    vec3 betaMie = vec3(0.006, 0.006, 0.006) * uMieStrength;
+
+    for (int step = 0; step < 16; step++) {
+        if (float(step) >= uAtmosphereSteps) break;
+        float distanceAlongRay = startDistance + (float(step) + 0.5) * stepLength;
+        vec3 samplePosition = uCameraPosition + ray * distanceAlongRay;
+        float altitude = max(length(samplePosition) - planetRadius, 0.0);
+        float densityR = exp(-altitude / scaleRayleigh);
+        float densityM = exp(-altitude / scaleMie);
+        vec3 normal = normalize(samplePosition);
+        float sunElevation = dot(normal, uSunDirection);
+        float sunVisibility = smoothstep(-0.28, 0.08, sunElevation);
+        float lightPath = 1.0 / max(sunElevation + 0.25, 0.18);
+        float sunTransmittance = exp(-
+            (densityR * scaleRayleigh * 0.012 +
+            densityM * scaleMie * 0.028) * lightPath);
+        vec3 source = (betaRayleigh * densityR * phaseRayleigh +
+            betaMie * densityM * phaseMie) * sunVisibility * sunTransmittance;
+        vec3 viewTransmittance = exp(-(
+            betaRayleigh * opticalR + betaMie * opticalM));
+        scattered += viewTransmittance * source * stepLength;
+        opticalR += densityR * stepLength * 0.012;
+        opticalM += densityM * stepLength * 0.028;
+    }
+
+    vec3 transmittance = exp(-(
+        betaRayleigh * opticalR + betaMie * opticalM));
+    float impact = length(uCameraPosition - ray * dot(uCameraPosition, ray));
+    float limbDistance = (impact - planetRadius) / max(atmosphereHeight, 0.001);
+    float rim = smoothstep(-0.08, 0.12, limbDistance) *
+        (1.0 - smoothstep(0.62, 1.0, limbDistance));
+    vec3 rimPoint = uCameraPosition - ray * dot(uCameraPosition, ray);
+    vec3 rimNormal = length(rimPoint) > 0.0001
+        ? normalize(rimPoint)
+        : normalize(uCameraPosition);
+    float rimLight = 0.2 + 0.8 * max(dot(rimNormal, uSunDirection), 0.0);
+    scattered += vec3(0.08, 0.32, 0.82) * rim * rimLight * uRimIntensity * 0.08;
+    color = color * transmittance + scattered * uRealisticExposure;
+}
+
 void main() {
     vec4 scene = texture2D(tScene, vUv);
     if (uAtmosphereEnabled < 0.5) {
@@ -334,6 +572,23 @@ void main() {
     float viewDistance = -perspectiveDepthToViewZ(depth, uNearFar.x, uNearFar.y);
     // 与原始 Ku 代码一致：深度为 clear=1 的天空像素也使用 far plane 距离。
     float sceneDistance = viewDistance / max(abs(viewRay.z), 0.000001);
+
+    if (uRealisticPlanetEnabled > 0.5) {
+        vec3 color = scene.rgb;
+        if (uCloudsEnabled > 0.5) {
+            realisticClouds(worldRay, sceneDistance, color);
+        }
+        if (uRealisticAtmosphereEnabled > 0.5) {
+            if (uScatteringMode > 0.5) {
+                realisticAtmosphere(worldRay, sceneDistance, color);
+            } else {
+                vec4 manifestAir = atmosphere(worldRay, sceneDistance);
+                color = mix(color, manifestAir.rgb, sat(manifestAir.a));
+            }
+        }
+        gl_FragColor = vec4(color, scene.a);
+        return;
+    }
 
     vec4 air = atmosphere(worldRay, sceneDistance);
     gl_FragColor = vec4(mix(scene.rgb, air.rgb, sat(air.a)), scene.a);
@@ -354,17 +609,22 @@ class AtmospherePass extends Pass {
     private readonly worldRadius: number;
     /** 大气高度：manifest 的 (外半径 - 地面半径) 换算到世界单位。 */
     private readonly atmosphereHeight: number;
+    private realisticOptions: RealisticPlanetOptions;
+    private cloudRotation = 0;
+    private lastFrameTime: number | null = null;
 
     constructor(options: {
         worldRadius: number;
         planetCenter: Vector3;
         localPosition: Vector3;
         manifest: AtmosphereManifest;
+        realisticPlanet: RealisticPlanetOptions;
     }) {
         super();
         this.needsSwap = true;
         this.planetCenter = options.planetCenter.clone();
         this.worldRadius = options.worldRadius;
+        this.realisticOptions = options.realisticPlanet;
 
         const manifest = options.manifest;
         const [groundRadius, surfaceRadius, outerRadius] =
@@ -415,6 +675,56 @@ class AtmospherePass extends Pass {
                 // 逐帧会被 setCamera 的原始公式覆盖，初值只用于首帧前。
                 uSunRiseScatterPower: { value: 60 },
                 uAtmosphereEnabled: { value: 1 },
+                uRealisticPlanetEnabled: {
+                    value: this.realisticOptions.enabled ? 1 : 0,
+                },
+                uRealisticAtmosphereEnabled: {
+                    value: this.realisticOptions.atmosphere.enabled ? 1 : 0,
+                },
+                uScatteringMode: {
+                    value: this.realisticOptions.atmosphere.mode === "scattering" ? 1 : 0,
+                },
+                uRealisticAtmosphereHeight: {
+                    value: this.realisticOptions.atmosphere.height,
+                },
+                uRayleighStrength: {
+                    value: this.realisticOptions.atmosphere.rayleighStrength,
+                },
+                uMieStrength: {
+                    value: this.realisticOptions.atmosphere.mieStrength,
+                },
+                uMieAnisotropy: {
+                    value: this.realisticOptions.atmosphere.mieAnisotropy,
+                },
+                uRimIntensity: {
+                    value: this.realisticOptions.atmosphere.rimIntensity,
+                },
+                uRealisticExposure: {
+                    value: this.realisticOptions.atmosphere.exposure,
+                },
+                uCloudsEnabled: {
+                    value: this.realisticOptions.enabled && this.realisticOptions.clouds.enabled ? 1 : 0,
+                },
+                uCloudBottomHeight: {
+                    value: this.realisticOptions.clouds.bottomHeight,
+                },
+                uCloudTopHeight: {
+                    value: this.realisticOptions.clouds.topHeight,
+                },
+                uCloudDensity: { value: this.realisticOptions.clouds.density },
+                uCloudCoverage: { value: this.realisticOptions.clouds.coverage },
+                uCloudOpacity: { value: this.realisticOptions.clouds.opacity },
+                uCloudRotation: { value: 0 },
+                uCloudNearFadeStart: {
+                    value: this.realisticOptions.clouds.nearFadeStart,
+                },
+                uCloudNearFadeEnd: {
+                    value: this.realisticOptions.clouds.nearFadeEnd,
+                },
+                uAtmosphereSteps: {
+                    value: this.realisticOptions.quality.atmosphereSteps,
+                },
+                uCloudSteps: { value: this.realisticOptions.quality.cloudSteps },
                 ...colorUniforms,
             },
             vertexShader: FULLSCREEN_VERTEX,
@@ -458,11 +768,46 @@ class AtmospherePass extends Pass {
         else value.copy(direction).normalize();
     }
 
+    setRealisticPlanetOptions(options: RealisticPlanetOptionsInput): void {
+        this.realisticOptions = resolveRealisticPlanetOptions(options);
+        const uniforms = this.material.uniforms;
+        uniforms.uRealisticPlanetEnabled.value = this.realisticOptions.enabled ? 1 : 0;
+        uniforms.uRealisticAtmosphereEnabled.value =
+            this.realisticOptions.atmosphere.enabled ? 1 : 0;
+        uniforms.uScatteringMode.value =
+            this.realisticOptions.atmosphere.mode === "scattering" ? 1 : 0;
+        uniforms.uRealisticAtmosphereHeight.value = this.realisticOptions.atmosphere.height;
+        uniforms.uRayleighStrength.value = this.realisticOptions.atmosphere.rayleighStrength;
+        uniforms.uMieStrength.value = this.realisticOptions.atmosphere.mieStrength;
+        uniforms.uMieAnisotropy.value = this.realisticOptions.atmosphere.mieAnisotropy;
+        uniforms.uRimIntensity.value = this.realisticOptions.atmosphere.rimIntensity;
+        uniforms.uRealisticExposure.value = this.realisticOptions.atmosphere.exposure;
+        uniforms.uCloudsEnabled.value =
+            this.realisticOptions.enabled && this.realisticOptions.clouds.enabled ? 1 : 0;
+        uniforms.uCloudBottomHeight.value = this.realisticOptions.clouds.bottomHeight;
+        uniforms.uCloudTopHeight.value = this.realisticOptions.clouds.topHeight;
+        uniforms.uCloudDensity.value = this.realisticOptions.clouds.density;
+        uniforms.uCloudCoverage.value = this.realisticOptions.clouds.coverage;
+        uniforms.uCloudOpacity.value = this.realisticOptions.clouds.opacity;
+        uniforms.uCloudNearFadeStart.value = this.realisticOptions.clouds.nearFadeStart;
+        uniforms.uCloudNearFadeEnd.value = this.realisticOptions.clouds.nearFadeEnd;
+        uniforms.uAtmosphereSteps.value = this.realisticOptions.quality.atmosphereSteps;
+        uniforms.uCloudSteps.value = this.realisticOptions.quality.cloudSteps;
+    }
+
     override render(
         renderer: WebGLRenderer,
         writeBuffer: WebGLRenderTarget,
         readBuffer: WebGLRenderTarget
     ): void {
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (this.lastFrameTime !== null) {
+            const deltaSeconds = Math.min(Math.max((now - this.lastFrameTime) / 1000, 0), 0.1);
+            this.cloudRotation = (this.cloudRotation +
+                this.realisticOptions.clouds.rotationSpeed * deltaSeconds) % (Math.PI * 2);
+            this.material.uniforms.uCloudRotation.value = this.cloudRotation;
+        }
+        this.lastFrameTime = now;
         this.material.uniforms.tScene.value = readBuffer.texture;
         this.material.uniforms.tDepth.value = readBuffer.depthTexture;
         if (this.renderToScreen) renderer.setRenderTarget(null);
@@ -495,6 +840,9 @@ export function createPlanetRenderPass(
 ): PlanetRenderPass {
     // 参数完整性先于任何 GPU 资源创建：缺项/非法值在构造期就暴露。
     validateAtmosphereManifest(options.atmosphereManifest);
+    const realisticPlanet = resolveRealisticPlanetOptions(
+        options.realisticPlanet ?? DEFAULT_REALISTIC_PLANET_OPTIONS
+    );
     const worldRadius = options.planetRadius ?? PLANET_RADIUS;
 
     const useHalfFloat = renderer.capabilities.isWebGL2 &&
@@ -545,6 +893,7 @@ export function createPlanetRenderPass(
         planetCenter: options.planetCenter ?? new Vector3(),
         localPosition: options.localPosition ?? new Vector3(0, 0, 1),
         manifest: options.atmosphereManifest,
+        realisticPlanet,
     });
     const outputPass = new OutputPass();
 
@@ -581,6 +930,9 @@ export function createPlanetRenderPass(
         },
         setSunDirection(direction) {
             atmospherePass.setSunDirection(direction);
+        },
+        setRealisticPlanetOptions(value) {
+            atmospherePass.setRealisticPlanetOptions(value);
         },
         dispose() {
             const sceneDepth = composer.renderTarget1.depthTexture;

@@ -191,6 +191,7 @@ export class BlueprintViewer {
                 pixelRatio: options.pixelRatio,
                 precompile: options.precompile,
                 planetSurfaceUrl: options.planetSurfaceUrl,
+                realisticPlanet: options.realisticPlanet,
                 callbacks: {
                     onBuildingSelect: (pick) =>
                         this.callbacks.onBuildingSelect?.(pick),

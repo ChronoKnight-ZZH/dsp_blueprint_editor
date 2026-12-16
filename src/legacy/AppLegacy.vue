@@ -10,7 +10,8 @@
 -->
 <template>
     <div class="container">
-        <BlueprintEditor ref="renderer" v-model:selectedBuildingIndex="selectedBuildingIndex"
+        <BlueprintEditor ref="renderer" :realistic-planet-enabled="appliedRealisticPlanet"
+            v-model:selectedBuildingIndex="selectedBuildingIndex"
             @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)" @click-empty="palette?.collapse()" />
         <div class="sidebar" :class="{ expanded: sidebarExpanded }">
             <!-- 吸顶：四个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
@@ -178,6 +179,14 @@
                                     <label class="switch">
                                         <input type="checkbox" v-model="renderSettings.showRealModels
                                             " :disabled="packBusy" />
+                                        <span class="switch-track"></span>
+                                    </label>
+                                </div>
+                                <div class="option-row">
+                                    <span>{{ t("真实大气与云层") }}</span>
+                                    <label class="switch">
+                                        <input type="checkbox" v-model="renderSettings.realisticPlanet"
+                                            :disabled="packBusy" />
                                         <span class="switch-track"></span>
                                     </label>
                                 </div>
@@ -532,6 +541,7 @@ const inputSettingsOpen = ref(false);
 // ---------- 渲染高级设置 ----------
 const advancedOpen = ref(false);
 const settingsDirty = ref(false);
+const appliedRealisticPlanet = ref(getAppliedRenderSettings().realisticPlanet);
 
 const textureChannels: {
     key: TextureChannel;
@@ -1095,6 +1105,7 @@ const parseBp = (s: string, parsed?: BlueprintData) => {
     codeExpired.value = false;
     // 导入蓝图：把面板设置固化为「已生效」快照，本次及之后的中途重建都按它渲染
     captureRenderSettings();
+    appliedRealisticPlanet.value = getAppliedRenderSettings().realisticPlanet;
     // 设置只在导入时生效：模型已经加载过时不会自动重挂，这里显式重挂一次。
     // 编辑器重建路径不再每帧重挂（见 BlueprintEditor.vue 的 reapplyMaterials: false），
     // 否则每次删除/编辑都会把已编译的 program 打回未编译。
@@ -2607,6 +2618,7 @@ ul.operations>li.input-settings-li {
         "请先打开蓝图": "请先打开蓝图",
         "高级": "高级",
         "展示真实模型": "展示真实模型",
+        "真实大气与云层": "真实大气与云层",
         "开启贴图": "开启贴图",
         "反照率": "反照率",
         "法线": "法线",
@@ -2695,6 +2707,7 @@ ul.operations>li.input-settings-li {
         "请先打开蓝图": "Please open a blueprint first",
         "高级": "Advanced",
         "展示真实模型": "Render real models",
+        "真实大气与云层": "Realistic atmosphere and clouds",
         "开启贴图": "Enable textures",
         "反照率": "Albedo",
         "法线": "Normal",
