@@ -13,8 +13,11 @@
  * - 图标走 `eager` 模板字符串 `import()`（沿用改造前的写法）。
  */
 
-import type { AssetResolver } from "./types";
+import type { AssetResolver, PlanetSurfaceTextureUrls } from "./types";
 import planetSurfaceUrl from "@/assets/icons/texture-3522.png";
+import oceanSurfaceUrl from "@/assets/icons/planet/ocean.png";
+import desertSurfaceUrl from "@/assets/icons/planet/desert.png";
+import forestSurfaceUrl from "@/assets/icons/planet/forest.png";
 
 /**
  * webpack `require.context` 的最小接口（@types/webpack-env 的 RequireContext
@@ -144,5 +147,13 @@ export const assetResolver: AssetResolver = {
         return typeof planetSurfaceUrl === "string" && planetSurfaceUrl.length > 0
             ? planetSurfaceUrl
             : null;
+    },
+
+    planetSurfaceTextureUrls(): PlanetSurfaceTextureUrls {
+        return {
+            ocean: oceanSurfaceUrl,
+            desert: desertSurfaceUrl,
+            forest: forestSurfaceUrl,
+        };
     },
 };

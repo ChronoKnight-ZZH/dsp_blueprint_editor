@@ -33,6 +33,13 @@ export interface AssetInventory {
     readonly inc: readonly string[];
 }
 
+/** 程序化星球地表所需的三种源纹理 URL。 */
+export interface PlanetSurfaceTextureUrls {
+    readonly ocean: string;
+    readonly desert: string;
+    readonly forest: string;
+}
+
 export interface AssetResolver {
     /** 构建产物里真实存在的 GLB 模型名（不含目录与扩展名），例如 `smelter`、`turret-laser` */
     glbModelNames(): readonly string[];
@@ -70,4 +77,7 @@ export interface AssetResolver {
      * 返回 `null` 表示没有可用的地表贴图（退化纯色球体）。
      */
     planetSurfaceUrl(): string | null;
+
+    /** 获取内置海洋、沙地、森林纹理；两种构建都返回可直接加载的 URL。 */
+    planetSurfaceTextureUrls(): PlanetSurfaceTextureUrls;
 }

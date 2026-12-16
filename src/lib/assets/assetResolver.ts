@@ -142,4 +142,12 @@ export const assetResolver: AssetResolver = {
         // 因此固定用这个相对路径；文件缺失时由加载器兜底为纯色地表。
         return resolveAssetUrl("img/texture-3522.png");
     },
+
+    planetSurfaceTextureUrls() {
+        return {
+            ocean: resolveAssetUrl("img/icons/planet/ocean.png"),
+            desert: resolveAssetUrl("img/icons/planet/desert.png"),
+            forest: resolveAssetUrl("img/icons/planet/forest.png"),
+        };
+    },
 };

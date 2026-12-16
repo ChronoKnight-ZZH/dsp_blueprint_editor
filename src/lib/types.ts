@@ -56,8 +56,8 @@ export interface ViewerOptions {
     /**
      * 星球地表贴图 URL。
      *
-     * 省略：使用内置 `texture-3522.png`；传 `null`：纯色地表；
-     * 传自定义 URL：运行换图（无需重新构建）。
+     * 省略：使用内置海洋、沙地与森林纹理生成地表；传 `null`：纯色地表；
+     * 传自定义 URL：继续使用旧式单图地表（无需重新构建）。
      */
     planetSurfaceUrl?: string | null;
     /**

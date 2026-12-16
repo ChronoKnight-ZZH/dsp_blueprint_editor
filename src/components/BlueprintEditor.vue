@@ -205,7 +205,7 @@ import {
     GAME_ATMOSPHERE_HEIGHT_RATIO,
     GAME_ATMOSPHERE_MANIFEST,
 } from "@/planet/gameManifest";
-import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
+import { applyProceduralPlanetSurface } from "@/planet/planetSurface";
 import {
     configureRendererShadow,
     markShadowDirty,
@@ -299,7 +299,7 @@ const planetScene = createPlanetScene(PLANET_RADIUS, PLANET_SEGMENT);
 scene.add(planetScene.root);
 
 // 地表贴图：异步加载，先于 `planetScene.dispose()` 释放（撤下 material.map）
-const planetSurface = applyPlanetSurfaceTexture(planetScene.sphereMaterial);
+const planetSurface = applyProceduralPlanetSurface(planetScene.sphereMaterial);
 onUnmounted(() => planetSurface.dispose());
 
 // 星球球体 / 网格 / 固定太阳的 shadow map 都由 `planetScene` 持有。

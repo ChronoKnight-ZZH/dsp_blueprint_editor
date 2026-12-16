@@ -53,7 +53,10 @@ import type {
     PlanetRenderPass,
     PlanetPassRenderer,
 } from "@/planet/planetRenderPass";
-import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
+import {
+    applyPlanetSurfaceTexture,
+    applyProceduralPlanetSurface,
+} from "@/planet/planetSurface";
 import type { PlanetSurfaceHandle } from "@/planet/planetSurface";
 import {
     configureRendererShadow,
@@ -108,7 +111,7 @@ export interface RenderCoreOptions {
     autoResize?: boolean;
     pixelRatio?: number;
     /**
-     * 星球地表贴图 URL；省略时用内置 `texture-3522.png`，`null` = 纯色地表。
+     * 星球地表覆盖方式：省略时使用内置三地表生成；传 URL 使用旧式单图；`null` 保留纯色地表。
      * 传 CDN / 本地自定义图片即可在不重新构建的情况下换地表。
      */
     planetSurfaceUrl?: string | null;
@@ -339,11 +342,13 @@ export class RenderCore {
         this.scene.add(this.planet.root);
         // 大气昼/夜与星球受光面用同一个太阳方向（原版 `_SunDir` = 光源位置 − target）
         this.renderPass.setSunDirection(sunDirectionOf(this.planet.dirLight));
-        // 地表贴图：默认内置资源，可通过 `planetSurfaceUrl` 覆盖（null = 纯色）
-        this.planetSurface = applyPlanetSurfaceTexture(
-            this.planet.sphereMaterial,
-            { url: options.planetSurfaceUrl }
-        );
+        // 省略 URL 时生成三地表；显式 URL 保留旧式单图覆盖，null 继续用于纯色回退。
+        this.planetSurface = options.planetSurfaceUrl === undefined
+            ? applyProceduralPlanetSurface(this.planet.sphereMaterial)
+            : applyPlanetSurfaceTexture(
+                this.planet.sphereMaterial,
+                { url: options.planetSurfaceUrl }
+            );
         // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
         // 厚度取 manifest 的真实大气壳，边缘光环才能贴住大气 Pass 求交的外球
         this.sky = createSkyGradient({

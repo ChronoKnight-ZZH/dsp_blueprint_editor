@@ -15,6 +15,7 @@
  */
 
 import {
+    CanvasTexture,
     LinearFilter,
     LinearMipmapLinearFilter,
     RepeatWrapping,
@@ -24,6 +25,9 @@ import {
 } from "three";
 import type { MeshStandardMaterial } from "three";
 import { assetResolver } from "@lib/asset-resolver";
+import { generateSurfaceTexture } from "./surface/SurfaceTextureComposer";
+import type { GenerateSurfaceOptions } from "./surface/SurfaceTextureComposer";
+import type { PlanetSurfaceTextureUrls } from "@/lib/assets/types";
 
 /** 地表贴图的最长边上限（超过则 CPU 降采样）；2048 → 1024 可省约 16 MB 显存 */
 export const PLANET_SURFACE_MAX_SIZE = 1024;
@@ -52,6 +56,16 @@ export interface PlanetSurfaceOptions {
 export interface PlanetSurfaceHandle {
     /** 取消尚未完成的加载并释放已上传的贴图 */
     dispose(): void;
+}
+
+/** 程序化地表的可配置资源；未传纹理时使用构建内置的三张图片。 */
+export interface ProceduralPlanetSurfaceOptions extends GenerateSurfaceOptions {
+    textures?: PlanetSurfaceTextureUrls;
+}
+
+/** 程序化地表句柄；ready 在成功、失败或取消后都会完成。 */
+export interface ProceduralPlanetSurfaceHandle extends PlanetSurfaceHandle {
+    ready: Promise<void>;
 }
 
 /** 把贴图源降到最长边 `maxSize`；无法读取尺寸时原样返回 */
@@ -147,6 +161,63 @@ export function applyPlanetSurfaceTexture(
             }
             texture.dispose();
             texture = null;
+        },
+    };
+}
+
+/**
+ * 异步生成海洋、沙地和森林混合地表，并绑定到共享的星球材质。
+ * 句柄仅拥有生成的纹理；释放会取消尚未完成的工作并恢复之前的 map，不释放材质。
+ */
+export function applyProceduralPlanetSurface(
+    material: MeshStandardMaterial,
+    options: ProceduralPlanetSurfaceOptions = {}
+): ProceduralPlanetSurfaceHandle {
+    const textures = options.textures ?? assetResolver.planetSurfaceTextureUrls();
+    const controller = new AbortController();
+    const previousMap = material.map;
+    let disposed = false;
+    let generatedTexture: CanvasTexture | null = null;
+
+    const ready = generateSurfaceTexture(textures, {
+        map: options.map,
+        composer: options.composer,
+        signal: controller.signal,
+    }).then((texture) => {
+        if (disposed) {
+            texture.dispose();
+            return;
+        }
+
+        generatedTexture = texture;
+        material.map = texture;
+        material.needsUpdate = true;
+    }).catch((error: unknown) => {
+        const isAbort =
+            error instanceof Error && error.name === "AbortError";
+        if (!disposed && !isAbort) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                "[planet] 程序化地表生成失败，保留星球纯色材质：",
+                error
+            );
+        }
+    });
+
+    return {
+        ready,
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            controller.abort();
+
+            if (generatedTexture === null) return;
+            if (material.map === generatedTexture) {
+                material.map = previousMap;
+                material.needsUpdate = true;
+            }
+            generatedTexture.dispose();
+            generatedTexture = null;
         },
     };
 }
