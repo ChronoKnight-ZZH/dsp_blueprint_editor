@@ -7,7 +7,6 @@ import type { RealisticPlanetOptionsInput } from "@/planet/realisticPlanetOption
 export type {
     RealisticPlanetOptions,
     RealisticPlanetOptionsInput,
-    RealisticPlanetSurfaceMode,
 } from "@/planet/realisticPlanetOptions";
 
 /**
@@ -68,7 +67,8 @@ export interface ViewerOptions {
      */
     planetSurfaceUrl?: string | null;
     /**
-     * 可选的真实大气与程序化云层参数。省略或 `enabled: false` 时保持旧 Manifest 外观；
+     * 可选的真实大气与程序化云层参数。默认启用（散射大气 + 程序化云层）；
+     * 传 `{ enabled: false }` 可保持旧 Manifest 外观。
      * 该模式首版不加载外部云图，且云层按场景深度截断。
      */
     realisticPlanet?: RealisticPlanetOptionsInput;
@@ -101,6 +101,8 @@ export interface ViewerOptions {
      *
      * `'editor'` 复刻编辑器当前观感（灰白星球 + 天光/星空背景），是默认主题；
      * `'auto'` 跟随系统 `prefers-color-scheme` 在 `'dark'` / `'light'` 之间切换。
+     * 黑白主题受 `config/persistence.config.js` 的 `monochromeThemes` 开关控制，
+     * 关闭时传入非 `'editor'` 值会回退到 `'editor'`。
      * default `'editor'`。
      */
     theme?: ThemeName;
@@ -150,8 +152,9 @@ export interface BuildingInfoPayload {
  * 3D 场景主题名。
  *
  * - `'editor'`：复刻编辑器当前观感（灰白星球、白色经纬网格、黑底 + 天光/星空），默认主题
- * - `'dark'` / `'light'`：对齐 v1 的两套纯色板主题
- * - `'auto'`：跟随系统在 `'dark'` / `'light'` 之间切换
+ * - `'dark'` / `'light'`：对齐 v1 的两套纯色板主题；受 `config/persistence.config.js`
+ *   的 `monochromeThemes` 开关控制，关闭时回退 `editor`
+ * - `'auto'`：跟随系统在 `'dark'` / `'light'` 之间切换；同样受黑白主题开关控制
  */
 export type ThemeName = "dark" | "light" | "editor" | "auto";
 

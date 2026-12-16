@@ -35,7 +35,7 @@ import type {
     ViewerRenderSettings,
 } from "@/render/renderSettingsTypes";
 import type { BuildingPickPayload, ThemeColors, ThemeName } from "../types";
-import { THEME_PALETTE, resolveTheme } from "./theme";
+import { THEME_PALETTE, normalizeThemeName, resolveTheme } from "./theme";
 import {
     HOME_CAMERA_RADIUS,
     PLANET_RADIUS,
@@ -114,7 +114,7 @@ export interface RenderCoreOptions {
      * 传 CDN / 本地自定义图片即可在不重新构建的情况下换地表。
      */
     planetSurfaceUrl?: string | null;
-    /** 可选真实大气与程序化云层；省略时保留旧 Manifest 外观。 */
+    /** 可选真实大气与程序化云层；省略时默认启用散射大气与云层。 */
     realisticPlanet?: RealisticPlanetOptionsInput;
     /** 测试注入：jsdom 无 WebGL */
     createRenderer?: (canvas: HTMLCanvasElement) => WebGLRendererLike;
@@ -218,8 +218,6 @@ export class RenderCore {
     private readonly planet: PlanetSceneParts;
     /** 地表贴图句柄（异步加载；dispose 时撤下 map 并释放纹理） */
     private readonly planetSurface: PlanetSurfaceHandle;
-    /** 是否按真实模式显示程序化海陆图；主题 tint 不能覆盖海陆颜色。 */
-    private readonly realisticPlanetSurfaceEnabled: boolean;
     /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
     private readonly sky: SkyGradient;
     private readonly iconTexture: IconTexture;
@@ -328,9 +326,6 @@ export class RenderCore {
         configureRenderer(this.renderer);
         // 固定太阳的阴影贴图：两条渲染路径（编辑器 / 库）共用同一套开关。
         configureRendererShadow(this.renderer);
-        this.realisticPlanetSurfaceEnabled = realisticPlanet.enabled &&
-            realisticPlanet.surface.enabled &&
-            realisticPlanet.surface.mode === "realistic";
         // 统一屏幕管线：真实 renderer 结构上满足 PlanetPassRenderer。
         // 大气材质参数直接取游戏 manifest（src/data/manifest.json）。
         this.renderPass = createPlanetRenderPass(
@@ -355,10 +350,7 @@ export class RenderCore {
         // 地表贴图：默认内置资源，可通过 `planetSurfaceUrl` 覆盖（null = 纯色）
         this.planetSurface = applyPlanetSurfaceTexture(
             this.planet.sphereMaterial,
-            {
-                url: options.planetSurfaceUrl,
-                mode: this.realisticPlanetSurfaceEnabled ? "realistic" : "legacy",
-            }
+            { url: options.planetSurfaceUrl }
         );
         // 天光/星空背景：复刻编辑器当前观感（平视时地平线雾带 + 星空，拉远时星球大气边缘光）
         // 厚度取 manifest 的真实大气壳，边缘光环才能贴住大气 Pass 求交的外球
@@ -765,8 +757,9 @@ export class RenderCore {
      */
     setTheme(theme: ThemeName): void {
         if (this.disposed) return;
-        this.theme = resolveTheme(theme);
-        this.skyEnabled = theme === "editor";
+        const resolvedTheme = normalizeThemeName(theme);
+        this.theme = resolveTheme(resolvedTheme);
+        this.skyEnabled = resolvedTheme === "editor";
         this.applyTheme();
         this.refreshSubscriptStyle();
     }
@@ -801,9 +794,7 @@ export class RenderCore {
         // 大气渐变；反过来（有星空没有大气）则是 v1 的纯色太空。
         this.renderPass.setAtmosphereEnabled(this.skyEnabled);
         this.scene.background = new Color(this.theme.sceneBackground);
-        this.planet.sphereMaterial.color.setHex(
-            this.realisticPlanetSurfaceEnabled ? 0xffffff : this.theme.planet
-        );
+        this.planet.sphereMaterial.color.setHex(this.theme.planet);
         // 网格是单 Mesh 着色器：主题色写 uGridColor
         this.planet.setGridColor(this.theme.grid);
     }

@@ -25,5 +25,8 @@ module.exports = {
         // 直接给 buildBuildings 传 enableCargoAppearance: false 覆盖
         __DSP_CARGO_APPEARANCE_ENABLED__:
             require('./config/persistence.config').cargoAppearance?.web === true,
+        // lib 黑白主题全局开关：单测按编辑器（Web 端）的配置跑。
+        __DSP_MONOCHROME_THEMES_ENABLED__:
+            require('./config/persistence.config').monochromeThemes?.web === true,
     },
 }

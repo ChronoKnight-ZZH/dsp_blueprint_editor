@@ -188,6 +188,9 @@ function createConfig(kind, inventory) {
                 // 货物外观（传送带 iconId → 配色/材质/图标）的全局开关：取
                 // config/persistence.config.js 的 `cargoAppearance.lib` 字段。
                 __DSP_CARGO_APPEARANCE_ENABLED__: JSON.stringify(persistence.cargoAppearance?.lib === true),
+                // lib 黑白主题（dark / light / auto）开关：取 config/persistence.config.js 的
+                // `monochromeThemes.lib` 字段；关闭时只保留 editor 主题。
+                __DSP_MONOCHROME_THEMES_ENABLED__: JSON.stringify(persistence.monochromeThemes?.lib === true),
             }),
             // 单文件产物：把 gltf-loader 动态 import 拆出来的 chunk 合并回主 chunk
             new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),

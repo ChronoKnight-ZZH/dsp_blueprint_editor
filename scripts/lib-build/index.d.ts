@@ -162,7 +162,9 @@ export interface SettingsPort {
 // ---------------------------------------------------------------- 构造参数 / 回调
 
 /** 3D 主题名。
- * `'editor'` 复刻编辑器当前观感（默认）；`'auto'` 跟随系统在 dark / light 间切换。
+ * `'editor'` 复刻编辑器当前观感（默认）；`'dark'` / `'light'` / `'auto'`
+ * 受构建开关 `config/persistence.config.js` 的 `monochromeThemes` 控制，
+ * 关闭时非 `'editor'` 主题回退到 `'editor'`。
  */
 export type ThemeName = 'dark' | 'light' | 'editor' | 'auto';
 

@@ -1,5 +1,26 @@
 import type { ThemeColors, ThemeName } from "../types";
 
+declare const __DSP_MONOCHROME_THEMES_ENABLED__: boolean | null | undefined;
+
+/**
+ * lib 黑白主题（`dark` / `light` / `auto`）的构建期开关。
+ *
+ * 来源是 `config/persistence.config.js` 的 `monochromeThemes.lib`（单测取 `web`）。
+ * 未注入常量时默认开启；关闭后只保留 `editor` 主题。
+ */
+export function isMonochromeThemeEnabled(): boolean {
+    return typeof __DSP_MONOCHROME_THEMES_ENABLED__ === "undefined" ||
+        __DSP_MONOCHROME_THEMES_ENABLED__ === null
+        ? true
+        : __DSP_MONOCHROME_THEMES_ENABLED__ === true;
+}
+
+/** 归一化主题名：黑白主题开关关闭时，所有非 `editor` 主题都回退到 `editor`。 */
+export function normalizeThemeName(theme: ThemeName): ThemeName {
+    if (!isMonochromeThemeEnabled() && theme !== "editor") return "editor";
+    return theme;
+}
+
 /**
  * 主题色板与解析（dark / light 对齐 v1 的 `Pu` / `resolveTheme`）。
  *
@@ -40,6 +61,7 @@ export const THEME_PALETTE: Record<"dark" | "light" | "editor", ThemeColors> = {
  * 无 `window`（SSR / 单测 node 环境）时回落到 dark。返回值是副本，调用方可自由修改。
  */
 export function resolveTheme(theme: ThemeName): ThemeColors {
+    theme = normalizeThemeName(theme);
     if (theme === "auto") {
         const prefersLight =
             typeof window !== "undefined" &&

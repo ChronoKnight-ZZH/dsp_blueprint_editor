@@ -70,7 +70,6 @@ export type {
     RealisticPlanetOptionsInput,
     RealisticAtmosphereMode,
     RealisticPlanetQuality,
-    RealisticPlanetSurfaceMode,
 } from "./realisticPlanetOptions";
 
 /** 主相机需要提供 near/far（PerspectiveCamera / OrthographicCamera 均满足） */
@@ -90,7 +89,7 @@ export interface PlanetRenderPass {
     setAtmosphereEnabled(enabled: boolean): void;
     /** 固定太阳方向（世界空间，指向太阳） */
     setSunDirection(direction: Vector3): void;
-    /** 更新可选真实大气和程序化云层参数；缺省配置不会启用新效果。 */
+    /** 更新可选真实大气和程序化云层参数；省略字段沿用默认值。 */
     setRealisticPlanetOptions(options: RealisticPlanetOptionsInput): void;
     dispose(): void;
 }
@@ -104,7 +103,7 @@ export interface PlanetRenderPassOptions {
     localPosition?: Vector3;
     /** 游戏 manifest 的大气材质：`manifest.environment.atmosphere`。 */
     atmosphereManifest: AtmosphereManifest;
-    /** 可选真实大气和程序化云层；缺省时保持原 Manifest 渲染路径。 */
+    /** 可选真实大气和程序化云层；省略时使用默认配置（散射大气 + 云层）。 */
     realisticPlanet?: RealisticPlanetOptionsInput;
     /** 可选 OverlayPass，插入 AtmospherePass 之后。 */
     overlayPass?: Pass;

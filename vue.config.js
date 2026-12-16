@@ -106,6 +106,8 @@ module.exports = defineConfig({
                 // config/persistence.config.js 的 `cargoAppearance.web` 字段。
                 // 关闭后 buildBuildings 不再查材质表，全部货物走默认外观。
                 __DSP_CARGO_APPEARANCE_ENABLED__: JSON.stringify(persistence.cargoAppearance?.web === true),
+                // lib 黑白主题开关：唯一来源是 config/persistence.config.js 的 `monochromeThemes.web` 字段。
+                __DSP_MONOCHROME_THEMES_ENABLED__: JSON.stringify(persistence.monochromeThemes?.web === true),
             }),
         ],
     },

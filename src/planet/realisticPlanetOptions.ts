@@ -7,7 +7,6 @@
 
 export type RealisticAtmosphereMode = "manifest" | "scattering";
 export type RealisticPlanetQuality = "low" | "medium" | "high";
-export type RealisticPlanetSurfaceMode = "legacy" | "realistic";
 
 /** 可直接交给后处理 Pass 的完整配置。 */
 export interface RealisticPlanetOptions {
@@ -38,10 +37,6 @@ export interface RealisticPlanetOptions {
         atmosphereSteps: number;
         cloudSteps: number;
     };
-    surface: {
-        enabled: boolean;
-        mode: RealisticPlanetSurfaceMode;
-    };
 }
 
 /** 用户可按需覆盖的配置；省略字段使用 {@link DEFAULT_REALISTIC_PLANET_OPTIONS}。 */
@@ -50,12 +45,11 @@ export type RealisticPlanetOptionsInput = {
     atmosphere?: Partial<RealisticPlanetOptions["atmosphere"]>;
     clouds?: Partial<RealisticPlanetOptions["clouds"]>;
     quality?: Partial<RealisticPlanetOptions["quality"]>;
-    surface?: Partial<RealisticPlanetOptions["surface"]>;
 };
 
-/** 新效果默认关闭，避免升级时改变既有 Manifest 外观和嵌入端截图。 */
+/** 默认开启，避免旧 Manifest 路径仍是缺省行为。 */
 export const DEFAULT_REALISTIC_PLANET_OPTIONS: RealisticPlanetOptions = {
-    enabled: false,
+    enabled: true,
     atmosphere: {
         enabled: true,
         mode: "scattering",
@@ -81,10 +75,6 @@ export const DEFAULT_REALISTIC_PLANET_OPTIONS: RealisticPlanetOptions = {
         preset: "medium",
         atmosphereSteps: 10,
         cloudSteps: 8,
-    },
-    surface: {
-        enabled: true,
-        mode: "realistic",
     },
 };
 
@@ -133,15 +123,10 @@ export function resolveRealisticPlanetOptions(
                 presetSteps[qualityPreset]?.clouds ??
                 DEFAULT_REALISTIC_PLANET_OPTIONS.quality.cloudSteps,
         },
-        surface: {
-            ...DEFAULT_REALISTIC_PLANET_OPTIONS.surface,
-            ...input.surface,
-        },
     };
     if (typeof result.enabled !== "boolean" ||
         typeof result.atmosphere.enabled !== "boolean" ||
-        typeof result.clouds.enabled !== "boolean" ||
-        typeof result.surface.enabled !== "boolean") {
+        typeof result.clouds.enabled !== "boolean") {
         throw new TypeError("真实星球开关必须是布尔值");
     }
     if (result.atmosphere.mode !== "manifest" &&
@@ -150,9 +135,6 @@ export function resolveRealisticPlanetOptions(
     }
     if (!["low", "medium", "high"].includes(result.quality.preset)) {
         throw new TypeError("真实星球 quality.preset 仅支持 low、medium 或 high");
-    }
-    if (result.surface.mode !== "legacy" && result.surface.mode !== "realistic") {
-        throw new TypeError("真实星球 surface.mode 仅支持 legacy 或 realistic");
     }
 
     const atmosphere = result.atmosphere;

@@ -24,8 +24,6 @@ export type TextureChannel =
 export interface RenderSettings {
     /** 是否用外部 GLB 真实模型渲染；关闭后全部回退元数据方块 */
     showRealModels: boolean;
-    /** 下次导入时启用实验性的球壳云层与新大气散射；缺省关闭以保持旧场景外观 */
-    realisticPlanet: boolean;
     /** 贴图总开关；关闭后不挂任何外部通道贴图 */
     texturesEnabled: boolean;
     /** 各通道开关 */
@@ -61,7 +59,6 @@ const CHANNEL_KEYS: readonly TextureChannel[] = [
 function defaultSettings(): RenderSettings {
     return {
         showRealModels: false,
-        realisticPlanet: false,
         texturesEnabled: false,
         textures: {
             albedo: true,
@@ -84,7 +81,6 @@ function loadSettings(): RenderSettings {
 
         const saved = JSON.parse(raw) as {
             showRealModels?: unknown;
-            realisticPlanet?: unknown;
             texturesEnabled?: unknown;
             textures?: Partial<Record<TextureChannel, unknown>>;
             maxInstancesPerModel?: unknown;
@@ -92,8 +88,6 @@ function loadSettings(): RenderSettings {
 
         if (typeof saved.showRealModels === "boolean")
             settings.showRealModels = saved.showRealModels;
-        if (typeof saved.realisticPlanet === "boolean")
-            settings.realisticPlanet = saved.realisticPlanet;
         if (typeof saved.texturesEnabled === "boolean")
             settings.texturesEnabled = saved.texturesEnabled;
 
@@ -142,7 +136,6 @@ function copyRenderSettings(
     source: RenderSettings
 ): void {
     target.showRealModels = source.showRealModels;
-    target.realisticPlanet = source.realisticPlanet;
     target.texturesEnabled = source.texturesEnabled;
     Object.assign(target.textures, source.textures);
     target.maxInstancesPerModel = source.maxInstancesPerModel;
@@ -168,7 +161,6 @@ export function persistRenderSettings(): void {
             STORAGE_KEY,
             JSON.stringify({
                 showRealModels: renderSettings.showRealModels,
-                realisticPlanet: renderSettings.realisticPlanet,
                 texturesEnabled: renderSettings.texturesEnabled,
                 textures: { ...renderSettings.textures },
                 maxInstancesPerModel: Number.isFinite(
