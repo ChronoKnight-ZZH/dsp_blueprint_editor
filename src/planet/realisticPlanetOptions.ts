@@ -2,7 +2,7 @@
  * 真实星球模式的无框架配置。
  *
  * 该配置由编辑器与 BlueprintViewer 共用，并在进入 Shader 前补默认值、拒绝非法数值；
- * 首版只负责可选散射大气和程序化云层，旧 Manifest 路径仍是默认行为。
+ * 实际启用哪条路径由 `config/persistence.config.js` 的构建期开关统一决定。
  */
 
 export type RealisticAtmosphereMode = "manifest" | "scattering";

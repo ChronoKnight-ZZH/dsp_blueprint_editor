@@ -32,17 +32,17 @@ module.exports = {
         lib: true,
     },
     /**
-     * 黑白主题 / 网页端真实大气总开关。
+     * 黑白主题 / 大气层总开关。
      *
-     * - web：`false`（默认）→ 网页端开启真实大气与程序化云层（editor 观感）；
-     *   `true` → 关闭真实大气模式，回退旧 Manifest 大气与 skyGradient 边缘光。
-     * - lib：`false`（默认）→ 只保留 `editor` 主题（星球 + 天光/大气），
-     *   `dark` / `light` / `auto` 回退到 `editor`；`true` → 允许保留黑白主题。
+     * - web：`true` 开启 Manifest 大气与 skyGradient 边缘光；
+     *   `false` 关闭 Manifest 大气与 skyGradient 边缘光，切换真实大气与程序化云层。
+     * - lib：`true` 开启 Manifest 大气与 skyGradient 边缘光，并允许黑白主题；
+     *   `false` 关闭全部大气层 / 云层等效果，只保留 `editor` 主题。
      *
      * 改完必须重新构建对应产物才生效。
      */
     monochromeThemes: {
-        web: true,
-        lib: false,
+        web: false,
+        lib: true,
     },
 };

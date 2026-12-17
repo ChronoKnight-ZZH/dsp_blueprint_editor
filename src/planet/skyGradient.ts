@@ -95,6 +95,7 @@ uniform float uStar;
 uniform float uAtmosphere;
 uniform float uNebulaStrength;
 uniform float uPlanetRimEnabled;
+uniform float uAtmosphereLayerEnabled;
 
 varying vec2 vNdc;
 
@@ -159,12 +160,13 @@ void main() {
     float hScale = uAtmosphereScale;
     float hazeWidth = 6.76 / (hScale * hScale);        // 约 ±40° 的宽带（参考厚度）
     float rimWidth = 81.0 / (hScale * hScale);         // 约 ±12° 的亮边（参考厚度）
-    float haze = exp(-elevation * elevation * hazeWidth);
-    float rim = exp(-elevation * elevation * rimWidth);
+    float layer = uAtmosphereLayerEnabled;
+    float haze = exp(-elevation * elevation * hazeWidth) * layer;
+    float rim = exp(-elevation * elevation * rimWidth) * layer;
 
     vec3 color = mix(uZenith, uHorizon, haze);
-    color += uGlow * rim * 0.45 * uAtmosphere;
-    color = mix(uNadir, color, smoothstep(-0.30, 0.0, elevation));
+    color += uGlow * rim * 0.45 * uAtmosphere * layer;
+    color = mix(uNadir, color, smoothstep(-0.30, 0.0, elevation) * layer);
 
     // ---- 星空 ----
     float stars = starLayer(dir, 45.0, 0.965, 0.12)
@@ -192,7 +194,7 @@ void main() {
     float ring = exp(-ringDelta * ringDelta * 100.0);
     float halo = exp(-ringDelta * ringDelta * 10.0);
     color += uGlow * (ring + halo * 0.22) * outside * uAtmosphere *
-        uPlanetRimEnabled;
+        uPlanetRimEnabled * layer;
 
     // 渲染到线性 RT：先把“按 sRGB 直觉调好的颜色”转回线性，最终由
     // planetRenderPass 统一编码回 sRGB；观感与原实现一致。
@@ -206,6 +208,8 @@ export interface SkyGradient {
     mesh: Mesh<BufferGeometry, ShaderMaterial>;
     /** 真实散射模式开启时关闭背景中的旧星球光环，星空与星云仍保留。 */
     setPlanetRimEnabled(enabled: boolean): void;
+    /** 关闭后只保留星空 / 星云，不再绘制地平线雾带与大气辉光。 */
+    setAtmosphereEnabled(enabled: boolean): void;
     dispose(): void;
 }
 
@@ -251,6 +255,7 @@ export function createSkyGradient(
             uAtmosphere: { value: options.atmosphereStrength ?? 0.3 },
             uNebulaStrength: { value: options.nebulaStrength ?? 1.5 },
             uPlanetRimEnabled: { value: 1 },
+            uAtmosphereLayerEnabled: { value: 1 },
         },
         vertexShader,
         fragmentShader,
@@ -285,6 +290,9 @@ export function createSkyGradient(
         mesh,
         setPlanetRimEnabled(enabled) {
             material.uniforms.uPlanetRimEnabled.value = enabled ? 1 : 0;
+        },
+        setAtmosphereEnabled(enabled) {
+            material.uniforms.uAtmosphereLayerEnabled.value = enabled ? 1 : 0;
         },
         dispose() {
             geometry.dispose();

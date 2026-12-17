@@ -201,7 +201,7 @@ import {
 } from "@/lib/core/sceneCache";
 import { createPlanetScene } from "@/planet/planetScene";
 import { createPlanetRenderPass } from "@/planet/planetRenderPass";
-import { isMonochromeThemeEnabled } from "@/lib/core/theme";
+import { getPlanetEffectsConfig } from "@/planet/planetEffectsConfig";
 import {
     GAME_ATMOSPHERE_HEIGHT_RATIO,
     GAME_ATMOSPHERE_MANIFEST,
@@ -336,15 +336,14 @@ configureRenderer(renderer);
 // 大气材质只读游戏 manifest（src/data/manifest.json）的真实参数。
 // 观察中心用可复用的 Vector3，逐帧跟随相机的球面锚点，供昼/夜与日出散射判断。
 const planetFocus = new Vector3(0, 0, 1);
-// 网页端真实大气与云层由 config/persistence.config.js 的
-// `monochromeThemes.web` 控制：关闭黑白主题（默认 false）时开启真实大气，
-// 开启黑白主题时回退旧 Manifest 大气，避免设置页再单独维护一个开关。
-const realisticPlanetEnabled = !isMonochromeThemeEnabled();
+// 网页端大气效果由 config/persistence.config.js 的 `monochromeThemes.web`
+// 统一控制：true = Manifest 大气 + skyGradient 边缘光；false = 真实大气 + 程序化云层。
+const planetEffects = getPlanetEffectsConfig("web");
 const planetPass = createPlanetRenderPass(renderer, {
     planetRadius: PLANET_RADIUS,
     localPosition: planetFocus,
     atmosphereManifest: GAME_ATMOSPHERE_MANIFEST,
-    realisticPlanet: { enabled: realisticPlanetEnabled },
+    realisticPlanet: { enabled: planetEffects.realisticPlanet },
 });
 // 大气的昼/夜、日出散射必须与星球受光面用同一个太阳方向：取平行光
 // 「位置 − target」，与原版 `_SunDir` 一致（index.js:24546），而不是蓝图中心法线。
@@ -380,7 +379,8 @@ const sky = createSkyGradient({
     atmosphereHeight: PLANET_RADIUS * GAME_ATMOSPHERE_HEIGHT_RATIO,
 });
 // 真实大气启用时已由散射 Pass 负责星球边缘光，关掉 skyGradient 里重复的 ring/halo。
-sky.setPlanetRimEnabled(!realisticPlanetEnabled);
+sky.setAtmosphereEnabled(planetEffects.skyAtmosphere);
+sky.setPlanetRimEnabled(planetEffects.skyRim);
 scene.add(sky.mesh);
 onUnmounted(() => {
     scene.remove(sky.mesh);

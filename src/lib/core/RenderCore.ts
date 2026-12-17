@@ -54,7 +54,10 @@ import type {
     PlanetPassRenderer,
 } from "@/planet/planetRenderPass";
 import type { RealisticPlanetOptionsInput } from "@/planet/realisticPlanetOptions";
-import { resolveRealisticPlanetOptions } from "@/planet/realisticPlanetOptions";
+import {
+    getPlanetEffectsConfig,
+    type PlanetEffectsConfig,
+} from "@/planet/planetEffectsConfig";
 import { applyPlanetSurfaceTexture } from "@/planet/planetSurface";
 import type { PlanetSurfaceHandle } from "@/planet/planetSurface";
 import {
@@ -114,7 +117,7 @@ export interface RenderCoreOptions {
      * 传 CDN / 本地自定义图片即可在不重新构建的情况下换地表。
      */
     planetSurfaceUrl?: string | null;
-    /** 可选真实大气与程序化云层；省略时默认启用散射大气与云层。 */
+    /** 可选真实大气与程序化云层；保留字段兼容，实际效果由 `config/persistence.config.js` 统一控制。 */
     realisticPlanet?: RealisticPlanetOptionsInput;
     /** 测试注入：jsdom 无 WebGL */
     createRenderer?: (canvas: HTMLCanvasElement) => WebGLRendererLike;
@@ -220,6 +223,8 @@ export class RenderCore {
     private readonly planetSurface: PlanetSurfaceHandle;
     /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
     private readonly sky: SkyGradient;
+    /** 构建期大气 / 云层 / skyGradient 效果开关（lib 端解析结果）。 */
+    private readonly planetEffects: PlanetEffectsConfig;
     private readonly iconTexture: IconTexture;
     private resizeObserver: ResizeObserver | null = null;
     private readonly pixelRatio: number;
@@ -277,9 +282,15 @@ export class RenderCore {
     private selectedIndexesState: number[] = [];
 
     constructor(options: RenderCoreOptions) {
-        const realisticPlanet = resolveRealisticPlanetOptions(
-            options.realisticPlanet
-        );
+        // lib 端由统一构建开关决定：true 使用 Manifest 大气 + skyGradient
+        // 边缘光；false 关闭全部大气层 / 云层 / 天空大气效果。
+        const planetEffects = getPlanetEffectsConfig("lib");
+        this.planetEffects = planetEffects;
+        const realisticPlanet: RealisticPlanetOptionsInput = {
+            enabled: planetEffects.realisticPlanet,
+            atmosphere: { enabled: planetEffects.realisticPlanet },
+            clouds: { enabled: planetEffects.realisticPlanet },
+        };
         this.container = options.container;
         this.settings = { ...options.settings };
         this.precompileEnabled = options.precompile === true;
@@ -358,10 +369,8 @@ export class RenderCore {
             planetRadius: PLANET_RADIUS,
             atmosphereHeight: PLANET_RADIUS * GAME_ATMOSPHERE_HEIGHT_RATIO,
         });
-        this.sky.setPlanetRimEnabled(
-            !(realisticPlanet.enabled && realisticPlanet.atmosphere.enabled &&
-                realisticPlanet.atmosphere.mode === "scattering")
-        );
+        this.sky.setAtmosphereEnabled(planetEffects.skyAtmosphere);
+        this.sky.setPlanetRimEnabled(planetEffects.skyRim);
         this.scene.add(this.sky.mesh);
         // 默认套用 editor 主题（编辑器实际生效的观感）
         this.applyTheme();
@@ -792,7 +801,10 @@ export class RenderCore {
         this.sky.mesh.visible = this.skyEnabled;
         // 大气必须跟着天光一起开关：关掉星空却保留大气，背景会变成一片没有星空的
         // 大气渐变；反过来（有星空没有大气）则是 v1 的纯色太空。
-        this.renderPass.setAtmosphereEnabled(this.skyEnabled);
+        // lib 构建开关为 false 时全部大气层效果关闭，只剩星空背景。
+        this.renderPass.setAtmosphereEnabled(
+            this.skyEnabled && this.planetEffects.manifestAtmosphere
+        );
         this.scene.background = new Color(this.theme.sceneBackground);
         this.planet.sphereMaterial.color.setHex(this.theme.planet);
         // 网格是单 Mesh 着色器：主题色写 uGridColor

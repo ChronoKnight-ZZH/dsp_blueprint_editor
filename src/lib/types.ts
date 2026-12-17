@@ -67,9 +67,9 @@ export interface ViewerOptions {
      */
     planetSurfaceUrl?: string | null;
     /**
-     * 可选的真实大气与程序化云层参数。默认启用（散射大气 + 程序化云层）；
-     * 传 `{ enabled: false }` 可保持旧 Manifest 外观。
-     * 该模式首版不加载外部云图，且云层按场景深度截断。
+     * 可选的真实大气与程序化云层参数（保留接口兼容）。
+     * 发布库实际效果由 `config/persistence.config.js` 的 `monochromeThemes.lib`
+     * 统一控制：`true` 走 Manifest 大气 + skyGradient 边缘光，`false` 关闭全部大气与云层。
      */
     realisticPlanet?: RealisticPlanetOptionsInput;
     /**
