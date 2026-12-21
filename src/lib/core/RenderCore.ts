@@ -221,7 +221,7 @@ export class RenderCore {
     private readonly planet: PlanetSceneParts;
     /** 地表贴图句柄（异步加载；dispose 时撤下 map 并释放纹理） */
     private readonly planetSurface: PlanetSurfaceHandle;
-    /** 天光/星空背景；仅 `editor` 主题显示（与编辑器当前观感一致） */
+    /** 天光/星空背景；是否绘制大气雾带与边缘光由构建期效果开关决定，与主题无关 */
     private readonly sky: SkyGradient;
     /** 构建期大气 / 云层 / skyGradient 效果开关（lib 端解析结果）。 */
     private readonly planetEffects: PlanetEffectsConfig;
@@ -249,8 +249,6 @@ export class RenderCore {
     private callbacks: NonNullable<RenderCoreOptions["callbacks"]>;
     /** 当前主题色（默认 editor，复刻编辑器当前观感） */
     private theme: ThemeColors = { ...THEME_PALETTE.editor };
-    /** 是否显示天光/星空背景（只属于 `editor` 主题） */
-    private skyEnabled = true;
     /** 模型到达 → 150ms 合并重建 */
     private modelTimer: number | null = null;
     private offModelsChanged: (() => void) | null = null;
@@ -768,7 +766,6 @@ export class RenderCore {
         if (this.disposed) return;
         const resolvedTheme = normalizeThemeName(theme);
         this.theme = resolveTheme(resolvedTheme);
-        this.skyEnabled = resolvedTheme === "editor";
         this.applyTheme();
         this.refreshSubscriptStyle();
     }
@@ -797,14 +794,11 @@ export class RenderCore {
     }
 
     private applyTheme(): void {
-        // 天光/星空只属于 editor 主题；dark/light 保持 v1 的纯色背景
-        this.sky.mesh.visible = this.skyEnabled;
-        // 大气必须跟着天光一起开关：关掉星空却保留大气，背景会变成一片没有星空的
-        // 大气渐变；反过来（有星空没有大气）则是 v1 的纯色太空。
+        // 主题只控制配色；Manifest 大气与 skyGradient 边缘光由构建期效果开关决定，
+        // 不能跟着主题隐藏，否则 lib 的黑白主题下渲染层效果会全部消失。
+        this.sky.mesh.visible = true;
         // lib 构建开关为 false 时全部大气层效果关闭，只剩星空背景。
-        this.renderPass.setAtmosphereEnabled(
-            this.skyEnabled && this.planetEffects.manifestAtmosphere
-        );
+        this.renderPass.setAtmosphereEnabled(this.planetEffects.manifestAtmosphere);
         this.scene.background = new Color(this.theme.sceneBackground);
         this.planet.sphereMaterial.color.setHex(this.theme.planet);
         // 网格是单 Mesh 着色器：主题色写 uGridColor
