@@ -79,16 +79,31 @@
     }
 }
 
-/* ---------- Tab ---------- */
+/* ---------- Tab：与配方窗口的 .bw-mode 同属一套玻璃风按钮 ---------- */
 .icon-tab {
     display: inline-block;
     text-align: center;
     opacity: 0.6;
     cursor: pointer;
-    transition: opacity 0.15s;
+    padding: 5px 8px;
+    border: 1px solid rgba(155, 199, 236, 0.3);
+    border-radius: 4px;
+    background: rgba(8, 32, 63, 0.3);
+    color: #e5e6e6;
+    transition:
+        opacity 0.15s,
+        background 0.15s,
+        border-color 0.15s;
+
+    &:hover {
+        background: rgba(95, 151, 204, 0.24);
+    }
 
     &.active {
         opacity: 1;
+        border-color: rgba(183, 216, 245, 0.72);
+        background: rgba(54, 111, 168, 0.34);
+        color: #fff;
     }
 
     img {

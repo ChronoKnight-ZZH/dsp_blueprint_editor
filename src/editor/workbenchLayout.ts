@@ -19,7 +19,7 @@ export interface WorkbenchLayout {
 /** 尺寸边界：底部面板的上限依赖视口高度，由调用方传入 */
 export const WORKBENCH_LIMITS = {
     left: { min: 200, max: 480, default: 260 },
-    right: { min: 220, max: 560, default: 320 },
+    right: { min: 220, max: 560, default: 392 },
     bottom: { min: 120, default: 220 },
 } as const;
 

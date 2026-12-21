@@ -1,51 +1,48 @@
 <template>
-    <div
-        class="tag-input"
-        :class="{
-            multiline: props.multiline,
-            disabled: props.disabled,
-            invalid: props.invalid,
-            'is-empty': empty,
-            'picker-open': pickerOpen,
-        }"
-    >
-        <div
-            :id="props.inputId"
-            ref="editorRef"
-            class="tag-input-editor"
-            :class="{ 'is-empty': empty }"
-            :contenteditable="!props.disabled"
-            :data-placeholder="props.placeholder"
-            role="textbox"
-            :aria-multiline="props.multiline"
-            :aria-invalid="props.invalid || undefined"
-            spellcheck="false"
-            @input="onInput"
-            @keydown="onKeydown"
-            @paste.prevent="onPaste"
-            @copy="onCopy"
-            @cut="onCut"
-            @focus="onFocus"
-            @blur="onBlur"
-            @compositionstart="composing = true"
-            @compositionend="onCompositionEnd"
-        ></div>
-        <button
-            ref="btnRef"
-            type="button"
-            class="tag-input-btn"
-            tabindex="-1"
-            :disabled="props.disabled"
-            :title="t('插入图标')"
-            @mousedown.prevent="rememberSelection"
-            @click="openPicker"
-        >
-            <img
-                src="@/assets/icons/ui/ui-insert-icon-40.png"
-                alt=""
-                draggable="false"
-            />
-        </button>
+    <div class="bp-text-field" :class="{ multiline: props.multiline }">
+        <div class="bp-text-editor" :class="{ 'is-picking': pickerOpen }">
+            <div
+                :id="props.inputId"
+                ref="editorRef"
+                class="bp-icon-input"
+                :class="{ 'is-empty': empty }"
+                :contenteditable="!props.disabled"
+                :data-placeholder="props.placeholder"
+                role="textbox"
+                :aria-multiline="props.multiline"
+                :aria-invalid="props.invalid || undefined"
+                :aria-readonly="props.disabled ? 'true' : undefined"
+                spellcheck="false"
+                @input="onInput"
+                @keydown="onKeydown"
+                @paste.prevent="onPaste"
+                @copy="onCopy"
+                @cut="onCut"
+                @focus="onFocus"
+                @blur="onBlur"
+                @compositionstart="composing = true"
+                @compositionend="onCompositionEnd"
+            ></div>
+            <button
+                ref="btnRef"
+                type="button"
+                class="bp-insert-icon"
+                tabindex="-1"
+                :disabled="props.disabled"
+                :title="t('插入图标')"
+                :aria-label="t('插入图标')"
+                :aria-expanded="pickerOpen"
+                @mousedown.prevent="rememberSelection"
+                @click="openPicker"
+            >
+                <img
+                    v-if="!props.disabled"
+                    src="@/assets/icons/ui/ui-insert-icon-40.png"
+                    alt=""
+                    draggable="false"
+                />
+            </button>
+        </div>
         <TagPicker
             v-if="pickerOpen"
             mode="text"
@@ -104,13 +101,14 @@ let focused = false;
 
 function createIconNode(entry: TagIconEntry, includeName: boolean) {
     const span = document.createElement("span");
-    span.className = "tag-inline-icon";
+    span.className = "bp-inline-icon";
     span.contentEditable = "false";
     span.dataset.iconTag = `\\${entry.key}${includeName ? "-" : ""};`;
     span.title = entry.name;
     span.setAttribute("role", "img");
     span.setAttribute("aria-label", entry.name);
     const img = document.createElement("img");
+    img.className = "game-item-icon";
     img.alt = "";
     img.draggable = false;
     iconUrl(entry.iconId)
@@ -470,142 +468,6 @@ watch(
 );
 </script>
 
-<style lang="scss" scoped>
-.tag-input {
-    position: relative;
-    display: block;
-    box-sizing: border-box;
-    min-width: 0;
-    color: inherit;
-
-    &:focus-within {
-        outline: 1px solid var(--wb-accent, #8dbaff);
-        outline-offset: -1px;
-    }
-
-    &.invalid {
-        outline: 1px solid var(--wb-danger, #ff8a8a);
-        outline-offset: -1px;
-    }
-
-    &.disabled {
-        opacity: 0.55;
-        pointer-events: none;
-    }
-}
-
-/* 普通文本字段沿用旧 input/textarea 的通用外观；属性名/值有各自的游戏风样式 */
-.tag-input:not(.prop-name):not(.prop-value) {
-    width: 100%;
-    padding: 3px 4px;
-    font-size: 0.9rem;
-    background: #ffffff40;
-    border: 0;
-
-    &:focus-within {
-        background: #4f6671;
-    }
-}
-
-.tag-input.prop-name,
-.tag-input.prop-value {
-    width: 100%;
-    font-size: 0.9rem;
-}
-
-.tag-input-editor {
-    display: block;
-    box-sizing: border-box;
-    min-width: 0;
-    min-height: 1.5em;
-    padding-right: 22px;
-    white-space: pre;
-    overflow-x: auto;
-    overflow-y: hidden;
-    outline: none;
-    cursor: text;
-    font: inherit;
-    line-height: 1.35;
-    scrollbar-width: thin;
-
-    .multiline & {
-        min-height: 3.2em;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        overflow-x: hidden;
-        overflow-y: auto;
-    }
-
-    &.is-empty::before {
-        content: attr(data-placeholder);
-        color: rgba(255, 255, 255, 0.38);
-        pointer-events: none;
-    }
-
-    :deep(.tag-inline-icon) {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        vertical-align: middle;
-        user-select: none;
-
-        img {
-            width: 1.4em;
-            height: 1.4em;
-            object-fit: contain;
-            vertical-align: middle;
-        }
-    }
-}
-
-.tag-input-btn {
-    position: absolute;
-    right: 2px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 20px;
-    height: 20px;
-    padding: 2px;
-    box-sizing: border-box;
-    border: 1px solid transparent;
-    border-radius: 2px;
-    background: transparent;
-    opacity: 0;
-    visibility: hidden;
-    cursor: pointer;
-    transition: opacity 0.12s, background 0.12s, border-color 0.12s;
-
-    img {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        display: block;
-    }
-
-    .tag-input:hover &,
-    .tag-input:focus-within &,
-    .tag-input.picker-open & {
-        opacity: 1;
-        visibility: visible;
-    }
-
-    .tag-input:focus-within & {
-        background: #3f8cc4;
-        border-color: #8fd0ff;
-    }
-
-    &:hover {
-        background: #58ace6;
-        border-color: #b9e5ff;
-    }
-
-    @media (hover: none) {
-        opacity: 1;
-        visibility: visible;
-        background: rgba(100, 160, 220, 0.35);
-    }
-}
-</style>
 
 <i18n>
 {

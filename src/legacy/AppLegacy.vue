@@ -13,7 +13,13 @@
         <BlueprintEditor ref="renderer"
             v-model:selectedBuildingIndex="selectedBuildingIndex"
             @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)" @click-empty="palette?.collapse()" />
-        <div class="sidebar" :class="{ expanded: sidebarExpanded }">
+        <div
+            class="sidebar"
+            :class="{
+                expanded: sidebarExpanded,
+                'is-blueprint-page': activeTab === 'info',
+            }"
+        >
             <!-- 吸顶：四个 tab 跟随侧栏滚动固定在顶部，不随内容滚走 -->
             <div class="tab-bar">
                 <div class="info-tab tab" :class="{ active: activeTab === 'info' }" @click="activeTab = 'info'"></div>
@@ -1572,7 +1578,7 @@ body {
     }
 }
 
-/* 侧栏滚动时 tab 条固定在最上方；背景需不透明，避免滚动的列表从缝里透出来 */
+/* 侧栏滚动时 tab 条固定在最上方；背景透明，沿用侧栏统一底色 */
 .tab-bar {
     position: sticky;
     top: 0;
@@ -1580,8 +1586,7 @@ body {
     display: flex;
     margin: 0 -10px;
     padding: 0 10px;
-    background: #0b0f14f2;
-    backdrop-filter: blur(6px);
+    background: transparent;
 }
 
 .tab {
@@ -1799,299 +1804,6 @@ body {
         }
     }
 
-    /* ---------- 蓝图代码区样式微调 ---------- */
-    .bp-code {
-        word-break: break-all;
-        font-family: "Menlo", "Consolas", monospace;
-        font-size: 0.8rem;
-        line-height: 1.4;
-        background: #1e2a33;
-        border-radius: 4px;
-        padding: 6px;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-
-        &:focus {
-            background: #1e2a33;
-            border-color: #64a0dc;
-        }
-    }
-}
-
-/* ---------- 右侧信息页：游戏内「蓝图信息」面板版式 ---------- */
-.info-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-
-    /* 顶部：左侧字段区 + 右侧缩略图；作者 / 版本 / 新建属性在下方同一行 */
-    .info-head {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) clamp(88px, 18%, 120px);
-        grid-template-areas:
-            "fields thumb"
-            "meta meta";
-        align-items: start;
-        gap: 8px 12px;
-    }
-
-    .info-fields {
-        grid-area: fields;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .info-field-row {
-        display: flex;
-        align-items: flex-end;
-        gap: 6px;
-    }
-
-    .info-field {
-        flex: 1 1 0;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-    }
-
-    /* 作者 / 版本 / 新建属性同一行，按钮宽度与缩略图列一致，落在缩略图下方 */
-    .info-meta-row {
-        grid-area: meta;
-        display: grid;
-        grid-template-columns:
-            minmax(0, 1.4fr) minmax(0, 1fr) clamp(88px, 18%, 120px);
-        align-items: end;
-        gap: 8px;
-        min-width: 0;
-    }
-
-    .info-meta-row .info-field {
-        min-width: 0;
-    }
-
-    .prop-add {
-        white-space: nowrap;
-    }
-
-    .info-meta-row .prop-add {
-        width: 100%;
-    }
-
-    label {
-        font-size: 0.78rem;
-        line-height: 1.2;
-        color: #d0d0d0;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    /* 缩略图卡片：底图是 220×220 的蓝图网格，随侧栏宽度缩放（最大 120） */
-    .info-thumb-col {
-        grid-area: thumb;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-    }
-
-    .info-thumb {
-        position: relative;
-        width: 100%;
-        aspect-ratio: 1 / 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-sizing: border-box;
-        background: url(@/assets/icons/ui-blueprint-file-220px.png) center / 100% 100% no-repeat;
-    }
-
-    .info-thumb-icon {
-        width: 78%;
-        height: 78%;
-        display: block;
-    }
-
-    /* 缩略图文字压在缩略图底部居中，不再占独立一行 */
-    .info-thumb-caption {
-        position: absolute;
-        bottom: 6%;
-        left: 50%;
-        max-width: 86%;
-        font-size: 0.8rem;
-        line-height: 1.2;
-        text-align: center;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        color: #e8e8e8;
-        text-shadow: 0 1px 3px #000000b0;
-        font-weight: 900;
-        transform: translateX(-50%);
-        pointer-events: none;
-    }
-
-    /* 分区：标题行 + 内容，之间用细线隔开（对应游戏里的分区线） */
-    .info-section {
-        margin: 0;
-        padding-top: 8px;
-        border-top: 1px solid rgba(255, 255, 255, 0.12);
-    }
-
-    .info-section-head {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 4px;
-    }
-
-    .info-section-title {
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: white;
-    }
-
-    .info-section-meta {
-        font-size: 0.78rem;
-        color: #d0d0d0;
-    }
-
-    /* 保存/编辑、粘贴与复制按钮统一尺寸 */
-    .info-action-btn,
-    .info-copy {
-        padding: 2px 12px;
-        white-space: nowrap;
-    }
-
-    /* 操作按钮整组顶到标题行最右 */
-    .info-code .info-section-head button:first-of-type {
-        margin-left: auto;
-    }
-
-    .info-desc {
-        min-height: 3.2em;
-        max-height: 12em;
-        resize: vertical;
-        line-height: 1.4;
-    }
-
-    /* 代码分享：游戏里是「一段等宽文本」，这里保留可编辑但去掉输入框外观 */
-    .info-code .bp-code {
-        background: transparent;
-        border: 0;
-        border-left: 2px solid rgba(255, 255, 255, 0.25);
-        border-radius: 0;
-        padding: 2px 6px;
-        font-size: 0.72rem;
-        line-height: 1.35;
-        color: #d0d0d0;
-        resize: vertical;
-        min-height: 4.4em;
-        max-height: 30vh;
-
-        &:focus {
-            background: rgba(255, 255, 255, 0.06);
-            border-color: #64a0dc;
-        }
-
-        &.drag-over {
-            background: #24384d;
-            border-color: #64a0dc;
-        }
-    }
-
-    .info-code-actions {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: stretch;
-        gap: 4px;
-        margin-top: 6px;
-
-        /* 仅「选择文件」时占满整行；出现「清空」与「保存文件」时各占一半 */
-        > button,
-        > a {
-            flex: 1 1 0;
-            min-width: 0;
-        }
-    }
-
-    /* 「选择文件」把 file input 铺满按钮当点击热区 */
-    .info-file-btn {
-        position: relative;
-        overflow: hidden;
-
-        input[type="file"] {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            opacity: 0;
-            cursor: pointer;
-        }
-    }
-
-    /* 复用底部面板的设施概览组件：标题字号跟其它分区标题对齐 */
-    .overview-header {
-        margin: 0 0 4px;
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: white;
-    }
-
-    /* 创建版本号 / 创建时间：两列并排，窄了自动换行 */
-    .info-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px 18px;
-    }
-
-    .info-meta-item {
-        display: flex;
-        align-items: baseline;
-        gap: 6px;
-        min-width: 0;
-    }
-
-    .info-meta-label {
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: white;
-        white-space: nowrap;
-    }
-
-    .info-meta-value {
-        font-size: 0.85rem;
-        color: #d0d0d0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-}
-
-.bp-code {
-    word-break: break-all;
-    font-family: "Menlo", "Consolas", monospace;
-    font-size: 0.8rem;
-    line-height: 1.4;
-    background: #1e2a33;
-    border-radius: 4px;
-    padding: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-
-    &:focus {
-        background: #1e2a33;
-        border-color: #64a0dc;
-    }
-
-    // 拖拽悬停时高亮
-    &.drag-over {
-        border-color: #64a0dc;
-        background: #24384d;
-        box-shadow: 0 0 0 2px rgba(100, 160, 220, 0.35);
-    }
 }
 
 ul.operations {
@@ -2585,6 +2297,7 @@ ul.operations>li.input-settings-li {
         "粘贴的蓝图": "粘贴的蓝图",
         "导入": "导入",
         "选择文件": "选择文件",
+        "导入文件": "导入文件",
         "清空": "清空",
         "复制粘贴不支持": "不支持，请手动复制",
         "保存文件": "保存文件",
@@ -2672,6 +2385,7 @@ ul.operations>li.input-settings-li {
         "粘贴的蓝图": "Pasted blueprint",
         "导入": "Import",
         "选择文件": "Select File",
+        "导入文件": "Import File",
         "清空": "Clear",
         "复制粘贴不支持": "Not supported, please copy manually",
         "保存文件": "Save File",

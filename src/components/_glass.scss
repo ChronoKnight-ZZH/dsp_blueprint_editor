@@ -1,0 +1,75 @@
+// ============================================================================
+// 游戏内玻璃风共享令牌：蓝色切角边框 + 磨砂半透明面。
+// 配方窗口 / 底部物品栏 / 选择弹窗三套浮层统一引用，避免样式漂移。
+// 取值与 BuildingRecipeWindow 的 .bw-frame / .bw-surface 保持一致。
+// ============================================================================
+
+// 切角路径：左上、右下各切去 $r；$r: 0 时退化为直角矩形
+@mixin glass-chamfer($r: 32px) {
+    @if $r == 0 {
+        clip-path: none;
+    } @else {
+        clip-path: polygon(
+            #{$r} 0,
+            100% 0,
+            100% calc(100% - #{$r}),
+            calc(100% - #{$r}) 100%,
+            0 100%,
+            0 #{$r}
+        );
+    }
+}
+
+// 外框：1px 蓝色描边由子元素的 padding 透出
+@mixin glass-frame($r: 32px) {
+    padding: 1px;
+    background: rgba(113, 165, 210, 0.82);
+    @include glass-chamfer($r);
+}
+
+// 无切角的整面玻璃底：用于铺满容器的条/面板，clip-path 会裁掉可滚动内容的边角
+@mixin glass-fill {
+    background: linear-gradient(
+        155deg,
+        rgba(30, 78, 125, 0.34) 0%,
+        rgba(15, 52, 94, 0.3) 48%,
+        rgba(7, 29, 58, 0.38) 100%
+    );
+    backdrop-filter: blur(15px) saturate(0.82) brightness(0.72);
+}
+
+// 表面：磨砂渐变 + 细微颗粒叠层。调用方需让内容子元素 position: relative / z-index: 1
+// 以盖在 ::before 之上。
+@mixin glass-surface($r: 32px) {
+    position: relative;
+    isolation: isolate;
+    background: linear-gradient(
+        155deg,
+        rgba(30, 78, 125, 0.34) 0%,
+        rgba(15, 52, 94, 0.3) 48%,
+        rgba(7, 29, 58, 0.38) 100%
+    );
+    backdrop-filter: blur(15px) saturate(0.82) brightness(0.72);
+    @include glass-chamfer($r);
+
+    &::before {
+        content: "";
+        position: absolute;
+        z-index: 0;
+        inset: 0;
+        background:
+            radial-gradient(
+                ellipse at 18% 0%,
+                rgba(185, 218, 255, 0.1),
+                transparent 48%
+            ),
+            repeating-linear-gradient(
+                117deg,
+                rgba(210, 232, 255, 0.022) 0,
+                rgba(210, 232, 255, 0.022) 1px,
+                transparent 1px,
+                transparent 4px
+            );
+        pointer-events: none;
+    }
+}

@@ -1,6 +1,22 @@
 <template>
-    <Modal v-model:open="open">
-        <h2>{{ t("批量替换") }}</h2>
+    <Modal v-model:open="open" transparent>
+        <div class="replace-dialog">
+            <header class="replace-head">
+                <h2>{{ t("批量替换") }}</h2>
+                <button
+                    type="button"
+                    class="replace-close"
+                    :title="t('关闭')"
+                    :aria-label="t('关闭')"
+                    @click="open = false"
+                >
+                    <img
+                        src="@/assets/icons/ui/ui-x-icon.png"
+                        alt=""
+                        draggable="false"
+                    />
+                </button>
+            </header>
         <div>
             {{ t("范围：") }}
             <span class="replace-scope">
@@ -132,9 +148,14 @@
             </div>
         </section>
         <div>
-            <button @click="execute" :disabled="!canExecute">
+            <button
+                class="replace-execute"
+                @click="execute"
+                :disabled="!canExecute"
+            >
                 {{ t("全部替换") }}
             </button>
+        </div>
         </div>
     </Modal>
 </template>
@@ -357,12 +378,201 @@ const execute = () => {
 </script>
 
 <style lang="scss">
-.replace-scope {
-    display: inline-block;
-    margin-left: 10px;
+/* 批量替换弹窗：套在统一透明窗口（ModalDSP transparent）里的游戏风表单 */
+.replace-dialog {
+    color: #eef4fa;
+    font: 13px/1.5 "DSP Light", "DSP Chinese Medium", sans-serif;
+
+    .replace-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+    }
+
+    h2 {
+        margin: 0;
+        color: #fff;
+        font: 16px/1 "DSP Bold", "DSP Heading", "DSP Chinese", sans-serif;
+        font-weight: normal;
+    }
+
+    .replace-close {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 21px;
+        height: 21px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        opacity: 0.6;
+        cursor: pointer;
+
+        img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        &:hover {
+            opacity: 1;
+        }
+    }
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        margin: 10px 0;
+    }
+
+    .replace-scope {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin-left: 0;
+        white-space: nowrap;
+        cursor: pointer;
+
+        input {
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            margin: 0;
+            background: url("@/assets/icons/ui/ui-checkbox-off.png") center /
+                contain no-repeat;
+            opacity: 0.8;
+            cursor: pointer;
+
+            &:checked {
+                background-image: url("@/assets/icons/ui/ui-checkbox-on.png");
+                opacity: 1;
+            }
+        }
+
+        label {
+            cursor: pointer;
+        }
+    }
+
+    .icon-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: 4px 0 10px;
+    }
+
+    .icon-cell {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        padding: 4px;
+        border: 1px solid #14252855;
+        background: #c0e9ff08;
+        cursor: pointer;
+
+        &:hover {
+            background: #8cd7f233;
+            outline: 1px solid #b1e5f6;
+            outline-offset: -1px;
+        }
+
+        &.selected {
+            outline: 1px solid #b1e5f6;
+            outline-offset: -1px;
+        }
+
+        .icon {
+            width: 100%;
+            height: 100%;
+            padding-bottom: 0;
+        }
+
+        .icon img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+    }
+
+    .modal-section {
+        margin: 8px 0 12px;
+    }
+
+    .section-label {
+        margin-bottom: 6px;
+    }
+
+    .radio-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 16px;
+    }
+
+    .radio-option {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+
+        input {
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            margin: 0;
+            border: 1px solid #b9efff99;
+            border-radius: 50%;
+            background: transparent;
+            cursor: pointer;
+
+            &:checked {
+                border-color: #8ee1ff;
+                background: radial-gradient(
+                    circle,
+                    #8ee1ff 0 4px,
+                    transparent 4.5px
+                );
+            }
+        }
+    }
+
+    .replace-execute {
+        margin-top: 4px;
+        height: 30px;
+        padding: 0 16px;
+        border: 0;
+        background: #3694cd;
+        color: #fff;
+        font: 13px/30px "DSP Saira", "DSP Chinese", sans-serif;
+        cursor: pointer;
+        user-select: none;
+
+        &:hover:not(:disabled) {
+            background: #52afe6;
+        }
+
+        &:disabled {
+            opacity: 0.4;
+            cursor: default;
+        }
+    }
+
+    .icon-select {
+        cursor: pointer;
+        display: inline-block;
+    }
 
     @media screen and (max-width: 360px) {
-        display: block;
+        .replace-scope {
+            display: flex;
+        }
     }
 }
 </style>
@@ -390,6 +600,7 @@ const execute = () => {
         "生产加速 / 额外产出": "生产加速 / 额外产出",
         "不改变": "不改变",
         "生产模式：": "Production Mode:",
+        "关闭": "关闭",
 
     },
     "en": {
@@ -413,6 +624,7 @@ const execute = () => {
         "生产加速 / 额外产出": "Proliferate / Accelerate",
         "不改变": "No Change",
         "生产模式：": "Production Mode:",
+        "关闭": "Close",
     },
     "fr": {
         "批量替换": "Remplacer en vrac",
@@ -435,6 +647,7 @@ const execute = () => {
         "生产加速 / 额外产出": "Prolifération / Accélération",
         "不改变": "Pas de changement",
         "生产模式：": "Mode de production:",
+        "关闭": "Fermer",
     }
 }
 </i18n>

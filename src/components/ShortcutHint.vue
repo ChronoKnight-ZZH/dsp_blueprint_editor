@@ -189,39 +189,35 @@ const rows = computed<{ key: string; action: string }[]>(() => {
     top: 12px;
     /* 与底部建筑面板同层，低于侧栏（20） */
     z-index: 10;
-    width: 46px;
-    height: 46px;
+    width: 23px;
+    height: 23px;
     padding: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid var(--sh-border);
-    border-radius: 12px;
-    background: var(--sh-bg);
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
     color: var(--sh-text);
     cursor: pointer;
     user-select: none;
-    transition:
-        background-color 0.2s ease,
-        border-color 0.2s ease,
-        color 0.2s ease;
+    transition: color 0.2s ease;
 
     .hint-icon {
-        width: 22px;
-        height: 22px;
+        width: 11px;
+        height: 11px;
         display: flex;
         align-items: center;
         justify-content: center;
-        border: 2px solid currentColor;
+        border: 1px solid currentColor;
         border-radius: 50%;
-        font-size: 13px;
+        font-size: 7px;
         font-weight: 700;
         line-height: 1;
     }
 
     &:hover,
     &:focus-visible {
-        border-color: var(--sh-hover-border);
         background: var(--sh-hover-bg);
         color: var(--sh-hover-text);
         outline: none;

@@ -399,6 +399,7 @@ function toggleExtraOutput() {
 </script>
 
 <style lang="scss">
+@import "./_glass";
 /* 游戏内「配方建筑」窗口：灰色半透明磨砂玻璃 + 左上 / 右下切角，可拖动 */
 .bw-window {
     position: fixed;
@@ -421,59 +422,13 @@ function toggleExtraOutput() {
     filter: drop-shadow(0 12px 30px rgba(0, 10, 28, 0.42));
 }
 
+/* 外框 / 磨砂面统一走 _glass.scss，与底部物品栏、选择弹窗共享同一套令牌 */
 .bw-frame {
-    padding: 1px;
-    background: rgba(113, 165, 210, 0.82);
-    clip-path: polygon(
-        32px 0,
-        100% 0,
-        100% calc(100% - 32px),
-        calc(100% - 32px) 100%,
-        0 100%,
-        0 32px
-    );
+    @include glass-frame(32px);
 }
 
 .bw-surface {
-    position: relative;
-    isolation: isolate;
-    background: linear-gradient(
-        155deg,
-        rgba(30, 78, 125, 0.34) 0%,
-        rgba(15, 52, 94, 0.3) 48%,
-        rgba(7, 29, 58, 0.38) 100%
-    );
-    backdrop-filter: blur(15px) saturate(0.82) brightness(0.72);
-    clip-path: polygon(
-        32px 0,
-        100% 0,
-        100% calc(100% - 32px),
-        calc(100% - 32px) 100%,
-        0 100%,
-        0 32px
-    );
-
-    /* 细微颗粒叠层，让玻璃呈现雾面而不是单纯的半透明色块 */
-    &::before {
-        position: absolute;
-        z-index: 0;
-        inset: 0;
-        background:
-            radial-gradient(
-                ellipse at 18% 0%,
-                rgba(185, 218, 255, 0.1),
-                transparent 48%
-            ),
-            repeating-linear-gradient(
-                117deg,
-                rgba(210, 232, 255, 0.022) 0,
-                rgba(210, 232, 255, 0.022) 1px,
-                transparent 1px,
-                transparent 4px
-            );
-        content: "";
-        pointer-events: none;
-    }
+    @include glass-surface(32px);
 }
 
 .bw-head,

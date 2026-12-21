@@ -25,25 +25,16 @@
                         :height="l.w"
                         :href="iconUrls[i]!"
                     />
-                    <rect
+                    <image
                         v-else
                         class="icon-slot-empty"
-                        :x="l.x + 1"
-                        :y="l.y + 1"
-                        :width="l.w - 2"
-                        :height="l.w - 2"
-                        rx="3"
+                        :x="l.x"
+                        :y="l.y"
+                        :width="l.w"
+                        :height="l.w"
+                        :href="unselectedUrl"
+                        preserveAspectRatio="none"
                     />
-                    <text
-                        v-if="iconUrls[i] === null"
-                        class="icon-slot-plus"
-                        :x="l.x + l.w / 2"
-                        :y="l.y + l.w / 2 + 1"
-                        text-anchor="middle"
-                        dominant-baseline="central"
-                    >
-                        +
-                    </text>
                     <rect
                         class="icon-slot-hit"
                         :x="l.x"
@@ -208,6 +199,7 @@ for (const l of allLayouts.values()) {
 
 <script lang="ts" setup>
 import { iconUrl } from "@/data/icons";
+import unselectedUrl from "@/assets/icons/ui/ui-icon-unselected.png";
 import { computed, ref, watchEffect } from "vue";
 
 const props = defineProps<{
@@ -293,16 +285,6 @@ watchEffect(async () => {
     }
 
     .icon-slot-empty {
-        fill: rgba(255, 255, 255, 0.18);
-        stroke: rgba(255, 255, 255, 0.75);
-        stroke-width: 1;
-        stroke-dasharray: 3 2;
-    }
-
-    .icon-slot-plus {
-        fill: white;
-        font-size: 22px;
-        font-weight: bold;
         pointer-events: none;
     }
 

@@ -1,9 +1,9 @@
 <template>
     <Teleport to="body">
-        <div
+        <section
             ref="panelRef"
-            class="tag-picker"
-            :class="[`tag-picker-${props.mode}`]"
+            class="tag-picker signal-picker"
+            :class="props.mode === 'text' ? 'text-icons' : 'thumbnail-icons'"
             :style="panelStyle"
             role="dialog"
             aria-modal="false"
@@ -11,13 +11,17 @@
             tabindex="-1"
             @keydown="onKeydown"
         >
-            <header class="tag-picker-head">
+            <div
+                v-if="props.mode === 'thumb'"
+                class="station-frame"
+                aria-hidden="true"
+            ></div>
+            <header>
                 <strong>{{ t("图标选取") }}</strong>
                 <template v-if="props.mode === 'text'">
                     <button
                         type="button"
-                        class="tag-picker-icon-btn tag-picker-pin"
-                        :class="{ active: pinned }"
+                        class="signal-pin"
                         :title="
                             pinned
                                 ? t('已固定 · 点击后单次插入')
@@ -35,7 +39,7 @@
                     </button>
                     <!-- 离线模式没有存档科技进度可读，恒为“展示全部”且不可切换 -->
                     <span
-                        class="tag-picker-unlock"
+                        class="signal-unlock"
                         role="checkbox"
                         aria-checked="true"
                         aria-disabled="true"
@@ -53,28 +57,26 @@
                 <button
                     v-else
                     type="button"
-                    class="tag-picker-icon-btn tag-picker-close"
+                    class="signal-close"
                     :title="t('关闭')"
                     :aria-label="t('关闭')"
                     @click="emit('close')"
                 >
                     <img
-                        src="@/assets/icons/ui/ui-close-x-m.png"
+                        src="@/assets/icons/ui/ui-x-icon.png"
                         alt=""
                         draggable="false"
                     />
                 </button>
             </header>
 
-            <nav class="tag-picker-tabs" role="tablist">
+            <nav :aria-label="t('图标分类')">
                 <button
                     v-for="cat of availableTagCategories"
                     :key="cat.id"
                     type="button"
-                    role="tab"
-                    class="tag-picker-tab"
-                    :class="{ active: category === cat.id }"
-                    :aria-selected="category === cat.id"
+                    class="signal-tab"
+                    :aria-pressed="category === cat.id"
                     :aria-label="t(cat.label)"
                     :title="t(cat.label)"
                     @click="selectCategory(cat.id)"
@@ -88,38 +90,39 @@
                 </button>
             </nav>
 
-            <div class="tag-picker-grid" role="grid">
+            <div class="signal-grid" role="grid" :aria-label="t('图标网格')">
                 <template v-for="(entry, cell) in cellItems" :key="cell">
                     <button
                         v-if="entry"
                         :ref="(el) => setCellRef(cell, el)"
                         type="button"
                         role="gridcell"
-                        class="tag-picker-cell"
-                        :class="[
-                            { selected: activeKey === entry.key },
-                            tipClass(entry),
-                        ]"
-                        :title="entry.tag"
+                        class="signal-cell"
+                        :class="tipClass(entry)"
+                        :aria-pressed="activeKey === entry.key"
+                        :aria-label="t(entry.name) + ' · ' + entry.iconId"
                         @click="choose(entry)"
                         @focus="focusCell = cell"
                     >
                         <TagIcon
-                            class="tag-picker-cell-icon"
+                            class="signal-cell-icon"
                             :icon-id="entry.iconId"
                         />
-                        <span class="tag-picker-tip">
-                            <span class="tag-picker-tip-head">
-                                <TagIcon :icon-id="entry.iconId" />
-                                <b>{{ t(entry.name) }}</b>
-                            </span>
-                            <code>{{ entry.tag }}</code>
+                        <span class="signal-tip" role="tooltip">
+                            <strong>
+                                <TagIcon
+                                    class="signal-tip-icon"
+                                    :icon-id="entry.iconId"
+                                />
+                                {{ t(entry.name) }}
+                            </strong>
+                            <span>{{ tipDetail(entry) }}</span>
                         </span>
                     </button>
-                    <span v-else class="tag-picker-cell tag-picker-empty" />
+                    <span v-else class="signal-empty" />
                 </template>
             </div>
-        </div>
+        </section>
     </Teleport>
 </template>
 
@@ -208,8 +211,6 @@ const panelStyle = computed(() => {
         left: `${pos.left}px`,
         top: `${pos.top}px`,
         transform: `scale(${pos.scale})`,
-        "--cell": props.mode === "text" ? "26px" : "46px",
-        "--gap": "1px",
     };
 });
 
@@ -236,6 +237,11 @@ function tipClass(entry: TagIconEntry) {
     };
 }
 
+/** 文本模式提示图标码；蓝图缩略图模式提示数值图标 ID（与游戏内提示一致） */
+function tipDetail(entry: TagIconEntry) {
+    return props.mode === "text" ? entry.tag : String(entry.iconId);
+}
+
 const categoryIcons: Record<TagCategory, string> = {
     signal: require("@/assets/icons/ui/ui-warning-icon.png"),
     vein: require("@/assets/icons/ui/ui-vein-icon-256.png"),
@@ -257,9 +263,10 @@ function updatePosition() {
     const rect = props.anchor?.getBoundingClientRect();
     const w = width * scale;
     const h = height * scale;
-    // 右侧栏的插入按钮：优先放在左边；左边放不下再放右边
+    // 右侧栏的插入按钮：优先放在左边；左边放不下再放右边；文本模式再左移 100px 避免挡住字段
     let left = rect ? rect.left - w - 8 : vw - w - 8;
     if (left < 8) left = rect ? rect.right + 8 : 8;
+    if (props.mode === "text") left -= 100;
     left = Math.max(8, Math.min(left, vw - w - 8));
     const top = Math.max(
         8,
@@ -378,259 +385,381 @@ onUnmounted(() => {
 });
 </script>
 
-<style lang="scss" scoped>
-.tag-picker {
+<style lang="scss">
+/* 图标选取弹窗：样式来自 data/resources/main_window/ui-window-containers.css 的 .signal-picker 系列 */
+.signal-picker {
     position: fixed;
+    inset: auto;
     z-index: 1300;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    width: 412px;
+    height: 388px;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    background: transparent;
+    color: #eee;
+    font: 14px/1 "DSP Saira", "DSP Chinese", sans-serif;
+    box-shadow: 0 0 26px #0008;
     transform-origin: top left;
-    display: flex;
-    flex-direction: column;
+    outline: none;
+}
+
+.signal-picker,
+.signal-picker *,
+.signal-picker *::before,
+.signal-picker *::after {
     box-sizing: border-box;
-    padding: 8px 10px 10px;
+}
+
+.signal-picker button,
+.signal-picker input {
+    font: inherit;
+    border-radius: 0;
+}
+
+.signal-picker button {
+    background: transparent;
+    color: inherit;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+.signal-picker :focus-visible {
+    outline: 2px solid #8ee1ff;
+    outline-offset: 1px;
+}
+
+/* Chromium 的 backdrop-filter 不支持 url(#station-glass)：用 blur + 冷色压暗近似原滤镜 */
+.signal-picker::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background: linear-gradient(
         180deg,
-        rgba(28, 38, 50, 0.98),
-        rgba(18, 26, 36, 0.98)
+        #0a263a4d,
+        #07182659 55%,
+        #06131f66
     );
-    border: 1px solid var(--wb-border, #47515e);
-    box-shadow: 0 0 26px rgba(0, 0, 0, 0.55);
-    color: var(--wb-text, #e1e8f1);
-    font: 13px/1.2 "DSP Saira", "DSP Chinese", sans-serif;
-    overflow: visible;
-    outline: none;
-
-    button {
-        font: inherit;
-        color: inherit;
-        border: 0;
-        border-radius: 0;
-        background: transparent;
-        cursor: pointer;
-    }
+    -webkit-backdrop-filter: blur(8px) saturate(1.12) brightness(0.62);
+    backdrop-filter: blur(8px) saturate(1.12) brightness(0.62);
 }
 
-.tag-picker-head {
-    flex: none;
+.signal-picker img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.signal-picker header strong {
+    position: absolute;
+    top: 10px;
+    left: 18px;
+    height: 25px;
+    line-height: 25px;
+    font-weight: normal;
+}
+
+.signal-pin {
+    position: absolute;
+    left: 78px;
+    top: 12px;
+    width: 16px;
+    height: 16px;
+    opacity: 0.6;
+}
+
+.signal-pin:hover {
+    opacity: 1;
+}
+
+.signal-pin[aria-pressed="true"] {
+    opacity: 1;
+    filter: drop-shadow(0 0 3px #68daff) drop-shadow(0 0 2px #68daff);
+}
+
+.signal-unlock {
+    position: absolute;
+    top: 10px;
+    right: 18px;
+    height: 25px;
     display: flex;
     align-items: center;
-    height: 28px;
     gap: 6px;
-
-    strong {
-        margin-right: 4px;
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.5px;
-    }
-}
-
-.tag-picker-unlock {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-    font-size: 11px;
-    line-height: 1;
-    color: var(--wb-text-dim, #b8c4d3);
-    white-space: nowrap;
-    cursor: default;
-    user-select: none;
-
-    img {
-        width: 14px;
-        height: 14px;
-        object-fit: contain;
-        display: block;
-    }
-}
-
-.tag-picker-icon-btn {
-    width: 24px;
-    height: 24px;
-    padding: 2px;
-
-    img {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        display: block;
-    }
-
-    &.active {
-        background: var(--wb-active, rgba(141, 186, 255, 0.18));
-    }
-
-    &:hover {
-        background: var(--wb-hover, rgba(141, 186, 255, 0.1));
-    }
-}
-
-.tag-picker-close {
-    margin-left: 2px;
-}
-
-.tag-picker-tabs {
-    flex: none;
-    display: flex;
-    align-items: stretch;
-    min-height: 32px;
-}
-
-.tag-picker-text .tag-picker-tabs {
-    height: 34px;
-}
-
-.tag-picker-thumb .tag-picker-tabs {
-    height: 60px;
-}
-
-.tag-picker-tab {
-    flex: 1 1 0;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 0 2px;
-    opacity: 0.65;
-    border-bottom: 2px solid transparent;
-    white-space: nowrap;
-    overflow: hidden;
-
-    img {
-        width: 30px;
-        height: 30px;
-        object-fit: contain;
-    }
-
-    span {
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    &:hover {
-        opacity: 1;
-        background: var(--wb-hover, rgba(141, 186, 255, 0.1));
-    }
-
-    &.active {
-        opacity: 1;
-        border-bottom-color: var(--wb-accent, #8dbaff);
-        background: var(--wb-active, rgba(141, 186, 255, 0.18));
-    }
-}
-
-.tag-picker-thumb .tag-picker-tab {
-    flex-direction: column;
-    gap: 1px;
     font-size: 12px;
-
-    img {
-        width: 34px;
-        height: 34px;
-    }
+    color: #ddd;
+    cursor: help;
 }
 
-.tag-picker-grid {
-    flex: none;
+.signal-unlock img {
+    width: 20px;
+    height: 20px;
+    opacity: 0.6;
+}
+
+.signal-picker nav {
+    position: absolute;
+    left: 16px;
+    top: 40px;
+    display: flex;
+    gap: 4px;
+}
+
+.signal-picker nav button {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+}
+
+.signal-picker nav button img {
+    width: 32px;
+    height: 32px;
+    opacity: 0.9333;
+}
+
+.signal-picker nav button:hover {
+    background: #a7e9ff18;
+}
+
+.signal-picker nav button[aria-pressed="true"] {
+    background: #a7e9ff26;
+    box-shadow: inset 0 2px #acebffdd;
+}
+
+.signal-picker nav button:hover img,
+.signal-picker nav button[aria-pressed="true"] img {
+    opacity: 1;
+}
+
+.signal-grid {
+    --cell: 26px;
+    position: absolute;
+    top: 104px;
+    left: 24px;
+    width: calc(14 * var(--cell));
+    height: calc(10 * var(--cell));
     display: grid;
     grid-template-columns: repeat(14, var(--cell));
-    grid-auto-rows: var(--cell);
-    gap: var(--gap);
-    margin-top: 6px;
-    padding: 2px;
-    background: rgba(0, 0, 0, 0.22);
-    border: 1px solid var(--wb-border-soft, rgba(255, 255, 255, 0.08));
+    grid-template-rows: repeat(10, var(--cell));
 }
 
-.tag-picker-cell {
-    position: relative;
+.signal-grid::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    z-index: -1;
+    border: 1px solid #a7e9ff32;
+    background: #0000009d;
+    pointer-events: none;
+}
+
+.signal-grid > button,
+.signal-grid > span {
     width: var(--cell);
     height: var(--cell);
     padding: 1px;
-    box-sizing: border-box;
+}
+
+.signal-grid > button {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-
-    :deep(.tag-picker-cell-icon),
-    :deep(.tag-icon) {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-    }
-
-    &:hover,
-    &:focus-visible {
-        background: rgba(141, 186, 255, 0.22);
-        outline: 1px solid var(--wb-accent, #8dbaff);
-        outline-offset: -1px;
-    }
-
-    &.selected {
-        background: var(--wb-active, rgba(141, 186, 255, 0.18));
-        outline: 1px solid var(--wb-accent, #8dbaff);
-        outline-offset: -1px;
-    }
 }
 
-.tag-picker-empty {
-    background: rgba(255, 255, 255, 0.03);
-    cursor: default;
+.signal-grid button:hover,
+.signal-grid button:focus-visible,
+.signal-grid button[aria-pressed="true"] {
+    background: #a7eaff15;
+    outline: 1px solid #b0eaff;
+    outline-offset: -1px;
 }
 
-.tag-picker-tip {
-    display: none;
+.signal-picker .signal-grid > button .signal-cell-icon {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.signal-tip {
     position: absolute;
-    bottom: calc(100% + 6px);
     left: 50%;
-    z-index: 2;
+    bottom: calc(100% + 6px);
+    z-index: 3;
+    width: max-content;
+    max-width: 210px;
+    padding: 9px 12px;
     transform: translateX(-50%);
-    padding: 6px 8px;
-    background: rgba(10, 16, 24, 0.98);
-    border: 1px solid var(--wb-accent, #8dbaff);
-    box-shadow: var(--wb-shadow, 0 8px 24px rgba(0, 0, 0, 0.45));
+    background: #142127f5;
+    border: 1px solid #a7e9ff66;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    font-size: 12px;
+    line-height: 1.4;
     text-align: left;
     white-space: nowrap;
-    pointer-events: none;
+}
 
-    :deep(.tag-icon) {
-        width: 22px;
-        height: 22px;
-    }
+.signal-grid > button:hover .signal-tip,
+.signal-grid > button:focus-visible .signal-tip {
+    visibility: visible;
+    animation: signal-tip-show 0s 0.4s forwards;
+}
 
-    b {
-        font-weight: 700;
-    }
-
-    code {
-        display: block;
-        margin-top: 2px;
-        color: var(--wb-text-dim, #b8c4d3);
-        font-size: 11px;
+@keyframes signal-tip-show {
+    to {
+        opacity: 1;
     }
 }
 
-.tag-picker-tip-head {
+.signal-tip strong {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
+    margin-bottom: 7px;
+    font-size: 14px;
+    font-weight: normal;
 }
 
-.tag-picker-cell.tip-below .tag-picker-tip {
+.signal-tip > span {
+    display: block;
+    color: #adc6d1;
+}
+
+.signal-picker .signal-tip .signal-tip-icon {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 20px;
+}
+
+.signal-cell.tip-below .signal-tip {
     top: calc(100% + 6px);
     bottom: auto;
 }
 
-.tag-picker-cell.tip-right .tag-picker-tip {
+.signal-cell.tip-right .signal-tip {
     left: auto;
     right: 0;
     transform: none;
 }
 
-.tag-picker-cell:hover .tag-picker-tip,
-.tag-picker-cell:focus-visible .tag-picker-tip {
+/* ---------- 蓝图缩略图模式：带边框的 692×614 窗口 ---------- */
+.station-frame {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: #c4f4ff;
+}
+
+.thumbnail-icons {
+    width: 692px;
+    height: 614px;
+}
+
+.thumbnail-icons::before {
+    -webkit-mask-box-image: url("@/assets/icons/ui/ui-window-content-3.png")
+        9 30 12 12 fill / 9px 30px 12px 12px;
+    mask-box-image: url("@/assets/icons/ui/ui-window-content-3.png") 9 30 12 12
+        fill / 9px 30px 12px 12px;
+}
+
+.thumbnail-icons > .station-frame {
+    inset: -1px;
+    -webkit-mask-box-image: url("@/assets/icons/ui/ui-window-border-2.png")
+        31 42 25 22 fill / 31px 42px 25px 22px;
+    mask-box-image: url("@/assets/icons/ui/ui-window-border-2.png") 31 42 25 22
+        fill / 31px 42px 25px 22px;
+}
+
+.thumbnail-icons header strong {
+    font-family: "DSP Bold", "DSP Chinese", sans-serif;
+    font-size: 16px;
+}
+
+.signal-close {
+    position: absolute;
+    top: 12px;
+    right: 18px;
+    width: 21px;
+    height: 21px;
+    opacity: 0.6;
+}
+
+.signal-close:hover {
+    opacity: 1;
+}
+
+.thumbnail-icons nav {
+    gap: 0;
+}
+
+.thumbnail-icons nav button {
+    width: 70px;
+    height: 70px;
     display: block;
+}
+
+.thumbnail-icons nav button img {
+    position: absolute;
+    left: 19px;
+    top: 13px;
+}
+
+.thumbnail-icons nav button span {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 24px;
+    line-height: 24px;
+    font-size: 12px;
+    text-align: center;
+}
+
+.thumbnail-icons nav button[aria-pressed="true"] {
+    background: transparent;
+    box-shadow: none;
+}
+
+.thumbnail-icons nav button[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-image: url("@/assets/icons/ui/ui-panel-1.png") 14 8 8 14 fill / 14px
+        8px 8px 14px;
+    opacity: 0.12;
+    pointer-events: none;
+}
+
+.thumbnail-icons .signal-grid {
+    --cell: 46px;
+    top: 128px;
+}
+
+.thumbnail-icons .signal-grid::before {
+    inset: -8px -7px;
+    border: 0;
+    border-image: url("@/assets/icons/ui/ui-window-border-4.png") 23 43 26 15 /
+        23px 43px 26px 15px;
+}
+
+.thumbnail-icons .signal-grid > button,
+.thumbnail-icons .signal-grid > span {
+    padding: 3px;
+    border: 1px solid #14252855;
+    background-color: #c0e9ff08;
 }
 </style>
 
@@ -653,7 +782,9 @@ onUnmounted(() => {
         "固定窗口以连续插入": "固定窗口以连续插入",
         "固定图标选取窗口": "固定图标选取窗口",
         "离线模式显示全部图标，不读取存档科技进度": "离线模式显示全部图标，不读取存档科技进度",
-        "展示所有的图标": "展示所有的图标"
+        "展示所有的图标": "展示所有的图标",
+        "图标分类": "图标分类",
+        "图标网格": "图标网格"
     },
     "en": {
         "图标选取": "Select Icon",
@@ -672,7 +803,9 @@ onUnmounted(() => {
         "固定窗口以连续插入": "Pin window for repeated insertion",
         "固定图标选取窗口": "Pin icon picker window",
         "离线模式显示全部图标，不读取存档科技进度": "Offline mode shows all icons without reading save tech progress",
-        "展示所有的图标": "Show all icons"
+        "展示所有的图标": "Show all icons",
+        "图标分类": "Icon categories",
+        "图标网格": "Icon grid"
     }
 }
 </i18n>

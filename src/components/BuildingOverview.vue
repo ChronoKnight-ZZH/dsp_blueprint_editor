@@ -1,16 +1,42 @@
 <template>
-    <div class="overview" :class="`overview-${variant}`">
+    <div v-if="variant === 'sidebar'" class="overview overview-sidebar">
+        <header>
+            <span>{{ t("包含设施") }}</span>
+            <strong>{{ t("{total} 个设施", { total: totalText }) }}</strong>
+        </header>
+        <ul>
+            <li
+                v-for="[itemId, count] in buildingCounter"
+                :key="itemId"
+                tabindex="0"
+                :title="
+                    itemId === FOUNDATION_ITEM_ID
+                        ? t('地基不可在此剔除')
+                        : `${itemName(itemId)} × ${count}`
+                "
+                :aria-label="
+                    itemId === FOUNDATION_ITEM_ID
+                        ? t('地基不可在此剔除')
+                        : `${itemName(itemId)} × ${count}`
+                "
+                @contextmenu.prevent="onIconContextMenu(itemId)"
+            >
+                <BuildingIcon
+                    :icon-id="itemIconId(itemId)"
+                    :alt="itemName(itemId)"
+                />
+                <span>{{ count }}</span>
+            </li>
+        </ul>
+    </div>
+    <div v-else class="overview overview-panel">
         <h2 class="overview-header">
             <span class="overview-title">{{ t("包含设施") }}</span>
-            <!-- 侧栏变体：标题与设施数并排一行，和游戏内蓝图信息面板一致 -->
-            <span v-if="variant === 'sidebar'" class="overview-total">
-                {{ t("{total} 个设施", { total: totalText }) }}
-            </span>
         </h2>
-        <div v-if="variant !== 'sidebar'" class="overview-hint">
+        <div class="overview-hint">
             {{ t("右键点击剔除") }}
         </div>
-        <p v-if="variant !== 'sidebar'">{{ t("共{total}个", { total }) }}</p>
+        <p>{{ t("共{total}个", { total }) }}</p>
         <div class="overview-icons">
             <span
                 v-for="[itemId, count] in buildingCounter"
