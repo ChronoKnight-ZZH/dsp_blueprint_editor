@@ -111,7 +111,7 @@ export const allAssemblers = new Set([
 /**
  * 支持制造配方的建筑：制造台 / 熔炉 / 精炼厂 / 化工厂 / 对撞机 / 研究站。
  *
- * 弹窗规则是「所有有配方的建筑都走配方弹窗」，因此研究站也算在内；
+ * 弹窗规则是「所有建筑都走弹窗，其中支持配方的建筑走配方视图」，因此研究站也算在内；
  * 分馏塔没有配方字段，不在其中。
  */
 export function isRecipeBuilding(id: number) {

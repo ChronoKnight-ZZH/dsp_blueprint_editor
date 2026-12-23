@@ -35,13 +35,12 @@
                 <BlueprintEditor
                     ref="renderer"
                     v-model:selectedBuildingIndex="selectedBuildingIndex"
-                    @update:selectedBuildingIndex="buildingFocused"
                     @click-empty="palette?.collapse()"
                 />
-                <!-- 有配方的建筑：游戏内风格的配方弹窗，替代底部面板里的属性详情 -->
+                <!-- 所有选中建筑统一使用弹窗展示详情：配方建筑走配方窗口，其余建筑走属性面板 -->
                 <BuildingRecipeWindow
-                    v-if="recipeWindowBuilding !== null"
-                    :building="recipeWindowBuilding"
+                    v-if="selectedBuilding !== null"
+                    :building="selectedBuilding"
                     @close="selectedBuildingIndex = null"
                 />
                 <ShortcutHint @open-tutorial="tutorialModal?.open()" />
@@ -464,7 +463,7 @@
             </aside>
         </div>
 
-        <!-- 底部工作面板：整宽；左侧建筑面板（编辑模式），右侧建筑信息 / 设施概览 -->
+        <!-- 底部工作面板：整宽；仅保留建筑面板（编辑模式） -->
         <section
             v-show="layout.bottom.visible"
             class="wb-panel"
@@ -498,19 +497,6 @@
                     />
                     <div v-else class="wb-panel-empty">{{ t("暂无内容") }}</div>
                 </div>
-                <aside v-if="data" class="wb-panel-inspector">
-                    <BuildingInfoPanel
-                        v-if="
-                            selectedBuilding !== null &&
-                            !isSelectedRecipeBuilding
-                        "
-                        :building="selectedBuilding"
-                    />
-                    <BuildingOverview
-                        v-else
-                        @remove-by-item="removeBuildingsByItem"
-                    />
-                </aside>
             </div>
             <div
                 class="wb-resizer wb-resizer-h"
@@ -602,9 +588,8 @@ import {
     adjustBeltTilt,
 } from "./editor/placementState";
 import { buildingCategories } from "./data/buildingCategories";
-import { isBelt, isRecipeBuilding } from "./data/items";
+import { isBelt } from "./data/items";
 
-import BuildingInfoPanel from "./components/BuildingInfoPanel.vue";
 import BlueprintInfoPanel from "./components/BlueprintInfoPanel.vue";
 import ReplaceModal from "./components/ReplaceModal.vue";
 import ProductionStats from "./components/ProductionStats.vue";
@@ -613,7 +598,6 @@ import GithubSettings from "./components/GithubSettings.vue";
 import { createIndexedDbCache } from "@/resources/blueprintCache";
 import type { CachedBlueprintFile, OpenBlueprintPayload } from "@/resources/types";
 import { CommandQueue } from "@/render/command";
-import BuildingOverview from "./components/BuildingOverview.vue";
 import BuildingPalette from "./components/BuildingPalette.vue";
 import BuildingRecipeWindow from "./components/BuildingRecipeWindow.vue";
 import ShortcutHint from "./components/ShortcutHint.vue";
@@ -1403,21 +1387,6 @@ watchEffect((onCleanup) => {
     }
 });
 
-const buildingFocused = (index: number | null) => {
-    // 有配方的建筑改用配方弹窗展示详情，不再自动展开底部信息面板
-    if (index !== null) {
-        const b = data.value?.buildings[index];
-        if (
-            b !== undefined &&
-            (isRecipeBuilding(b.itemId) || b.recipeId > 0)
-        )
-            return;
-    }
-    // 其余建筑选中时展开底部工作面板；取消选择不主动收起
-    if (index === null) return;
-    layout.bottom.visible = true;
-};
-
 // 右键列表图标：一键剔除全部同 itemId 建筑（支持撤销/重做）
 const removeBuildingsByItem = (itemId: number) => {
     const queue = commandQueue.value;
@@ -1429,20 +1398,7 @@ const removeBuildingsByItem = (itemId: number) => {
 const selectedBuilding = computed(() => {
     if (data.value === null || selectedBuildingIndex.value === null)
         return null;
-    return data.value.buildings[selectedBuildingIndex.value];
-});
-/** 有配方的建筑由游戏风格弹窗展示，底部巡检栏改为设施概览，避免同一份属性出现两次 */
-const isSelectedRecipeBuilding = computed(() => {
-    const b = selectedBuilding.value;
-    return (
-        b !== null && (isRecipeBuilding(b.itemId) || b.recipeId > 0)
-    );
-});
-const recipeWindowBuilding = computed(() => {
-    const b = selectedBuilding.value;
-    if (b === null || !(isRecipeBuilding(b.itemId) || b.recipeId > 0))
-        return null;
-    return b;
+    return data.value.buildings[selectedBuildingIndex.value] ?? null;
 });
 const buildingInfo = computed(() => {
     if (data.value === null) return null;
@@ -2298,53 +2254,6 @@ body {
     min-width: 0;
     min-height: 0;
     overflow: auto;
-}
-
-/* 右侧：选中建筑详情或设施概览；固定宽度、独立滚动，避免撑高底部面板 */
-.wb-panel-inspector {
-    flex: none;
-    width: 320px;
-    max-width: 45%;
-    min-height: 0;
-    padding: 8px 10px;
-    overflow-y: auto;
-    border-left: 1px solid var(--wb-border);
-    box-sizing: border-box;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(128, 124, 124, 0.4) rgba(255, 255, 255, 0.08);
-
-    &::-webkit-scrollbar {
-        width: 6px;
-    }
-
-    &::-webkit-scrollbar-track {
-        background: transparent;
-    }
-
-    &::-webkit-scrollbar-thumb {
-        border-radius: 999px;
-        background: rgba(100, 160, 220, 0.35);
-    }
-
-    /* 建筑信息面板原先依赖右侧栏的通用表单样式，移入底部面板后在此补回 */
-    h2 {
-        margin: 0 0 6px;
-        font-size: 1.1rem;
-    }
-
-    select,
-    input[type="text"],
-    textarea {
-        background: #ffffff40;
-        border: 0;
-        font-size: 0.9rem;
-        box-sizing: border-box;
-        color: inherit;
-
-        &:focus {
-            background: #4f6671;
-        }
-    }
 }
 
 .wb-panel-empty {
