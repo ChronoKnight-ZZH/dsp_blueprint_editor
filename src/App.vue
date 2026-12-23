@@ -43,6 +43,11 @@
                     :building="selectedBuilding"
                     @close="selectedBuildingIndex = null"
                 />
+                <FindReplacePanel
+                    ref="findReplacePanel"
+                    :blueprint="data"
+                    @select="onFindSelect"
+                />
                 <ShortcutHint @open-tutorial="tutorialModal?.open()" />
             </div>
 
@@ -110,14 +115,10 @@
                 <ul class="operations">
                     <template v-if="data && commandQueue">
                         <li>
-                            <button @click="replaceModal!.open()">
+                            <button @click="findReplacePanel?.open({ replace: true })">
                                 <img src="@/assets/icons/find_replace.svg" />
                                 {{ t("批量替换") }}
                             </button>
-                            <ReplaceModal
-                                :blueprint="data"
-                                ref="replaceModal"
-                            />
                         </li>
                         <li>
                             <button
@@ -591,7 +592,7 @@ import { buildingCategories } from "./data/buildingCategories";
 import { isBelt } from "./data/items";
 
 import BlueprintInfoPanel from "./components/BlueprintInfoPanel.vue";
-import ReplaceModal from "./components/ReplaceModal.vue";
+import FindReplacePanel from "./components/FindReplacePanel.vue";
 import ProductionStats from "./components/ProductionStats.vue";
 import ResourceExplorer from "./components/ResourceExplorer.vue";
 import GithubSettings from "./components/GithubSettings.vue";
@@ -658,7 +659,7 @@ const { t } = useI18n();
 const lang = useLang();
 
 const renderer = ref<null | InstanceType<typeof BlueprintEditorImpl>>(null);
-const replaceModal = ref<null | InstanceType<typeof ReplaceModal>>(null);
+const findReplacePanel = ref<null | InstanceType<typeof FindReplacePanel>>(null);
 const tutorialModal =
     ref<null | InstanceType<typeof TutorialModal>>(null);
 provide(rendererKey, renderer);
@@ -1228,6 +1229,12 @@ const workbenchMenus = computed<MenuDefinition[]>(() => {
                     shortcut: "Ctrl+Y",
                     disabled: !queue?.canRedo(),
                 },
+                { separator: true },
+                {
+                    id: "edit.findReplace",
+                    label: t("查找 / 替换"),
+                    shortcut: "Ctrl+F",
+                },
             ],
         },
         {
@@ -1329,6 +1336,9 @@ function onMenuCommand(id: string) {
         case "edit.redo":
             commandQueue.value?.redo();
             break;
+        case "edit.findReplace":
+            findReplacePanel.value?.open();
+            break;
         case "view.resetLayout":
         case "window.resetLayout":
             resetLayout();
@@ -1393,6 +1403,12 @@ const removeBuildingsByItem = (itemId: number) => {
     if (!queue) return;
     queue.push(new RemoveBuildingsByItemCommand(itemId, queue.data));
     selectedBuildingIndex.value = null;
+};
+
+/** 查找面板跳转到某条匹配：选中并聚焦镜头（未知模型/场景未就绪时只高亮不移动相机） */
+const onFindSelect = (index: number | null) => {
+    selectedBuildingIndex.value = index;
+    if (index !== null) renderer.value?.focusBuilding(index);
 };
 
 const selectedBuilding = computed(() => {
@@ -1863,6 +1879,11 @@ const hotkey = (event: KeyboardEvent) => {
             togglePanel("bottom");
             return;
         }
+        if (event.code === "KeyF" && !event.shiftKey) {
+            event.preventDefault();
+            findReplacePanel.value?.open();
+            return;
+        }
         if (event.code === "KeyB" && !event.shiftKey) {
             event.preventDefault();
             togglePanel(event.altKey ? "right" : "left");
@@ -1886,8 +1907,13 @@ const hotkey = (event: KeyboardEvent) => {
         return;
     }
 
-    // Esc：仅编辑模式，分层
+    // Esc：查找面板优先关闭（焦点不在输入框时也生效）；仅编辑模式，分层
     if (event.code === "Escape") {
+        if (findReplacePanel.value?.isOpen()) {
+            event.preventDefault();
+            findReplacePanel.value.close();
+            return;
+        }
         if (!isEdit) return;
         if (placement.mode !== "idle") resetToIdle();
         else palette.value?.collapse();
@@ -2949,6 +2975,7 @@ ul.operations > li.input-settings-li {
         "复制粘贴不支持": "不支持，请手动复制",
         "保存文件": "保存文件",
         "批量替换": "批量替换",
+        "查找 / 替换": "查找 / 替换",
         "撤销": "撤销",
         "重做": "重做",
         "自动选择语言": "自动选择",
@@ -3062,6 +3089,7 @@ ul.operations > li.input-settings-li {
         "保存文件": "Save File",
 
         "批量替换": "Batch Replace",
+        "查找 / 替换": "Find / Replace",
         "撤销": "Undo",
         "重做": "Redo",
         "自动选择语言": "Auto Select",

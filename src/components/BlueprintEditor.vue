@@ -3443,6 +3443,27 @@ const focusBlueprint = () => {
     controls.focusSpherePoint(focus.point, focus.distance);
     return true;
 };
+/**
+ * 把镜头对准指定数组下标的建筑（与库侧 `RenderCore.focusBuilding` 语义一致），不锁定镜头。
+ *
+ * 选中栏的查找跳转用：返回是否聚焦成功；未知 modelIndex 的占位盒落在球心，
+ * 拒绝聚焦避免镜头钻进星球，调用方只更新选中高亮即可。
+ */
+const focusBuilding = (index: number, distance?: number) => {
+    const bp = b.value;
+    const c = controls;
+    if (bp === null || c === null) return false;
+    const box = bp.bvh.boxes[index];
+    if (box === undefined) return false;
+
+    const center = new Vector3().setFromMatrixPosition(box);
+    if (center.lengthSq() < PLANET_RADIUS * PLANET_RADIUS * 1e-3) return false;
+
+    const d = Math.max(distance ?? PLANET_RADIUS * 0.5, 1);
+    c.focusSpherePoint(center, d);
+    return true;
+};
+
 defineExpose({
     selectBoxes,
     camera,
@@ -3450,6 +3471,7 @@ defineExpose({
     getModel,
     resetCamera,
     focusBlueprint,
+    focusBuilding,
     /** App.vue 的 R 键：放置传送带时循环切换路径走法（latFirst / lonFirst / straight）——straight 为自由角度直线 */
     cycleBeltPathMode: () => cycleBeltPathModeFn.value?.(),
 });
