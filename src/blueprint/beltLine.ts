@@ -1,4 +1,9 @@
-import { BlueprintBuilding, BlueprintData, IODir } from "./parser";
+import {
+    BlueprintBuilding,
+    BlueprintData,
+    IODir,
+    StationParameters,
+} from "./parser";
 import { Command } from "@/render/command";
 import {
     absToLocal,
@@ -11,6 +16,9 @@ import {
 } from "./globe";
 import { bandOfRow, PlanetBand } from "@/planet/planet";
 import { createBuilding } from "./create";
+import { stationPortItemId } from "./setStationPort";
+import { itemIconId } from "@/data/icons";
+import { isInterstellarStation } from "@/data/items";
 
 /** 传送带路径走法模式（R 键循环切换） */
 export type BeltPathMode =
@@ -799,6 +807,11 @@ export class CreateBeltLineCommand implements Command {
         slot: number;
         prev: number;
     }[] = [];
+    /** 新建带接到物流站/大矿机口时按口配置写入的图标（撤销时还原） */
+    private beltParamChanges: {
+        belt: BlueprintBuilding;
+        prev: BlueprintBuilding["parameters"];
+    }[] = [];
     /** 起点/终点是否真的接上了建筑口（被截断时不算） */
     private connectedStart = false;
     private connectedEnd = false;
@@ -839,6 +852,7 @@ export class CreateBeltLineCommand implements Command {
         this.added = 0;
         this.path = [];
         this.portDirChanges = [];
+        this.beltParamChanges = [];
         this.sizeChanges = [];
         this.connectedStart = false;
         this.connectedEnd = false;
@@ -1035,24 +1049,29 @@ export class CreateBeltLineCommand implements Command {
             building: BlueprintBuilding;
             slot: number;
             dir: number;
+            end: "start" | "end";
         }[] = [];
         if (this.connectedStart && this.startPort)
             bindings.push({
                 building: this.startPort.building,
                 slot: this.startPort.slot,
                 dir: IODir.Output,
+                end: "start",
             });
         if (this.connectedEnd && this.endPort)
             bindings.push({
                 building: this.endPort.building,
                 slot: this.endPort.slot,
                 dir: IODir.Input,
+                end: "end",
             });
         const live = new Set(data.buildings);
+        const assignedBelts = new Set<BlueprintBuilding>();
         for (const b of bindings) {
             if (!live.has(b.building)) continue;
             const params = b.building.parameters as {
-                slots?: { dir: number }[];
+                slots?: StationParameters["slots"];
+                storage?: StationParameters["storage"];
             } | null;
             const slot = params?.slots?.[b.slot];
             if (!slot) continue;
@@ -1062,6 +1081,25 @@ export class CreateBeltLineCommand implements Command {
                 prev: slot.dir,
             });
             slot.dir = b.dir;
+
+            // 新带接上带存储/物品栏配置的口时，同步带图标（无货则清空参数）。
+            // 同一根带同时连接两个口时以起点（出塔口）的货物为准。
+            const belt =
+                b.end === "start"
+                    ? this.path[0]
+                    : this.path[this.path.length - 1];
+            if (!belt || assignedBelts.has(belt)) continue;
+            const itemId = stationPortItemId(
+                params?.storage ?? [],
+                slot.storageIdx ?? 0,
+                isInterstellarStation(b.building.itemId)
+            );
+            this.beltParamChanges.push({ belt, prev: belt.parameters });
+            belt.parameters =
+                itemId > 0
+                    ? { iconId: itemIconId(itemId), count: 0 }
+                    : null;
+            assignedBelts.add(belt);
         }
     }
 
@@ -1074,6 +1112,10 @@ export class CreateBeltLineCommand implements Command {
             if (slot) slot.dir = c.prev;
         }
         this.portDirChanges = [];
+        for (const c of this.beltParamChanges) {
+            c.belt.parameters = c.prev;
+        }
+        this.beltParamChanges = [];
         this.mergedFlag = false;
         for (let i = 0; i < this.added; i++) data.buildings.pop();
         for (const r of this.reused) {

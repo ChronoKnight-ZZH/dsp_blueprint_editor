@@ -342,59 +342,6 @@
                     </label>
                 </StationSlider>
             </div>
-
-            <!-- 端口：方向 + 该口携带物品（只读方向由传送带连接自动维护） -->
-            <div class="station-ports">
-                <h3 class="station-settings-title">{{ t("端口") }}</h3>
-                <div class="station-ports-grid">
-                    <div
-                        class="port-row"
-                        v-for="port in portList"
-                        :key="port.slot"
-                    >
-                        <span class="port-slot"
-                            >{{ t("口") }} {{ port.slot }}</span
-                        >
-                        <span
-                            class="role role-readonly"
-                            :class="portDirClass(port.dir)"
-                        >
-                            {{ portDirText(port.dir) }}
-                        </span>
-                        <span
-                            class="port-item"
-                            :class="{
-                                'port-item-none':
-                                    portItemId(port.storageIdx) === 0,
-                            }"
-                        >
-                            {{ portItemLabel(port.storageIdx) }}
-                        </span>
-                        <select
-                            class="role"
-                            :value="port.storageIdx"
-                            @change="
-                                (e) =>
-                                    setPortItem(
-                                        port.slot,
-                                        Number(
-                                            (e.target as HTMLSelectElement)
-                                                .value
-                                        )
-                                    )
-                            "
-                        >
-                            <option
-                                v-for="c in portChoices"
-                                :key="c"
-                                :value="c"
-                            >
-                                {{ portItemLabel(c) }}
-                            </option>
-                        </select>
-                    </div>
-                </div>
-            </div>
         </fieldset>
     </div>
 </template>
@@ -405,7 +352,6 @@ import {
     BlueprintBuilding,
     StationParameters,
     BlueprintData,
-    IODir,
 } from "@/blueprint/parser";
 import { Command, Updater } from "@/render/command";
 import { BuildingInfo } from "@/blueprint/buildingInfo";
@@ -514,12 +460,6 @@ import { useI18n } from "vue-i18n";
 
 import { isInterstellarStation } from "@/data/items";
 import { buildingInfoKey, commandQueueKey } from "@/define";
-import { itemName } from "@/i18n";
-import {
-    SetStationPortCommand,
-    stationPortItemChoices,
-    stationPortItemId,
-} from "@/blueprint/setStationPort";
 import BuildingIcon from "./BuildingIcon.vue";
 import ItemSelect from "./ItemSelect.vue";
 import StationSlider from "./StationSlider.vue";
@@ -547,52 +487,6 @@ const storageList = computed(() => {
 
 const inter = computed(() => isInterstellarStation(props.building.itemId));
 const stationMax = computed(() => (inter.value ? 20000 : 10000));
-
-// ---------- 端口（物流站 12 个口）----------
-const portList = computed(() => {
-    stateVersion.value;
-    const slots = (props.building.parameters as StationParameters).slots;
-    return slots.map((s, slot) => ({
-        slot,
-        dir: s.dir,
-        storageIdx: s.storageIdx,
-    }));
-});
-const portChoices = computed(() =>
-    stationPortItemChoices(p.value.storage, inter.value)
-);
-const portItemId = (storageIdx: number) =>
-    stationPortItemId(p.value.storage, storageIdx, inter.value);
-const portItemLabel = (storageIdx: number) => {
-    if (storageIdx <= 0) return t("无");
-    const storage = p.value.storage;
-    if (storageIdx <= storage.length) {
-        const id = storage[storageIdx - 1].itemId;
-        return `${storageIdx} · ${id > 0 ? itemName(id) : t("空栏位")}`;
-    }
-    return storageIdx === storage.length + 1 && inter.value
-        ? t("空间翘曲器")
-        : t("无");
-};
-const portDirClass = (dir: number) =>
-    dir === IODir.Output
-        ? "role-supply"
-        : dir === IODir.Input
-        ? "role-demand"
-        : "role-none";
-const portDirText = (dir: number) =>
-    dir === IODir.Output
-        ? t("出塔")
-        : dir === IODir.Input
-        ? t("入塔")
-        : t("无");
-const setPortItem = (slot: number, storageIdx: number) => {
-    const s = (props.building.parameters as StationParameters).slots[slot];
-    if (s.storageIdx === storageIdx) return;
-    commandQueue.push(
-        new SetStationPortCommand(props.building, slot, undefined, storageIdx)
-    );
-};
 
 // 物流状态颜色：供应=蓝、需求=橙、仓储=灰
 const roleModeClass = (role: LogisticRole) =>
@@ -1171,81 +1065,6 @@ const auToWarp = (au: number) => Math.round(au * 40000);
 
 .station-window .station-settings {
     margin-top: 6px;
-}
-
-/* ---------- 端口列表（附加编辑区，沿用游戏窗口配色） ---------- */
-.station-window .station-ports {
-    margin-top: 10px;
-    padding-top: 4px;
-    border-top: 1px solid #b9efff40;
-}
-
-.station-window .station-ports-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px 10px;
-    margin-top: 6px;
-}
-
-.station-window .station-ports .port-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    font-size: 12px;
-}
-
-.station-window .station-ports .port-slot {
-    flex: none;
-    min-width: 32px;
-    color: #b9efff;
-}
-
-.station-window .station-ports .role {
-    flex: none;
-    min-width: 44px;
-    padding: 1px 4px;
-    border: 0;
-    color: #fff;
-    font: 11px/18px "DSP Regular", "DSP Chinese", sans-serif;
-    text-align: center;
-    cursor: pointer;
-}
-
-.station-window .station-ports .role-readonly {
-    cursor: default;
-    opacity: 0.9;
-}
-
-.station-window .station-ports .role-none {
-    background: #b2b2b2;
-}
-
-.station-window .station-ports .role-demand {
-    background: #d98a59;
-}
-
-.station-window .station-ports .role-supply {
-    background: #4a8ba8;
-}
-
-.station-window .station-ports .port-item {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    color: #d0d1d0;
-}
-
-.station-window .station-ports .port-item-none {
-    color: #999;
-}
-
-.station-window .station-ports select.role {
-    flex: none;
-    width: 118px;
-    min-width: 0;
 }
 </style>
 

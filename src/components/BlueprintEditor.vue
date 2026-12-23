@@ -12,6 +12,13 @@
             <div v-if="beltTipHeightVisible">建造高度:{{ beltTipLayer }}</div>
             <div v-if="beltTipTiltVisible">{{ beltTipTiltText }}</div>
         </div>
+        <StationPortFilterPopup
+            v-if="portFilterTarget"
+            :building="portFilterTarget.building"
+            :slot-index="portFilterTarget.slot"
+            :anchor="portFilterAnchor"
+            @close="closeStationPortFilter"
+        />
     </div>
 </template>
 
@@ -143,6 +150,7 @@ import {
     watchEffect,
     computed,
     inject,
+    reactive,
 } from "vue";
 import {
     Scene,
@@ -216,7 +224,10 @@ import {
 } from "@/planet/planetLighting";
 import type { BuildBuildingsResult } from "@/lib/core/buildBuildings";
 import type { BuildingModelRef } from "@/lib/core/types";
-import type { BlueprintBuilding } from "@/blueprint/parser";
+import type {
+    BlueprintBuilding,
+    StationParameters,
+} from "@/blueprint/parser";
 
 // ---- 编辑交互层（从 editing_mode 移植，坐标/构造全部走新架构的库）----
 import {
@@ -270,7 +281,8 @@ import {
     stackedZ,
 } from "@/data/stacking";
 import { buildingMeta } from "@/data/building";
-import { isBelt, isInserter } from "@/data/items";
+import { isBelt, isInserter, isStation } from "@/data/items";
+import StationPortFilterPopup from "./StationPortFilterPopup.vue";
 
 // 加载器需要在「GLB 到达」与「设置变更重挂贴图」时读取当前贴图设置。
 // 注入 reactive 单例的读取函数，保持设置面板的响应式驱动（方案 D2）。
@@ -734,6 +746,138 @@ onUnmounted(() => {
         hintTimer = null;
     }
 });
+
+// ---- 物流塔 / 大矿机端口“过滤器”弹窗（SetStationPortCommand 修改 storageIdx） ----
+interface StationPortFilterTarget {
+    building: BlueprintBuilding;
+    buildingIndex: number;
+    slot: number;
+    /** 物流塔有 3D 口表，锚在口上；没有口表时（大矿机）退回到所点传送带的位置 */
+    anchorKind: "port" | "belt";
+    beltIndex?: number;
+}
+const portFilterTarget = shallowRef<StationPortFilterTarget | null>(null);
+const portFilterAnchor = reactive({ x: 0, y: 0 });
+const portFilterWorld = new Vector3();
+
+function closeStationPortFilter() {
+    portFilterTarget.value = null;
+}
+
+function isSameStationPortTarget(
+    a: StationPortFilterTarget | null,
+    b: StationPortFilterTarget
+) {
+    return a !== null && a.building === b.building && a.slot === b.slot;
+}
+
+function openStationPortFilter(
+    target: StationPortFilterTarget,
+    clientX?: number,
+    clientY?: number
+) {
+    portFilterTarget.value = target;
+    if (clientX !== undefined && clientY !== undefined) {
+        portFilterAnchor.x = clientX;
+        portFilterAnchor.y = clientY;
+    }
+}
+
+/** 每帧把目标端口（或传送带端点）投影到视口，驱动弹窗跟随 */
+function updateStationPortFilterAnchor() {
+    const target = portFilterTarget.value;
+    if (!target) return;
+    const bundle = b.value;
+    const queue = commandQueue.value;
+    if (!bundle || !queue) {
+        closeStationPortFilter();
+        return;
+    }
+    const live = queue.data.buildings[target.buildingIndex];
+    if (live !== target.building) {
+        closeStationPortFilter();
+        return;
+    }
+    if (target.anchorKind === "port") {
+        const port = getBeltPorts(
+            target.building.itemId,
+            target.building.modelIndex
+        )[target.slot];
+        if (!port) {
+            closeStationPortFilter();
+            return;
+        }
+        const trans = calcBuildingTrans(
+            PLANET_RADIUS,
+            bundle.pos,
+            target.building
+        );
+        portFilterWorld
+            .set(port.x, port.y, port.z * HEIGHT_GRID_SIZE + 0.35)
+            .applyMatrix4(trans[0]);
+    } else {
+        const belt =
+            target.beltIndex !== undefined
+                ? queue.data.buildings[target.beltIndex]
+                : undefined;
+        if (!belt) {
+            closeStationPortFilter();
+            return;
+        }
+        const trans = calcBuildingTrans(PLANET_RADIUS, bundle.pos, belt);
+        portFilterWorld.setFromMatrixPosition(trans[0]);
+    }
+    portFilterWorld.project(camera);
+    if (!Number.isFinite(portFilterWorld.x)) return;
+    if (portFilterWorld.z > 1) {
+        closeStationPortFilter();
+        return;
+    }
+    const rect = renderer.domElement.getBoundingClientRect();
+    portFilterAnchor.x =
+        rect.left + (portFilterWorld.x * 0.5 + 0.5) * rect.width;
+    portFilterAnchor.y =
+        rect.top + (-portFilterWorld.y * 0.5 + 0.5) * rect.height;
+}
+
+/**
+ * 按屏幕距离找物流塔/大矿机最近的口。
+ * 物流塔模型包围盒很高，点击塔身时射线命中点并不等于地面口坐标，
+ * 因此点击选口统一用「口的世界坐标投影到屏幕」来判断，而不是射线命中点。
+ */
+function nearestStationPortSlotOnScreen(
+    building: BlueprintBuilding,
+    clientX: number,
+    clientY: number,
+    threshold = 24
+): number | null {
+    if (!hasBeltPorts(building.itemId, building.modelIndex)) return null;
+    const bundle = b.value;
+    if (!bundle) return null;
+    const ports = getBeltPorts(building.itemId, building.modelIndex);
+    const trans = calcBuildingTrans(PLANET_RADIUS, bundle.pos, building);
+    const rect = renderer.domElement.getBoundingClientRect();
+    let bestSlot: number | null = null;
+    let bestDist = Infinity;
+    for (let slot = 0; slot < ports.length; slot++) {
+        const port = ports[slot];
+        if (!port) continue;
+        portFilterWorld
+            .set(port.x, port.y, port.z * HEIGHT_GRID_SIZE + 0.35)
+            .applyMatrix4(trans[0])
+            .project(camera);
+        if (!Number.isFinite(portFilterWorld.x) || portFilterWorld.z > 1)
+            continue;
+        const sx = rect.left + (portFilterWorld.x * 0.5 + 0.5) * rect.width;
+        const sy = rect.top + (-portFilterWorld.y * 0.5 + 0.5) * rect.height;
+        const d = Math.hypot(sx - clientX, sy - clientY);
+        if (d <= threshold && d < bestDist) {
+            bestDist = d;
+            bestSlot = slot;
+        }
+    }
+    return bestSlot;
+}
 
 /** 放置幽灵：半透明绿盒，placing 时跟随鼠标吸附网格（单个 Mesh 复用） */
 const previewVisible = ref(false);
@@ -1231,7 +1375,8 @@ function beltPortAtPointer(
     building: BlueprintBuilding,
     anchor: { x: number; y: number },
     hitZ: number,
-    pos: PositionedBlueprint
+    pos: PositionedBlueprint,
+    limit = 2.5
 ): { slot: number; port: BeltPort } | null {
     if (!hasBeltPorts(building.itemId, building.modelIndex)) return null;
     const bp = building.localOffset[0];
@@ -1252,7 +1397,7 @@ function beltPortAtPointer(
     // 网格偏移 → 建筑局部系（x 归一到赤道基准）
     const lx = (dx * Math.cos(r) - dy * Math.sin(r)) * cosLat;
     const ly = dx * Math.sin(r) + dy * Math.cos(r);
-    return pickBeltPort(building.itemId, building.modelIndex, lx, ly, hitZ);
+    return pickBeltPort(building.itemId, building.modelIndex, lx, ly, hitZ, limit);
 }
 
 /** 该口上是否已经挂着传送带（口带：带以建筑口为端点） */
@@ -1481,6 +1626,7 @@ watchEffect(() => {
         beltHover.value = null;
         beltArea = null;
         hideBeltPreview();
+        closeStationPortFilter();
     }
     if (!isPlacingSorter()) {
         sorterSource.value = null;
@@ -1705,10 +1851,33 @@ onMounted(() => {
         if (hit === null) return null;
         const building = queue.data.buildings[hit.index];
         if (!building) return null;
-        const a = anchorOffset(e, building.areaIndex);
-        if (a === null) return null;
-        const picked = beltPortAtPointer(building, a, hit.z, b.value.pos);
-        if (!picked) return null;
+        // 物流塔模型很高：优先按屏幕距离匹配塔口，避免射线命中塔身后偏离地面口
+        let resolved: { slot: number; port: BeltPort } | null = null;
+        if (isStation(building.itemId) && hasBeltPorts(building.itemId, building.modelIndex)) {
+            const slot = nearestStationPortSlotOnScreen(
+                building,
+                e.clientX,
+                e.clientY
+            );
+            if (slot !== null) {
+                const port = getBeltPorts(
+                    building.itemId,
+                    building.modelIndex
+                )[slot];
+                if (port) resolved = { slot, port };
+            }
+        }
+        if (!resolved) {
+            const a = anchorOffset(e, building.areaIndex);
+            if (a === null) return null;
+            resolved = beltPortAtPointer(
+                building,
+                a,
+                hit.z,
+                b.value.pos
+            );
+        }
+        if (!resolved) return null;
         const bp = building.localOffset[0];
         const area = b.value.pos.areas[building.areaIndex];
         if (area === undefined) return null;
@@ -1716,16 +1885,114 @@ onMounted(() => {
             (area.latitude + bp.y) *
                 ((2 * Math.PI) / (PLANET_SEGMENT * GRID_PER_SEGMENT))
         );
-        const off = portWorldOffset(picked.port, building.yaw[0], cosLat);
-        const n = portWorldNormal(picked.port, building.yaw[0]);
+        const off = portWorldOffset(resolved.port, building.yaw[0], cosLat);
+        const n = portWorldNormal(resolved.port, building.yaw[0]);
         return {
             building,
-            slot: picked.slot,
+            slot: resolved.slot,
             point: { x: bp.x + off.x, y: bp.y + off.y, z: off.z },
             nx: n.x,
             ny: n.y,
         };
     };
+    /**
+     * 构造物流塔 / 大矿机端口过滤器目标。
+     * 物流塔（2103/2104）有 3D 口表 → 锚在口上；大矿机（2316）无口表 → 需提供所点传送带索引作锚点。
+     */
+    const makeStationPortFilterTarget = (
+        building: BlueprintBuilding,
+        slot: number,
+        beltIndex?: number
+    ): StationPortFilterTarget | null => {
+        if (!isStation(building.itemId)) return null;
+        const params = building.parameters as StationParameters | null;
+        if (!params?.slots || slot < 0 || slot >= params.slots.length)
+            return null;
+        if (building.itemId === 2316 && slot >= 9) return null;
+        if (hasBeltPorts(building.itemId, building.modelIndex)) {
+            return {
+                building,
+                buildingIndex: building.index,
+                slot,
+                anchorKind: "port",
+            };
+        }
+        if (beltIndex === undefined) return null;
+        return {
+            building,
+            buildingIndex: building.index,
+            slot,
+            anchorKind: "belt",
+            beltIndex,
+        };
+    };
+
+    /** 空闲模式点击检测：已有传送带连到站口，或点中带传送带的站口 */
+    const stationPortFilterTargetAt = (
+        e: PointerCoords
+    ): StationPortFilterTarget | null => {
+        const queue = commandQueue.value;
+        const bundle = b.value;
+        if (!queue || !bundle) return null;
+        const hit = pickBuildingHit(e);
+        if (!hit) return null;
+        const hitBuilding = queue.data.buildings[hit.index];
+        if (!hitBuilding) return null;
+        if (isBelt(hitBuilding.itemId)) {
+            // 出口带：带从站/矿机口取出（inputObjIdx = 建筑）
+            if (hitBuilding.inputObjIdx >= 0) {
+                const station = queue.data.buildings[hitBuilding.inputObjIdx];
+                if (station && isStation(station.itemId)) {
+                    const target = makeStationPortFilterTarget(
+                        station,
+                        hitBuilding.inputFromSlot,
+                        hitBuilding.index
+                    );
+                    if (target) return target;
+                }
+            }
+            // 入口带：带把货物送入站口（outputObjIdx = 建筑）
+            if (hitBuilding.outputObjIdx >= 0) {
+                const station = queue.data.buildings[hitBuilding.outputObjIdx];
+                if (station && isStation(station.itemId)) {
+                    const target = makeStationPortFilterTarget(
+                        station,
+                        hitBuilding.outputToSlot,
+                        hitBuilding.index
+                    );
+                    if (target) return target;
+                }
+            }
+            return null;
+        }
+        if (
+            isStation(hitBuilding.itemId) &&
+            hasBeltPorts(hitBuilding.itemId, hitBuilding.modelIndex)
+        ) {
+            const pickedSlot = nearestStationPortSlotOnScreen(
+                hitBuilding,
+                e.clientX,
+                e.clientY
+            );
+            if (pickedSlot === null) return null;
+            const belt = queue.data.buildings.find(
+                (b) =>
+                    isBelt(b.itemId) &&
+                    ((b.inputObjIdx === hitBuilding.index &&
+                        b.inputFromSlot === pickedSlot) ||
+                        (b.outputObjIdx === hitBuilding.index &&
+                            b.outputToSlot === pickedSlot))
+            );
+            if (!belt) return null;
+            return makeStationPortFilterTarget(
+                hitBuilding,
+                pickedSlot,
+                belt.index
+            );
+        }
+        return null;
+    };
+
     /**
      * 光标 → 汇入目标（阶段 7）：光标停在**已建传送带**节点上时返回该带。
      *
@@ -2515,6 +2782,7 @@ onMounted(() => {
             beltStartBuildingIndex.value = null;
             beltArea = null;
             hideBeltPreview();
+            closeStationPortFilter();
             try {
                 queue.push(
                     new InsertBeltLineCommand(
@@ -2577,6 +2845,7 @@ onMounted(() => {
             beltStartBuildingIndex.value = null;
             beltArea = null;
             hideBeltPreview();
+            closeStationPortFilter();
             try {
                 const cmd = new CreateBeltLineCommand(
                     mergeSplit.belts,
@@ -2646,6 +2915,16 @@ onMounted(() => {
                     }
                 )
             );
+            const endTarget =
+                endPort !== null
+                    ? makeStationPortFilterTarget(
+                          endPort.building,
+                          endPort.slot
+                      )
+                    : null;
+            if (endTarget)
+                openStationPortFilter(endTarget, e.clientX, e.clientY);
+            else closeStationPortFilter();
         } catch {
             // 纬度带外 / 区域不存在 — 给一次可见反馈
             showHint("铺带失败：超出纬度带范围");
@@ -2819,6 +3098,17 @@ onMounted(() => {
                 beltStartPort = port;
                 beltStartActive.value = true;
                 beltHover.value = null;
+                if (port !== null && isStation(port.building.itemId)) {
+                    const target = makeStationPortFilterTarget(
+                        port.building,
+                        port.slot
+                    );
+                    if (target)
+                        openStationPortFilter(target, e.clientX, e.clientY);
+                    else closeStationPortFilter();
+                } else {
+                    closeStationPortFilter();
+                }
             } else commitBeltLine(e); // 第二次点击：A→B 放置
         }
     };
@@ -2836,6 +3126,15 @@ onMounted(() => {
         } else if (placement.mode === "deleting") deleteBuilding(e);
         else if (placement.mode === "reforming") paintReformCell(e);
         else {
+            const target = stationPortFilterTargetAt(e);
+            if (target !== null) {
+                if (isSameStationPortTarget(portFilterTarget.value, target))
+                    closeStationPortFilter();
+                else
+                    openStationPortFilter(target, e.clientX, e.clientY);
+                return;
+            }
+            closeStationPortFilter();
             const index = pickBuilding(e);
             if (index === null) emit("clickEmpty");
             emit("update:selectedBuildingIndex", index);
@@ -2873,6 +3172,7 @@ onMounted(() => {
             beltStartBuildingIndex.value = null;
             beltArea = null;
             hideBeltPreview();
+            closeStationPortFilter();
             // 回退到"未选 A 点"的光标状态：光标处重新显示单个传送带节点
             if (lastPointer.value) {
                 showSingleBeltPreview(lastPointer.value);
@@ -2901,6 +3201,11 @@ onMounted(() => {
         // 编辑模式：退出 placing/deleting/reforming
         if (placement.mode !== "idle") {
             resetToIdle();
+            return;
+        }
+        // 空闲态：右键只关闭过滤器弹窗，不误删建筑
+        if (portFilterTarget.value) {
+            closeStationPortFilter();
             return;
         }
         // 编辑态空闲：右键剔除（与预览模式一致）
@@ -3021,6 +3326,7 @@ onMounted(() => {
         const cameraUpdated = c.update();
         planetFocus.copy(c.anchor);
         planetPass.render(scene, camera);
+        updateStationPortFilterAnchor();
         if (cameraUpdated) {
             cameraPosVersion.value++;
         }

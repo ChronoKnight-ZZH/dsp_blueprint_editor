@@ -42,7 +42,7 @@ module.exports = {
      * 改完必须重新构建对应产物才生效。
      */
     monochromeThemes: {
-        web: false,
+        web: true,
         lib: true,
     },
 };

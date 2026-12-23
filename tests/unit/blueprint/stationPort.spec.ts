@@ -177,6 +177,32 @@ describe('SetStationPortCommand', () => {
         clear.undo(bp, updater());
         expect(belt.parameters).toEqual({ iconId: itemIconId(1001), count: 0 });
     });
+    test('新建带接到已配置物品的站口：自动写入带图标，撤销还原', () => {
+        const { bp, station, params } = makeStation();
+        params.storage[0].itemId = 1001; // 铁矿
+        params.slots[1].storageIdx = 1;
+        const start = portEnd(station, 1);
+        const belts = buildBeltLine(
+            2001,
+            35,
+            { x: 5, y: 80 },
+            { x: 5, y: 86 },
+            0,
+            'latFirst',
+            start,
+            null
+        );
+        const cmd = new CreateBeltLineCommand(belts, start, null);
+        cmd.do(bp);
+        expect(params.slots[1].dir).toBe(IODir.Output);
+        expect(belts[0].parameters).toEqual({
+            iconId: itemIconId(1001),
+            count: 0,
+        });
+        cmd.undo(bp);
+        expect(params.slots[1].dir).toBe(IODir.None);
+        expect(belts[0].parameters).toBeNull();
+    });
 });
 
 describe('删除传送带时清空物流站口方向', () => {
