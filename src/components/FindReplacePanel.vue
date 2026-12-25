@@ -5,6 +5,7 @@
         role="search"
         :aria-label="t('查找 / 替换')"
     >
+        <div class="station-frame" aria-hidden="true"></div>
         <div class="fr-surface">
             <div class="fr-find-row">
                 <button
@@ -80,9 +81,21 @@
                                     :alt="item.label"
                                 />
                             </span>
-                            <span class="fr-suggestion-label">{{
-                                item.label
-                            }}</span>
+                            <span class="fr-suggestion-label"
+                                ><template
+                                    v-for="(part, partIndex) in highlightParts(
+                                        item.label
+                                    )"
+                                    :key="partIndex"
+                                    ><mark
+                                        v-if="part.hit"
+                                        class="fr-suggestion-hit"
+                                        >{{ part.text }}</mark
+                                    ><template v-else>{{
+                                        part.text
+                                    }}</template></template
+                                ></span
+                            >
                             <span class="fr-suggestion-kind">{{
                                 item.kind === "building"
                                     ? t("建筑")
@@ -473,12 +486,39 @@ const queryOption = computed<FindOption | null>(() => {
 
 function optionMatches(option: FindOption, keyword: string): boolean {
     if (option.label.toLowerCase().includes(keyword)) return true;
-    if (String(option.id).includes(keyword)) return true;
     const raw =
         option.kind === "building"
             ? itemsMap.get(option.id)?.name
             : recipesMap.get(option.id)?.name;
     return raw ? raw.toLowerCase().includes(keyword) : false;
+}
+
+type HighlightPart = { text: string; hit: boolean };
+
+// 按当前关键词拆分候选名称，供模板用 <mark> 高亮命中片段
+function highlightParts(label: string): HighlightPart[] {
+    const keyword = searchText.value.trim();
+    if (!keyword) return [{ text: label, hit: false }];
+    const lowerLabel = label.toLowerCase();
+    const lowerKeyword = keyword.toLowerCase();
+    const parts: HighlightPart[] = [];
+    let cursor = 0;
+    while (cursor < label.length) {
+        const index = lowerLabel.indexOf(lowerKeyword, cursor);
+        if (index < 0) {
+            parts.push({ text: label.slice(cursor), hit: false });
+            break;
+        }
+        if (index > cursor) {
+            parts.push({ text: label.slice(cursor, index), hit: false });
+        }
+        parts.push({
+            text: label.slice(index, index + keyword.length),
+            hit: true,
+        });
+        cursor = index + keyword.length;
+    }
+    return parts.length ? parts : [{ text: label, hit: false }];
 }
 
 const suggestions = computed<FindOption[]>(() => {
@@ -779,10 +819,9 @@ defineExpose({
 </script>
 
 <style lang="scss" scoped>
-@import "./_glass";
+@import "./_game-window";
 
 .find-replace {
-    @include glass-frame(18px);
     position: absolute;
     top: 12px;
     right: 12px;
@@ -791,11 +830,21 @@ defineExpose({
     color: #eef4fa;
     font: 13px/1.45 "DSP Light", "DSP Chinese Medium", sans-serif;
     filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.35));
+    isolation: isolate;
+
+    &::before {
+        @include dsp-window-backdrop("small");
+    }
+
+    > .station-frame {
+        @include dsp-window-frame("small", -1px);
+    }
 }
 
 .fr-surface {
-    @include glass-surface(18px);
-    padding: 8px 10px;
+    position: relative;
+    z-index: 1;
+    padding: 12px 14px;
 
     > * {
         position: relative;
@@ -804,6 +853,9 @@ defineExpose({
 }
 
 .fr-find-row {
+    position: relative;
+    /* 高于同级的替换区域，保证输入框下拉候选浮在面板内容之上 */
+    z-index: 3;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -871,13 +923,36 @@ defineExpose({
     top: calc(100% + 3px);
     left: 0;
     right: 0;
-    z-index: 10;
+    z-index: 60;
     max-height: 260px;
     overflow-y: auto;
     border: 1px solid rgba(155, 199, 236, 0.45);
     border-radius: 3px;
     background: rgba(6, 22, 42, 0.98);
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+.fr-suggestions,
+.fr-picker-grid {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(150, 195, 234, 0.4) rgba(255, 255, 255, 0.08);
+
+    &::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: rgba(255, 255, 255, 0.06);
+    }
+
+    &::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(150, 195, 234, 0.4);
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+        background: rgba(183, 216, 245, 0.62);
+    }
 }
 
 .fr-suggestion {
@@ -916,6 +991,13 @@ defineExpose({
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.fr-suggestion-hit {
+    padding: 0;
+    background: rgba(142, 225, 255, 0.28);
+    color: #fff;
+    border-radius: 2px;
 }
 
 .fr-suggestion-kind {

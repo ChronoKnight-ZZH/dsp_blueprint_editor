@@ -283,9 +283,10 @@
                         />
                     </button>
                     <button
+                        v-if="props.hasCode"
                         type="button"
                         @click="emit('clear')"
-                        :disabled="props.working || !props.hasCode"
+                        :disabled="props.working"
                     >
                         {{ t("清空") }}
                     </button>

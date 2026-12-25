@@ -243,6 +243,8 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
+@import "./_game-window";
+
 .station-port-filter {
     box-sizing: border-box;
     position: fixed;
@@ -250,19 +252,13 @@ onUnmounted(() => {
     width: 176px;
     padding: 9px 11px 8px;
     color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(196, 244, 255, 0.42);
     border-radius: 4px;
-    background: linear-gradient(
-        160deg,
-        rgba(104, 102, 58, 0.68) 0%,
-        rgba(76, 74, 42, 0.66) 52%,
-        rgba(58, 58, 34, 0.7) 100%
-    );
-    backdrop-filter: blur(10px) saturate(1.16);
-    -webkit-backdrop-filter: blur(10px) saturate(1.16);
+    /* 与通用弹窗共用深色磨砂玻璃底，避免再出现单独的橄榄色半透明外观 */
+    @include dsp-window-fill;
     box-shadow:
         0 8px 26px rgba(0, 0, 0, 0.38),
-        inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+        inset 0 0 0 1px rgba(196, 244, 255, 0.1);
     font-family: "DSP Regular", "DSP Chinese", "Microsoft YaHei", sans-serif;
     user-select: none;
     outline: none;

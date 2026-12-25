@@ -9,10 +9,11 @@
   两套壳的信息页保持一致；其余部分仍按旧版外观保留。
 -->
 <template>
-    <div class="container">
+    <div class="container legacy-container" :class="{ 'sidebar-expanded': sidebarExpanded }">
         <BlueprintEditor ref="renderer"
             v-model:selectedBuildingIndex="selectedBuildingIndex"
             @update:selectedBuildingIndex="(i) => buildingFocused(i !== null)" @click-empty="palette?.collapse()" />
+        <FindReplacePanel ref="findReplacePanel" :blueprint="data" @select="onFindSelect" />
         <div
             class="sidebar"
             :class="{
@@ -397,6 +398,7 @@ import { isBelt } from "@/data/items";
 
 import BuildingInfoPanel from "@/components/BuildingInfoPanel.vue";
 import BlueprintInfoPanel from "@/components/BlueprintInfoPanel.vue";
+import FindReplacePanel from "@/components/FindReplacePanel.vue";
 import SWStatus from "@/swStatus.vue";
 import ReplaceModal from "@/components/ReplaceModal.vue";
 import ProductionStats from "@/components/ProductionStats.vue";
@@ -452,6 +454,8 @@ const lang = useLang();
 
 const renderer = ref<null | InstanceType<typeof BlueprintEditorImpl>>(null);
 const replaceModal = ref<null | InstanceType<typeof ReplaceModal>>(null);
+const findReplacePanel =
+    ref<null | InstanceType<typeof FindReplacePanel>>(null);
 const tutorialModal =
     ref<null | InstanceType<typeof TutorialModal>>(null);
 provide(rendererKey, renderer);
@@ -904,6 +908,12 @@ const removeBuildingsByItem = (itemId: number) => {
     selectedBuildingIndex.value = null;
 };
 
+/** 查找面板跳转到某条匹配：选中并聚焦镜头 */
+const onFindSelect = (index: number | null) => {
+    selectedBuildingIndex.value = index;
+    if (index !== null) renderer.value?.focusBuilding(index);
+};
+
 const selectedBuilding = computed(() => {
     if (data.value === null || selectedBuildingIndex.value === null)
         return null;
@@ -1339,6 +1349,19 @@ const hotkey = (event: KeyboardEvent) => {
     const isEdit = placement.appMode === "edit";
 
     if (event.isComposing) return;
+
+    // Ctrl+F：打开查找 / 替换面板（优先于输入框判断，与新版工作台一致）
+    if (
+        (event.ctrlKey || event.metaKey) &&
+        event.code === "KeyF" &&
+        !event.shiftKey &&
+        !event.altKey
+    ) {
+        event.preventDefault();
+        findReplacePanel.value?.open();
+        return;
+    }
+
     // Track Shift for free placement
     // Shift：仅编辑模式
     if ((event.code === "ShiftLeft" || event.code === "ShiftRight") && isEdit) {
@@ -1356,8 +1379,13 @@ const hotkey = (event: KeyboardEvent) => {
         return;
     }
 
-    // Esc：仅编辑模式，分层
+    // Esc：查找面板优先关闭，再仅编辑模式分层
     if (event.code === "Escape") {
+        if (findReplacePanel.value?.isOpen()) {
+            event.preventDefault();
+            findReplacePanel.value.close();
+            return;
+        }
         if (!isEdit) return;
         if (placement.mode !== "idle") resetToIdle();
         else palette.value?.collapse();
@@ -1550,6 +1578,25 @@ body {
     width: 100vw;
     height: 100vh;
     position: relative;
+}
+
+/* 旧壳右上角有展开 / 固定按钮，查找面板下移避免遮挡；
+   侧栏展开时让到侧栏左侧，窄屏则直接覆盖在视口内 */
+.legacy-container .find-replace.find-replace {
+    top: 72px;
+    right: 12px;
+}
+
+.legacy-container.sidebar-expanded .find-replace.find-replace {
+    right: 432px;
+    max-width: calc(100vw - 444px);
+}
+
+@media screen and (max-width: 900px) {
+    .legacy-container.sidebar-expanded .find-replace.find-replace {
+        right: 12px;
+        max-width: none;
+    }
 }
 
 .expand-btn {

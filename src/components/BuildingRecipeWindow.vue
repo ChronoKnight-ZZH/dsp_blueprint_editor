@@ -243,6 +243,7 @@
                 <!-- 非配方建筑：复用通用建筑属性面板，保证所有建筑详情都走弹窗 -->
                 <template v-else>
                     <div class="bw-frame">
+                        <div class="station-frame" aria-hidden="true"></div>
                         <div class="bw-surface">
                             <!-- 标题栏同时是拖动把手 -->
                             <header
@@ -532,8 +533,8 @@ function toggleExtraOutput() {
 </script>
 
 <style lang="scss">
-@import "./_glass";
-/* 建筑详情窗口（配方建筑显示配方，其余建筑显示通用属性）：灰色半透明磨砂玻璃 + 左上 / 右下切角，可拖动 */
+@import "./_game-window";
+/* 建筑详情窗口（配方建筑显示配方，其余建筑显示通用属性）：统一游戏内深色磨砂玻璃，可拖动 */
 .bw-window {
     position: fixed;
     z-index: 50;
@@ -563,13 +564,23 @@ function toggleExtraOutput() {
     filter: none;
 }
 
-/* 外框 / 磨砂面统一走 _glass.scss，与底部物品栏、选择弹窗共享同一套令牌 */
+/* 外框 / 磨砂面统一走 _game-window.scss，与生产窗口、物品选择弹窗共享同一套令牌 */
 .bw-frame {
-    @include glass-frame(32px);
+    position: relative;
+    isolation: isolate;
+
+    &::before {
+        @include dsp-window-backdrop("small");
+    }
+
+    > .station-frame {
+        @include dsp-window-frame("small", -1px);
+    }
 }
 
 .bw-surface {
-    @include glass-surface(32px);
+    position: relative;
+    z-index: 1;
 }
 
 .bw-head,
@@ -690,34 +701,11 @@ function toggleExtraOutput() {
 
 /* Chromium 的 backdrop-filter 不支持 url(#station-glass)：用 blur + 冷色压暗近似原滤镜 */
 .bw-window .station-window::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background: linear-gradient(
-        180deg,
-        #0a263a4d,
-        #07182659 55%,
-        #06131f66
-    );
-    -webkit-backdrop-filter: blur(8px) saturate(1.12) brightness(0.62);
-    backdrop-filter: blur(8px) saturate(1.12) brightness(0.62);
-    -webkit-mask-box-image: url("@/assets/icons/ui/ui-window-trsl-1.png") 57
-        57 42 236 fill / 57px 57px 42px 236px;
-    mask-box-image: url("@/assets/icons/ui/ui-window-trsl-1.png") 57 57 42 236
-        fill / 57px 57px 42px 236px;
+    @include dsp-window-backdrop("production");
 }
 
 .bw-window .station-window > .station-frame {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: #c4f4ff;
-    -webkit-mask-box-image: url("@/assets/icons/ui/ui-window-border-1.png") 57
-        57 42 236 fill / 57px 57px 42px 236px;
-    mask-box-image: url("@/assets/icons/ui/ui-window-border-1.png") 57 57 42 236
-        fill / 57px 57px 42px 236px;
+    @include dsp-window-frame("production", 0);
 }
 
 .bw-window .station-window > .station-heading {
@@ -1172,7 +1160,7 @@ function toggleExtraOutput() {
     right: 12px;
     padding: 1px;
     border: 0;
-    background: rgba(113, 165, 210, 0.82);
+    background: #c4f4ff;
     clip-path: polygon(
         0 0,
         100% 0,
@@ -1188,8 +1176,14 @@ function toggleExtraOutput() {
     align-items: center;
     gap: 8px;
     padding: 6px 14px;
-    background: rgba(13, 49, 88, 0.72);
-    backdrop-filter: blur(6px);
+    background: linear-gradient(
+        180deg,
+        rgba(10, 38, 58, 0.78),
+        rgba(7, 24, 38, 0.86) 55%,
+        rgba(6, 19, 31, 0.92)
+    );
+    -webkit-backdrop-filter: blur(8px) saturate(1.12) brightness(0.62);
+    backdrop-filter: blur(8px) saturate(1.12) brightness(0.62);
     clip-path: polygon(
         0 0,
         100% 0,
@@ -1209,7 +1203,12 @@ function toggleExtraOutput() {
 }
 
 .bw-close:hover .bw-close-inner {
-    background: rgba(24, 73, 119, 0.8);
+    background: linear-gradient(
+        180deg,
+        rgba(20, 62, 92, 0.82),
+        rgba(12, 36, 56, 0.9) 55%,
+        rgba(8, 26, 42, 0.94)
+    );
 }
 
 </style>

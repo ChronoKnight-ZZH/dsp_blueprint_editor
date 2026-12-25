@@ -116,9 +116,9 @@ defineExpose({ collapse, expand });
 </script>
 
 <style lang="scss" scoped>
-@import "./_glass";
+@import "./_game-window";
 .building-palette {
-    /* 外观旋钮：玻璃风配色与配方窗口 / 选择弹窗同源（_glass.scss）。
+    /* 外观旋钮：深色磨砂玻璃配色与通用弹窗同源（_game-window.scss）。
        旧布局（.legacy）只覆盖布局，颜色不再分叉。 */
     --bp-text: #e5e6e6;
     --bp-text-dim: #b9c5cb;
@@ -141,8 +141,8 @@ defineExpose({ collapse, expand });
     position: static;
     width: 100%;
     min-width: 0;
-    @include glass-fill;
-    border: 1px solid rgba(113, 165, 210, 0.82);
+    @include dsp-window-fill;
+    border: 1px solid rgba(196, 244, 255, 0.42);
     color: var(--bp-text);
     user-select: none;
 

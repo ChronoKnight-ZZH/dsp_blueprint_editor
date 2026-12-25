@@ -378,7 +378,7 @@ const execute = () => {
 </script>
 
 <style lang="scss">
-/* 批量替换弹窗：套在统一透明窗口（ModalDSP transparent）里的游戏风表单 */
+/* 批量替换弹窗：套在统一游戏磨砂弹窗（ModalDSP transparent 窄版）里的表单 */
 .replace-dialog {
     color: #eef4fa;
     font: 13px/1.5 "DSP Light", "DSP Chinese Medium", sans-serif;
