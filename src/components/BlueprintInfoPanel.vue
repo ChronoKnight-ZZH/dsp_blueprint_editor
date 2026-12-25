@@ -266,7 +266,9 @@
                 >
                 </textarea>
                 <div class="bp-code-actions">
+                    <!-- 未载入时左键给导入入口；载入后改成「清空 + 导出文件」 -->
                     <button
+                        v-if="!props.hasCode"
                         type="button"
                         class="bp-file-btn"
                         :disabled="props.working"
@@ -283,9 +285,17 @@
                     <button
                         type="button"
                         @click="emit('clear')"
-                        :disabled="props.working"
+                        :disabled="props.working || !props.hasCode"
                     >
                         {{ t("清空") }}
+                    </button>
+                    <button
+                        v-if="props.hasCode"
+                        type="button"
+                        @click="emit('export')"
+                        :disabled="props.working || !props.data"
+                    >
+                        {{ t("导出文件") }}
                     </button>
                 </div>
                 <div v-if="props.parseError" class="bp-error" role="alert">
@@ -363,6 +373,7 @@ const emit = defineEmits<{
     (event: "mode-button"): void;
     (event: "paste"): void;
     (event: "clear"): void;
+    (event: "export"): void;
     (event: "prepare-save"): void;
     (event: "file-change", e: Event): void;
     (event: "update:codeText", value: string): void;
@@ -1129,6 +1140,7 @@ const errors = computed<Record<string, string>>(() => {
         "粘贴": "粘贴",
         "导入文件": "导入文件",
         "清空": "清空",
+        "导出文件": "导出文件",
         "保存文件": "保存文件"
     },
     "en": {
@@ -1151,6 +1163,7 @@ const errors = computed<Record<string, string>>(() => {
         "粘贴": "Paste",
         "导入文件": "Import File",
         "清空": "Clear",
+        "导出文件": "Export File",
         "保存文件": "Save File"
     }
 }

@@ -47,6 +47,7 @@
                 @mode-button="onModeButton"
                 @paste="paste"
                 @clear="parseBp('')"
+                @export="exportBlueprint"
                 @prepare-save="prepareSave"
                 @file-change="onBpFile"
                 @code-focus="encodeBp"
@@ -403,6 +404,8 @@ import ResourceExplorer from "@/components/ResourceExplorer.vue";
 import GithubSettings from "@/components/GithubSettings.vue";
 import { createIndexedDbCache } from "@/resources/blueprintCache";
 import type { CachedBlueprintFile, OpenBlueprintPayload } from "@/resources/types";
+import { DEFAULT_SAVE_FILE_NAME } from "@/resources/types";
+import { downloadText } from "@/resources/localSave";
 import { CommandQueue } from "@/render/command";
 import BuildingPalette from "@/components/BuildingPalette.vue";
 import ShortcutHint from "@/components/ShortcutHint.vue";
@@ -1128,6 +1131,14 @@ const getBlueprintText = (): string => {
 
 /** 轻量存在性判断：资源管理器用它算按钮状态，避免渲染期触发序列化 */
 const hasBlueprint = (): boolean => data.value !== null;
+
+/** 信息页「导出文件」：当前最新蓝图代码下载为 .txt，文件名取缩略图文字 */
+const exportBlueprint = () => {
+    const text = getBlueprintText();
+    if (!text) return;
+    const desc = (data.value?.header.shortDesc ?? "").trim();
+    downloadText(text, desc || DEFAULT_SAVE_FILE_NAME);
+};
 
 /** 首页粘贴 / 导入写入的缓存；与资源管理器共用同一个 IndexedDB，实例分开也无妨 */
 const importCache = createIndexedDbCache();
