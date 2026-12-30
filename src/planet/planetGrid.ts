@@ -31,6 +31,17 @@ const MAX_GRID_BANDS = 16;
 /** 网格线最大不透明度；1 = 实色，0.8 让线条在浅色地表上不刺眼 */
 const GRID_ALPHA = 0.8;
 
+/**
+ * 网格球面相对星球表面的抬升（世界单位）。
+ *
+ * 必须**小于地面物体的厚度**（传送带带面厚 0.05）：网格是透明队列、依赖深度测试
+ * 被带面/建筑遮挡；抬升过大（旧值 `radius * 1.0005 ≈ 0.1`）会让线条从物理上
+ * 跑到传送带上方，看起来像“经纬线压在带面上”。
+ * 与星球自身的 z-fight 交给 `sphereMaterial` 的 polygonOffset 解决，
+ * 不再靠拉大这里的抬升量。
+ */
+export const GRID_SURFACE_LIFT = 0.01;
+
 export interface PlanetGridLut {
     /** 南北极之间的纬向格数（`planetRowLimit × 2`） */
     readonly latitudeGridSpan: number;
@@ -200,8 +211,9 @@ export interface PlanetGrid {
 /**
  * 创建单网格经纬网格。
  *
- * 几何与星球球体使用同一细分（`segment × segment/2`），并整体外扩 0.01%：
- * 两者的面片平面完全一致，避免低细分网格“切进”球体导致的局部遮挡。
+ * 几何与星球球体使用同一细分（`segment × segment/2`），只外扩
+ * {@link GRID_SURFACE_LIFT}：既避免与球体共面，又保证让位给地面上的
+ * 传送带/建筑（由深度测试自然遮挡）。
  */
 export function createPlanetGrid(radius: number, segment: number): PlanetGrid {
     const lut = createPlanetGridLut(segment);
@@ -234,7 +246,7 @@ export function createPlanetGrid(radius: number, segment: number): PlanetGrid {
     });
 
     const geometry = new SphereGeometry(
-        radius * 1.0005,
+        radius + GRID_SURFACE_LIFT,
         segment,
         segment / 2
     );

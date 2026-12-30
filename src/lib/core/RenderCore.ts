@@ -5,7 +5,6 @@ import {
     Matrix4,
     Vector3,
     Ray,
-    Sphere,
     BoxGeometry,
     Mesh,
     MeshStandardMaterial,
@@ -69,6 +68,7 @@ import {
 } from "@/planet/planetLighting";
 import type { ShadowCapableRenderer } from "@/planet/planetLighting";
 import { buildBVH } from "./buildBVH";
+import { pickBuildingIndex } from "./beltPick";
 import { cachedFindPos, cachedTransforms } from "./sceneCache";
 import { AllBuildings } from "./AllBuildings";
 import { PreviewLayer } from "../preview/PreviewLayer";
@@ -184,6 +184,8 @@ export class RenderPhaseError extends Error {
 export interface SceneBundle {
     buildings: AllBuildings;
     bvh: ReturnType<typeof buildBVH>["bvh"];
+    /** 传送带线段胶囊体 / 孤立节点模糊拾取索引 */
+    beltPick: ReturnType<typeof buildBVH>["beltPick"];
     transforms: Matrix4[][];
     unknownModelIndexes: number[];
 }
@@ -565,6 +567,7 @@ export class RenderCore {
         this.bundle = {
             buildings: bundle.buildings,
             bvh: bvhResult.bvh,
+            beltPick: bvhResult.beltPick,
             transforms,
             unknownModelIndexes: bvhResult.unknownModelIndexes,
         };
@@ -711,6 +714,7 @@ export class RenderCore {
             this.replaceBundle({
                 buildings: built.buildings,
                 bvh: bvhResult.bvh,
+                beltPick: bvhResult.beltPick,
                 transforms,
                 unknownModelIndexes: bvhResult.unknownModelIndexes,
             });
@@ -1262,6 +1266,7 @@ export class RenderCore {
             const nextBundle: SceneBundle = {
                 buildings: built.buildings,
                 bvh: bvhResult.bvh,
+                beltPick: bvhResult.beltPick,
                 transforms,
                 unknownModelIndexes: bvhResult.unknownModelIndexes,
             };
@@ -1380,7 +1385,10 @@ export class RenderCore {
         this.applySize(Math.max(1, rect.width), Math.max(1, rect.height));
     }
 
-    /** 屏幕坐标拾取：BVH + 星球遮挡判定（沿用编辑器语义） */
+    /**
+     * 屏幕坐标拾取：BVH 精确命中优先，未命中时走传送带模糊拾取
+     * （线段胶囊体 → 孤立节点最近邻），与编辑器共用 `pickBuildingIndex`。
+     */
     private pick(e: MouseEvent): number | null {
         if (this.bundle === null) return null;
         const ray = new Ray();
@@ -1391,18 +1399,7 @@ export class RenderCore {
         ray.direction.z = 0.5;
         ray.direction.unproject(this._camera).sub(ray.origin).normalize();
 
-        const intersects = this.bundle.bvh.raycast(ray);
-        if (intersects.length === 0) return null;
-
-        const planetSphere = new Sphere(new Vector3(), PLANET_RADIUS);
-        const hit = ray.intersectSphere(planetSphere, new Vector3());
-        if (
-            hit !== null &&
-            hit.distanceToSquared(ray.origin) < intersects[0].distanceSquared
-        )
-            return null;
-
-        return intersects[0].index;
+        return pickBuildingIndex(ray, this.bundle.bvh, this.bundle.beltPick);
     }
 
     private startLoop(): void {

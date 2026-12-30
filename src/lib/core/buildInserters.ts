@@ -19,6 +19,8 @@ import { InserterGrabbers, INSERTER_MODEL_NAMES, realInserterShape, type RealIns
 import { getLoadedGlbModel, loadGlbModel, type LoadedGlbModel } from "@/models/glbLoader";
 import { InserterSupports } from "@/Animation/InserterSupports";
 import { BELT_CARGO_LIFT, type BeltRenderAnchor } from "./buildBelts";
+import { InserterSurfaceResolver } from "./inserterSurface";
+import { makeInserterClipPair, type InserterClipPair } from "@/render/inserterClipping";
 
 /**
  * 构建所有分拣器的横梁、门形支架与两侧深色轮廓。
@@ -38,7 +40,9 @@ export function buildInserters(
      */
     fallbackAppearance?: CargoAppearanceConfig,
     buildings: BlueprintBuilding[] = [],
-    beltAnchors?: ReadonlyMap<number, BeltRenderAnchor>
+    beltAnchors?: ReadonlyMap<number, BeltRenderAnchor>,
+    /** 本次实际使用 GLB 渲染的建筑下标（用于选择表面检测模型来源） */
+    glbBuildingIndexes?: ReadonlySet<number>
 ): [Inserters, ...Object3D[]] {
     /** 货物相对基础姿态下移 */
     const CARGO_DROP = 0.1;
@@ -47,7 +51,7 @@ export function buildInserters(
     const INSERTER_CARGO_FADE = 0.15;
 
     const beamMesh = new Inserters(inserters.length);
-    const groups = new Map<string, { model: LoadedGlbModel; entries: Array<{ index: number; shape: RealInserterShape }> }>();
+    const groups = new Map<string, { model: LoadedGlbModel; entries: Array<{ index: number; shape: RealInserterShape; track: number; clip?: InserterClipPair }> }>();
     let fallbackCount = 0;
     const buildingByIndex = new Map(buildings.map(b => [b.index, b]));
     const isBuildingEnd = (index: number, slot: number) => {
@@ -55,6 +59,12 @@ export function buildInserters(
         return slot >= 0 && target !== undefined &&
             !isBelt(target.itemId) && !isInserter(target.itemId);
     };
+    // 建筑表面检测：逻辑端点不动，只求视觉截断长度与裁剪平面（见 inserterSurface.ts）
+    const surfaceResolver = new InserterSurfaceResolver(
+        transforms,
+        buildingByIndex,
+        glbBuildingIndexes
+    );
 
     /**
      * 门形支架：每个非建筑端各一个，由两根立柱、两个底座和一根顶部横梁组成。
@@ -110,6 +120,16 @@ export function buildInserters(
             isBuildingEnd(b.inputObjIdx, b.inputFromSlot),
             isBuildingEnd(b.outputObjIdx, b.outputToSlot),
         ];
+        const contacts = buildingEnds.map((connected, endIndex) => {
+            if (!connected) return null;
+            const targetIndex = endIndex === 0 ? b.inputObjIdx : b.outputObjIdx;
+            const slot = endIndex === 0 ? b.inputFromSlot : b.outputToSlot;
+            return surfaceResolver.resolve(targetIndex, slot, ends, endIndex as 0 | 1);
+        });
+        const surfaceExtensions = contacts.map(contact => contact?.extension ?? null);
+        const clip = contacts.some(contact => contact !== null)
+            ? makeInserterClipPair(contacts.map(contact => contact?.plane ?? null))
+            : undefined;
         const modelName = INSERTER_MODEL_NAMES[b.modelIndex] ?? INSERTER_MODEL_NAMES[41];
         const model = getLoadedGlbModel(modelName);
         if (!model) void loadGlbModel(modelName);
@@ -119,6 +139,7 @@ export function buildInserters(
         // 接带端与实际带面货物高度对齐，两个端点各自提供姿态。
         const attached = [b.inputObjIdx, b.outputObjIdx].map(index => beltAnchors?.has(index) ?? false);
         const pickupHeights = attached.map(connected => connected ? BELT_CARGO_LIFT : INSERTER_HEIGHT - CARGO_DROP);
+        const track = cargosMesh.cargoCount;
         const cargoOptions = {
             inserter: true,
             nativeInserter: real,
@@ -154,13 +175,13 @@ export function buildInserters(
 
         if (real && model) {
             const group = groups.get(modelName) ?? { model, entries: [] };
-            group.entries.push({ index: b.index, shape: realInserterShape(ends, buildingEnds) });
+            group.entries.push({ index: b.index, shape: realInserterShape(ends, buildingEnds), track, clip });
             groups.set(modelName, group);
             continue;
         }
 
         // 模型到达前保留静态占位，真实模型加载成功后由原有模型刷新机制替换。
-        const layout = inserterLayout(ends, buildingEnds);
+        const layout = inserterLayout(ends, buildingEnds, surfaceExtensions);
         const index = fallbackCount++;
         beamMesh.setMatrixAt(index, layout.beam);
         beamMesh.setColorAt(index, color);
@@ -180,7 +201,7 @@ export function buildInserters(
 
     frameMesh.instanceMatrix.needsUpdate = true;
     supportMesh.update();
-    const models = Array.from(groups.values(), group => new InserterGrabbers(group.model, group.entries, modelRef));
+    const models = Array.from(groups.values(), group => new InserterGrabbers(group.model, group.entries, modelRef, cargosMesh));
     beamMesh.modelAnimation = phase => {
         for (const model of models) model.update(phase);
     };

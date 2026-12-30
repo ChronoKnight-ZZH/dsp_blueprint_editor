@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { createPlanetGrid, createPlanetGridLut } from '@/planet/planetGrid';
+import { createPlanetGrid, createPlanetGridLut, GRID_SURFACE_LIFT } from '@/planet/planetGrid';
 import { PLANET_RADIUS } from '@/planet/planetConstants';
 
 /**
@@ -33,6 +33,12 @@ describe('planetGrid · 单网格线条 LOD', () => {
     it('单 Mesh：1 个 draw call 的透明网格，不写深度', () => {
         const grid = createPlanetGrid(PLANET_RADIUS, 8);
         try {
+            expect(grid.mesh.geometry.parameters.radius).toBeCloseTo(
+                PLANET_RADIUS + GRID_SURFACE_LIFT,
+                9
+            );
+            // 必须低于传送带带面厚度（0.05），否则经纬线会盖到带面上
+            expect(GRID_SURFACE_LIFT).toBeLessThan(0.05);
             expect(grid.mesh.renderOrder).toBe(-1);
             expect(grid.mesh.material.transparent).toBe(true);
             expect(grid.mesh.material.depthWrite).toBe(false);

@@ -84,13 +84,21 @@ export function createPlanetScene(
 
     const sphereGeometry = new SphereGeometry(radius, segment, segment / 2);
     // 白色底：地表贴图加载后按原色显示；主题色（`RenderCore.applyTheme`）作为 tint
-    const sphereMaterial = new MeshStandardMaterial({ color: 0xffffff });
+    // 星球深度整体后推，让贴近地表的经纬网格（仅抬升 GRID_SURFACE_LIFT）稳定压过
+    // 球体又不 z-fight；传送带/建筑本身深度不受影响，仍正常遮挡网格。
+    const sphereMaterial = new MeshStandardMaterial({
+        color: 0xffffff,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+    });
     const planet = new Mesh(sphereGeometry, sphereMaterial);
     // 地面接收建筑投影；星球本身不投影（太阳的明暗面由光照自然产生）
     planet.receiveShadow = true;
     root.add(planet);
 
-    // 经纬网格：单 Mesh + 片元画线。与球体同细分、整体外扩 0.01% 避免局部遮挡。
+    // 经纬网格：单 Mesh + 片元画线。与球体同细分、仅抬升 GRID_SURFACE_LIFT，
+    // 避免低细分网格“切进”球体，同时保持在传送带/建筑之下。
     const grid = createPlanetGrid(radius, segment);
     grid.setSunDirection(sunDirectionOf(dirLight));
     root.add(grid.mesh);

@@ -17,7 +17,7 @@ import type {
     BlueprintBuilding,
     StationParameters,
 } from "@/blueprint/parser";
-import type { TextureSink } from "@/icon/iconTexture";
+import { IconTexture, type TextureSink } from "@/icon/iconTexture";
 import { GRID_HORIZONTAL, HEIGHT_GRID_SIZE, PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
 import { beltPortAt } from "@/data/beltPorts";
 import { CargoTrackSampler, inserterCycle } from "@/Animation/cargo-motion";
@@ -714,12 +714,13 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
         }
     });
 
-    it("真实模型抓手前进、载货件消失后空车返回，静态端件保持不动", () => {
+    it("真实模型抓手携带对应颜色、图标和堆叠货物，空车回程不显示货物", () => {
         const scene = new Group();
         const material = new MeshBasicMaterial();
         const geometry = new BoxGeometry(0.2, 0.2, 0.2);
+        const loadedGeometry = new BoxGeometry(0.5, 0.3, 0.5).translate(0, -0.37, 0);
         for (const name of ["ACap", "BCap", "ARail", "BRail", "grabber", "grabberLoaded"]) {
-            const part = new Mesh(geometry, material);
+            const part = new Mesh(name === "grabberLoaded" ? loadedGeometry : geometry, material);
             part.name = name;
             scene.add(part);
         }
@@ -727,40 +728,80 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             { position: new Vector3(0, 200, 0), up: new Vector3(0, 1, 0) },
             { position: new Vector3(2, 200, 0), up: new Vector3(0, 1, 0) },
         ], [true, false]);
+        const cargos = new Cargos(1);
+        const iconTexture = new IconTexture(makeSink());
+        cargos.setIconTexture(iconTexture);
+        cargos.addTrack({
+            matrix: new Matrix4(),
+            distance: 2,
+            inserter: true,
+            nativeInserter: true,
+            appearance: { icon: 1101, color: CARGO_MATERIAL_MAP[1101].color, stack: 2, arrows: 2 },
+        });
         const modelRefs: import("@/lib/core/types").BuildingModelRef[] = [];
-        const batch = new InserterGrabbers({ name: "sorter/inserter-1.lod0", url: "", scene, bbox: new Box3() }, [{ index: 0, shape }], modelRefs);
+        const batch = new InserterGrabbers(
+            { name: "sorter/inserter-1.lod0", url: "", scene, bbox: new Box3() },
+            [{ index: 0, shape, track: 0 }], modelRefs, cargos
+        );
+        cargos.finish();
         try {
             const claw = batch.getObjectByName("grabber") as InstancedMesh;
-            const loaded = batch.getObjectByName("grabberLoaded") as InstancedMesh;
             const cap = batch.getObjectByName("ACap") as InstancedMesh;
+            const [icon, arrows] = cargos.children as InstancedMesh[];
             expect(claw.geometry).toBe(geometry);
-            expect(loaded.geometry).toBe(geometry);
-            expect(batch.getObjectByName("BRail")).toBeDefined();
+            expect(batch.getObjectByName("grabberLoaded")).toBeUndefined();
             expect((batch.getObjectByName("BRail") as InstancedMesh).count).toBe(0);
-            const matrix = new Matrix4();
+            const color = new Color();
+            cargos.getColorAt(0, color);
+            expect(color.getHex()).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(cargos.getCargoStackAt(0)).toBe(2);
+            expect(cargos.getCargoIconSlotAt(0)).toBeGreaterThan(0);
+            expect(icon.count).toBe(1);
+            expect(arrows.count).toBe(1);
+
+            const clawMatrix = new Matrix4();
+            const cargoMatrix = new Matrix4();
             const capMatrix = new Matrix4();
+            const decorMatrix = new Matrix4();
             cap.getMatrixAt(0, capMatrix);
             const pos = () => {
-                claw.getMatrixAt(0, matrix);
-                return new Vector3().setFromMatrixPosition(matrix);
+                claw.getMatrixAt(0, clawMatrix);
+                return new Vector3().setFromMatrixPosition(clawMatrix);
             };
+            const expectAttached = () => {
+                cargos.getMatrixAt(0, cargoMatrix);
+                const cargoTop = new Vector3(0, 1.5 * CARGO_LAYER_HEIGHT, 0).applyMatrix4(cargoMatrix);
+                const grip = new Vector3(0, -0.22, 0).applyMatrix4(clawMatrix);
+                expect(cargoTop.distanceTo(grip)).toBeLessThan(1e-4);
+                arrows.getMatrixAt(0, decorMatrix);
+                expect(decorMatrix.elements).toEqual(cargoMatrix.elements);
+                icon.getMatrixAt(0, decorMatrix);
+                const iconTop = new Vector3(0, 1.5 * CARGO_LAYER_HEIGHT, 0).applyMatrix4(decorMatrix);
+                const clawTop = new Vector3(0, 0.1, 0).applyMatrix4(clawMatrix);
+                expect(iconTop.distanceTo(clawTop)).toBeLessThan(1e-4);
+            };
+
             batch.update(0.08);
             const pickup = pos();
-            expect(loaded.count).toBe(1);
+            expectAttached();
             batch.update(0.55);
             const delivery = pos();
             expect(delivery.distanceTo(pickup)).toBeGreaterThan(1);
+            expectAttached();
             batch.update(0.8);
-            expect(loaded.count).toBe(0);
+            expect(inserterCycle(0.8).load).toBe(0);
             expect(claw.count).toBe(1);
             expect(pos().distanceTo(delivery)).toBeGreaterThan(0);
             batch.update(1);
             expect(pos().distanceTo(pickup)).toBeLessThan(1e-5);
-            cap.getMatrixAt(0, matrix);
-            expect(matrix.elements).toEqual(capMatrix.elements);
-            expect(inserterCycle(0.8).load).toBe(0);
+            cap.getMatrixAt(0, clawMatrix);
+            expect(clawMatrix.elements).toEqual(capMatrix.elements);
         } finally {
             batch.traverse(child => { if (child instanceof InstancedMesh) child.dispose(); });
+            cargos.dispose();
+            cargos.geometry.dispose();
+            iconTexture.dispose();
+            loadedGeometry.dispose();
             geometry.dispose();
             material.dispose();
         }

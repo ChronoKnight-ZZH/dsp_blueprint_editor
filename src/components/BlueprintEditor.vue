@@ -202,6 +202,7 @@ import {
 } from "@/planet/planetConstants";
 import { buildBuildings, applyRenderDelta } from "@/lib/core/buildBuildings";
 import { buildBVH } from "@/lib/core/buildBVH";
+import { pickBuildingIndex } from "@/lib/core/beltPick";
 import {
     cachedFindPos,
     cachedTransforms,
@@ -422,6 +423,8 @@ onUnmounted(() => editorIconTexture.dispose());
 interface SceneBundle {
     buildings: AllBuildings;
     bvh: ReturnType<typeof buildBVH>["bvh"];
+    /** 传送带线段胶囊体 / 孤立节点模糊拾取索引 */
+    beltPick: ReturnType<typeof buildBVH>["beltPick"];
     reforms: ReturnType<typeof cachedReforms>;
     pos: ReturnType<typeof cachedFindPos>;
     shaderEpoch: string;
@@ -471,7 +474,7 @@ const b = computed<SceneBundle | null>(() => {
             reapplyMaterials: false,
         }
     );
-    const { bvh } = buildBVH(transforms, d.buildings);
+    const { bvh, beltPick } = buildBVH(transforms, d.buildings);
     const reforms = cachedReforms(d, pos);
     registerUpdater(queue.updater, built.buildings, pos);
     // shader 组合签名：只有模型集或已生效的渲染设置变化才需要重新预编译。
@@ -480,6 +483,7 @@ const b = computed<SceneBundle | null>(() => {
     return {
         buildings: built.buildings,
         bvh,
+        beltPick,
         reforms,
         pos,
         shaderEpoch,
@@ -634,11 +638,12 @@ watch(
             }
         }
 
-        const { bvh } = buildBVH(transforms, d.buildings);
+        const { bvh, beltPick } = buildBVH(transforms, d.buildings);
         registerUpdater(queue.updater, active.buildings, pos);
         bundleOverride.value = {
             buildings: active.buildings,
             bvh,
+            beltPick,
             reforms: active.reforms,
             pos,
             shaderEpoch: snapshot.shaderEpoch,
@@ -1692,20 +1697,11 @@ onMounted(() => {
         ray.direction.unproject(camera).sub(ray.origin).normalize();
     };
     const pickBuilding = (e: PointerCoords) => {
-        if (b.value === null) return null;
+        const bundle = b.value;
+        if (bundle === null) return null;
         setupRay(e);
-        const intersects = b.value.bvh.raycast(ray);
-        if (intersects.length === 0) return null;
-
-        const intersectPlanet = ray.intersectSphere(planetSphere, v);
-        if (
-            intersectPlanet !== null &&
-            intersectPlanet.distanceToSquared(ray.origin) <
-                intersects[0].distanceSquared
-        )
-            intersects.length = 0;
-
-        return intersects.length === 0 ? null : intersects[0].index;
+        // 精确 BVH 命中优先；未命中时由共享拾取器补足传送带线段 / 孤立节点容差
+        return pickBuildingIndex(ray, bundle.bvh, bundle.beltPick);
     };
     /** Raycast 到星球球面：返回世界坐标命中点（供放置/地基换算） */
     const screenToPlanet = (e: PointerCoords): Vector3 | null => {

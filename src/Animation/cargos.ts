@@ -2,6 +2,7 @@ import {
     BoxGeometry,
     BufferGeometry,
     Color,
+    DynamicDrawUsage,
     InstancedBufferAttribute,
     InstancedMesh,
     Matrix4,
@@ -378,7 +379,7 @@ export interface CargoTrack {
     vertical?: boolean;
     /** 分拣器的载货/空载往返周期，带段保持原有连续运输。 */
     inserter?: boolean;
-    /** 真实模型自带载货件，货物批次仅保留连接信息。 */
+    /** 真实分拣器货物的姿态由模型爪部驱动。 */
     nativeInserter?: boolean;
     /** 分拣器：已算好的姿态矩阵，与 `start`/`end` 二选一 */
     matrix?: Matrix4;
@@ -436,6 +437,9 @@ export class Cargos extends InstancedMesh {
 
     /** 逐实例每侧箭头数量（0 = 不显示）；按**轨迹下标**保存 */
     private readonly arrows: Uint8Array;
+    /** 压缩后的装饰实例反查，用于随真实抓手同步矩阵。 */
+    private readonly iconInstanceByTrack: Int32Array;
+    private readonly arrowInstanceByTrack: Int32Array;
 
     /**
      * 顶面图标 / 左右箭头。`finish()` 会把不可见实例压缩掉，
@@ -465,6 +469,8 @@ export class Cargos extends InstancedMesh {
         this.iconIds = new Int32Array(count);
         this.iconSlots = new Int32Array(count);
         this.arrows = new Uint8Array(count);
+        this.iconInstanceByTrack = new Int32Array(count).fill(-1);
+        this.arrowInstanceByTrack = new Int32Array(count).fill(-1);
 
         const decorOptions = {
             layerHeight: CARGO_LAYER_HEIGHT,
@@ -474,6 +480,8 @@ export class Cargos extends InstancedMesh {
         };
         this.iconMesh = new CargoIconMesh(count, decorOptions);
         this.arrowMesh = new CargoArrowMesh(count, decorOptions);
+        for (const mesh of [this, this.iconMesh, this.arrowMesh])
+            mesh.instanceMatrix.setUsage(DynamicDrawUsage);
         // 装饰实例在 `finish()` 里按「只保留可见项」压缩，
         // 实例矩阵与运动属性由各自动拷贝，不再整条共享。
         this.add(this.iconMesh, this.arrowMesh);
@@ -786,6 +794,31 @@ export class Cargos extends InstancedMesh {
     beginBuild(): void {
         this.trackCount = 0;
         this.maxTrackLength = 0;
+        this.iconInstanceByTrack.fill(-1);
+        this.arrowInstanceByTrack.fill(-1);
+    }
+
+    /**
+     * 模型抓手写入轨迹的真实世界姿态。图标与侧边箭头拥有压缩后的独立实例，
+     * 因此必须同步三份矩阵。每帧只上传被分拣器修改过的范围。
+     */
+    setAttachedCargoMatrix(track: number, matrix: Matrix4, iconMatrix = matrix): void {
+        const write = (mesh: InstancedMesh, index: number, pose: Matrix4) => {
+            if (index < 0) return;
+            mesh.setMatrixAt(index, pose);
+            const attribute = mesh.instanceMatrix;
+            const start = index * 16;
+            const range = attribute.updateRanges[0];
+            if (range) {
+                const end = Math.max(range.start + range.count, start + 16);
+                range.start = Math.min(range.start, start);
+                range.count = end - range.start;
+            } else attribute.addUpdateRange(start, 16);
+            attribute.needsUpdate = true;
+        };
+        write(this, track, matrix);
+        write(this.iconMesh, this.iconInstanceByTrack[track], iconMatrix);
+        write(this.arrowMesh, this.arrowInstanceByTrack[track], matrix);
     }
 
     /**
@@ -831,8 +864,14 @@ export class Cargos extends InstancedMesh {
                     ? this.iconTexture.requestIcon(iconId)
                     : 0;
             this.iconSlots[i] = slot;
-            if (slot > 0) iconTracks.push(i);
-            if (this.arrows[i] > 0) arrowTracks.push(i);
+            if (slot > 0) {
+                this.iconInstanceByTrack[i] = iconTracks.length;
+                iconTracks.push(i);
+            }
+            if (this.arrows[i] > 0) {
+                this.arrowInstanceByTrack[i] = arrowTracks.length;
+                arrowTracks.push(i);
+            }
         }
         this.iconMesh.syncInstances(
             this.geometry,
@@ -846,6 +885,15 @@ export class Cargos extends InstancedMesh {
             arrowTracks,
             this.arrows
         );
+
+        // 增量重建后所有实例矩阵都可能变化，首次上传须覆盖整份数据；
+        // 此后模型抓手只扩展其修改的局部范围。
+        for (const mesh of [this, this.iconMesh, this.arrowMesh]) {
+            const attribute = mesh.instanceMatrix;
+            attribute.clearUpdateRanges();
+            if (attribute.array.length > 0) attribute.addUpdateRange(0, attribute.array.length);
+            attribute.needsUpdate = true;
+        }
 
         // Stage 5：把逐顶点解析结果烘焙进纹理。WebGL2 下着色器改为查表，
         // 轨迹过多 / WebGL1 时 `ready = 0`，自动回退到解析路径。

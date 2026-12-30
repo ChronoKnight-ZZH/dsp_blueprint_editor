@@ -5,9 +5,12 @@ import { isInserter } from "@/data/items";
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import { inserterTrans } from "./geometryHelpers";
 import { INSERTER_BEAM_EXTRA_LIFT } from "@/Animation/inserter";
+import { buildBeltPickIndex, type BeltPickIndex } from "./beltPick";
 
 export interface BuildBVHResult {
     bvh: BVH;
+    /** 传送带模糊拾取索引（线段胶囊体 + 孤立节点最近邻，随建筑重建） */
+    beltPick: BeltPickIndex;
     /** 缺少 buildingMeta、只能放退化矩阵（不可拾取）的 modelIndex，去重升序 */
     unknownModelIndexes: number[];
 }
@@ -66,6 +69,7 @@ export function buildBVH(
 
     return {
         bvh: new BVH(selectBoxes),
+        beltPick: buildBeltPickIndex(transforms, buildings),
         unknownModelIndexes: Array.from(unknown).sort((a, b) => a - b),
     };
 }

@@ -15,10 +15,16 @@ export interface InserterEndpoint {
     up: Vector3;
 }
 
-/** 实体与编辑幽灵共用横梁、边框及分端支架的空间布局。 */
+/**
+ * 实体与编辑幽灵共用横梁、边框及分端支架的空间布局。
+ *
+ * `surfaceExtensions` 为建筑端经表面检测得到的外延量（世界单位，正=超出端点、
+ * 负=向臂内缩回）；缺省或 null 时沿用固定内缩规则。逻辑端点坐标始终不变。
+ */
 export function inserterLayout(
     ends: readonly InserterEndpoint[],
-    buildingEnds: readonly boolean[]
+    buildingEnds: readonly boolean[],
+    surfaceExtensions: readonly (number | null | undefined)[] = []
 ) {
     const tops = ends.map(end => end.position.clone().addScaledVector(
         end.up, INSERTER_HEIGHT + INSERTER_BEAM_EXTRA_LIFT
@@ -26,9 +32,13 @@ export function inserterLayout(
     const length = tops[0].distanceTo(tops[1]);
     const up = ends[0].up.clone().add(ends[1].up).normalize();
     const base = new Matrix4().lookAt(tops[0], tops[1], up).setPosition(tops[0]);
-    const extensions = buildingEnds.map(connected =>
-        connected ? -Math.min(INSERTER_ARM_END_EXTEND, length * 0.2) : INSERTER_ARM_END_EXTEND
-    );
+    const extensions = buildingEnds.map((connected, index) => {
+        if (!connected) return INSERTER_ARM_END_EXTEND;
+        const detected = surfaceExtensions[index];
+        if (detected !== null && detected !== undefined && Number.isFinite(detected))
+            return detected;
+        return -Math.min(INSERTER_ARM_END_EXTEND, length * 0.2);
+    });
     const armLength = length + extensions[0] + extensions[1];
     const center = (extensions[0] - length - extensions[1]) * 0.5;
     const beam = base.clone()

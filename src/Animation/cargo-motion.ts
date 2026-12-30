@@ -392,6 +392,12 @@ void cargoMotionFrame(
     out mat3 pose,
     out vec3 pathOffset
 ) {
+    // 真实分拣器货物的世界矩阵由模型抓手逐帧写入，装饰也使用对应的实例矩阵。
+    if (aCargoPath.z >= ${CARGO_NATIVE_INSERTER_MODE.toFixed(1)}) {
+        pose = mat3(1.0);
+        pathOffset = vec3(0.0);
+        return;
+    }
 #ifdef USE_CARGO_LUT
     if (uCargoLutReady > 0.5) {
         cargoMotionFrameLut(distanceProgress, lutRow, pose, pathOffset);
@@ -414,7 +420,6 @@ mat3 cargoPose(float distanceProgress) {
 }
 
 float cargoSizeScale() {
-    if (aCargoPath.z >= ${CARGO_NATIVE_INSERTER_MODE.toFixed(1)}) return 0.0;
     if (cargoIsInserter()) return inserterLoadScale(cargoMove);
     float scaleIn = aCargoFade.x > 0.0
         ? smoothstep(0.0, aCargoFade.x, cargoMove)

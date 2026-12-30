@@ -37,6 +37,15 @@ describe('createPlanetScene · 固定太阳与阴影（阶段 A/C/E）', () => {
         const parts = create();
         try {
             expect(planetMesh(parts).receiveShadow).toBe(true);
+            // 球面深度后推，避免贴近地表的经纬网格 z-fight
+            const sphereMaterial = planetMesh(parts).material as {
+                polygonOffset: boolean;
+                polygonOffsetFactor: number;
+                polygonOffsetUnits: number;
+            };
+            expect(sphereMaterial.polygonOffset).toBe(true);
+            expect(sphereMaterial.polygonOffsetFactor).toBeGreaterThan(0);
+            expect(sphereMaterial.polygonOffsetUnits).toBeGreaterThan(0);
             // target 必须挂在 root 下，否则 matrixWorld 不随场景更新
             expect(parts.dirLight.target.parent).toBe(parts.root);
         } finally {

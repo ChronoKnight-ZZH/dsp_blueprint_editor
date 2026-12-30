@@ -979,6 +979,10 @@ export function buildBuildings(
     /** 传送带 + 分拣器层单独记账，增量刷新时整层替换 */
     const transportObjects: Object3D[] = [];
     const built = buildBoxes(boxes);
+    const glbBuildingIndexes = new Set<number>();
+    for (const group of built.layer.glbGroups) {
+        for (const b of group.buildings) glbBuildingIndexes.add(b.index);
+    }
 
     const beltAnchors = new Map<number, BeltRenderAnchor>();
     if (belts.length) {
@@ -1008,7 +1012,8 @@ export function buildBuildings(
             cargoAppearanceMap,
             cargoAppearanceFallback,
             buildings,
-            beltAnchors
+            beltAnchors,
+            glbBuildingIndexes
         );
         insertersMesh = beam;
         transportObjects.push(beam, ...parts);
@@ -1301,6 +1306,10 @@ function rebuildTransportLayer(
 
     let insertersMesh: Inserters | null = null;
     if (inserters.length) {
+        const glbBuildingIndexes = new Set<number>();
+        for (const group of layers.boxes.glbGroups) {
+            for (const b of group.buildings) glbBuildingIndexes.add(b.index);
+        }
         const [beam, ...parts] = buildInserters(
             transforms,
             inserters,
@@ -1309,7 +1318,8 @@ function rebuildTransportLayer(
             cargoAppearanceMap,
             cargoAppearanceFallback,
             buildings,
-            beltAnchors
+            beltAnchors,
+            glbBuildingIndexes
         );
         insertersMesh = beam;
         objects.push(beam, ...parts);
