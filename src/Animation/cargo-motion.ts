@@ -25,6 +25,28 @@ import type {
  */
 export const CARGO_VERTICAL_TIP = 0.5;
 
+/** 在现有轨迹模式上叠加分拣器标志，避免增加逐实例属性。 */
+export const CARGO_INSERTER_MODE = 4;
+export const CARGO_NATIVE_INSERTER_MODE = 8;
+const PICKUP_END = 0.08;
+const DELIVERY_END = 0.55;
+const RETURN_START = 0.65;
+const RETURN_END = 0.96;
+
+const smoothPhase = (start: number, end: number, phase: number) => {
+    const t = Math.max(0, Math.min(1, (phase - start) / (end - start)));
+    return t * t * (3 - 2 * t);
+};
+
+/** 一个完整周期包含抓取、载货前进、释放和空载回程。 */
+export function inserterCycle(phase: number) {
+    const load = smoothPhase(0, PICKUP_END, phase) -
+        smoothPhase(DELIVERY_END, RETURN_START, phase);
+    const travel = smoothPhase(PICKUP_END, DELIVERY_END, phase) -
+        smoothPhase(RETURN_START, RETURN_END, phase);
+    return { travel, load };
+}
+
 /**
  * 曲线弧长采样段数。GLSL 与下方的 CPU 烘焙必须严格一致，
  * 否则 LUT 与逐顶点解析两条路径会给出不同的轨迹。
@@ -71,7 +93,7 @@ const CARGO_LUT_MAX_TEXELS = CARGO_LUT_WIDTH * 2048;
  * 原来的逐顶点解析，两条路径的公式完全同源。
  */
 export const CARGO_MOTION_GLSL = `
-attribute vec4 aCargoPath;   // (段长, 抬升, 曲线开关, 堆叠层数)
+attribute vec4 aCargoPath;   // (段长, 抬升, 曲线模式 + 分拣器标志, 堆叠层数)
 attribute vec3 aCargoUpStart;
 attribute vec3 aCargoUpEnd;
 attribute vec3 aCargoCurveControl1;
@@ -79,6 +101,28 @@ attribute vec3 aCargoCurveControl2;
 attribute vec3 aCargoCurveEnd;
 attribute vec2 aCargoFade;
 uniform float cargoMove;
+
+float cargoCurveMode() {
+    return mod(aCargoPath.z, ${CARGO_INSERTER_MODE.toFixed(1)});
+}
+
+bool cargoIsInserter() {
+    return aCargoPath.z >= ${CARGO_INSERTER_MODE.toFixed(1)};
+}
+
+float inserterTravelProgress(float phase) {
+    return smoothstep(${PICKUP_END.toFixed(2)}, ${DELIVERY_END.toFixed(2)}, phase)
+        - smoothstep(${RETURN_START.toFixed(2)}, ${RETURN_END.toFixed(2)}, phase);
+}
+
+float inserterLoadScale(float phase) {
+    return smoothstep(0.0, ${PICKUP_END.toFixed(2)}, phase)
+        - smoothstep(${DELIVERY_END.toFixed(2)}, ${RETURN_START.toFixed(2)}, phase);
+}
+
+float cargoTravelProgress() {
+    return cargoIsInserter() ? inserterTravelProgress(cargoMove) : cargoMove;
+}
 
 #ifdef USE_CARGO_LUT
 uniform sampler2D uCargoLut;
@@ -141,7 +185,7 @@ float cargoCurveParameter(float distanceProgress) {
 }
 
 float cargoPathParameter(float distanceProgress) {
-    return aCargoPath.z < 0.5 ? distanceProgress : cargoCurveParameter(distanceProgress);
+    return cargoCurveMode() < 0.5 ? distanceProgress : cargoCurveParameter(distanceProgress);
 }
 
 // 由已反解出的 Bézier 参数求单位切线，供统一入口复用，避免重复反解。
@@ -152,7 +196,7 @@ vec3 cargoTangentAtParameter(float parameter) {
 }
 
 vec3 cargoPathTangent(float distanceProgress) {
-    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -1.0);
+    if (cargoCurveMode() < 0.5) return vec3(0.0, 0.0, -1.0);
     return cargoTangentAtParameter(cargoPathParameter(distanceProgress));
 }
 
@@ -167,7 +211,7 @@ vec3 cargoCurvePathPositionAt(float parameter, vec3 up) {
 }
 
 vec3 cargoPathPosition(float distanceProgress, vec3 up) {
-    if (aCargoPath.z < 0.5) return vec3(0.0, 0.0, -distanceProgress * aCargoPath.x);
+    if (cargoCurveMode() < 0.5) return vec3(0.0, 0.0, -distanceProgress * aCargoPath.x);
     return cargoCurvePathPositionAt(cargoPathParameter(distanceProgress), up);
 }
 
@@ -243,7 +287,7 @@ vec3 cargoUpAtParameter(float progress, float parameter) {
     // 单一返回路径：先给直线分支的默认值，避免部分驱动把多 return 误报为
     // 「可能未初始化」，同时保持与旧实现完全相同的分支结果。
     vec3 up = normalize(aCargoUpStart);
-    if (aCargoPath.z > 1.5) {
+    if (cargoCurveMode() > 1.5) {
         vec3 wall = vec3(0.0, 1.0, 0.0);
         vec3 start = normalize(aCargoUpStart);
         vec3 end = normalize(aCargoUpEnd);
@@ -256,7 +300,7 @@ vec3 cargoUpAtParameter(float progress, float parameter) {
         } else {
             up = cargoSlerp(start, end, progress);
         }
-    } else if (aCargoPath.z >= 0.5) {
+    } else if (cargoCurveMode() >= 0.5) {
         up = cargoTransportFrameUp(progress, parameter);
     }
     return up;
@@ -274,7 +318,7 @@ void cargoMotionFrameAnalytic(
     out vec3 pathOffset
 ) {
     float progress = cargoPathAlong(distanceProgress);
-    bool curve = aCargoPath.z >= 0.5;
+    bool curve = cargoCurveMode() >= 0.5;
     // 直线分支不参与弧长反解；曲线 / 竖直段共用同一次参数计算。
     float parameter = curve ? cargoPathParameter(distanceProgress) : 0.0;
 
@@ -370,6 +414,8 @@ mat3 cargoPose(float distanceProgress) {
 }
 
 float cargoSizeScale() {
+    if (aCargoPath.z >= ${CARGO_NATIVE_INSERTER_MODE.toFixed(1)}) return 0.0;
+    if (cargoIsInserter()) return inserterLoadScale(cargoMove);
     float scaleIn = aCargoFade.x > 0.0
         ? smoothstep(0.0, aCargoFade.x, cargoMove)
         : 1.0;
@@ -444,9 +490,9 @@ export function copyCargoMotionAttributes(
         const from = source.getAttribute(name);
         const to = target.getAttribute(name);
         if (from === undefined || to === undefined) continue;
-        const size = to.itemSize;
-        const dst = targetIndex * size;
-        const src = sourceIndex * size;
+        const size = Math.min(from.itemSize, to.itemSize);
+        const dst = targetIndex * to.itemSize;
+        const src = sourceIndex * from.itemSize;
         for (let k = 0; k < size; k++) {
             to.array[dst + k] = from.array[src + k];
         }
@@ -522,12 +568,12 @@ function copyArray3(target: Vector3, source: Float32Array, offset: number) {
 }
 
 /**
- * 逐顶点解析 GLSL 的 CPU 版本，只用于构建期烘焙 LUT。
+ * 逐顶点解析 GLSL 的 CPU 版本，共用于构建期烘焙 LUT 和传送带截面扫掠。
  *
  * 这里的每个公式都必须与 `CARGO_MOTION_GLSL` 中的同名函数逐式对应：
  * 一旦 GLSL 侧调整轨迹算法，这里要同步，否则 LUT 与兜底路径会分叉。
  */
-class CargoTrackBake {
+export class CargoTrackSampler {
     private readonly c1 = new Vector3();
     private readonly c2 = new Vector3();
     private readonly end = new Vector3();
@@ -581,7 +627,7 @@ class CargoTrackBake {
 
         const path = index * 4;
         this.distance = source.path[path];
-        const mode = source.path[path + 2];
+        const mode = source.path[path + 2] % CARGO_INSERTER_MODE;
         this.curve = mode >= 0.5;
         this.vertical = mode > 1.5;
 
@@ -846,7 +892,7 @@ class CargoTrackBake {
 
 /** 烘焙时的复用缓冲，避免逐采样点分配。 */
 const LUT_SAMPLE = new Float32Array(9);
-const LUT_BAKE = new CargoTrackBake();
+const LUT_BAKE = new CargoTrackSampler();
 
 /**
  * 用当前轨迹属性重建 LUT 纹理。

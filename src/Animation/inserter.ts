@@ -224,6 +224,7 @@ ${ARROW_FRAGMENT}`
 export class Inserters extends InstancedMesh {
     declare geometry: BoxGeometry;
     declare material: InserterMaterial;
+    modelAnimation?: (phase: number) => void;
 
     constructor(count: number) {
         super(
@@ -238,5 +239,6 @@ export class Inserters extends InstancedMesh {
     }
     public set cargoMove(v: number) {
         this.material.cargoMoveUniform.value = v;
+        this.modelAnimation?.(v);
     }
 }

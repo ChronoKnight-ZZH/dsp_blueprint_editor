@@ -28,8 +28,10 @@ function listFiles(dir, predicate, label) {
 function buildInventory(rootDir) {
     const iconsDir = path.join(rootDir, 'src', 'assets', 'icons');
 
+    const sorterModels = listFiles(path.join(iconsDir, 'models', 'sorter'), name => /^inserter-[1-4]\.lod0\.glb$/i.test(name), '分拣器动画模型')
+        .map(name => `models/sorter/${name}`);
     const models = listFiles(path.join(iconsDir, 'models'), name => /\.glb$/i.test(name), '建筑模型')
-        .map(name => `models/${name}`);
+        .map(name => `models/${name}`).concat(sorterModels);
 
     if (models.length === 0)
         throw new Error(`[asset-inventory] ${path.join(iconsDir, 'models')} 下没有任何 .glb，构建/单测会退化成纯元数据模式`);
@@ -58,11 +60,11 @@ function buildInventory(rootDir) {
  */
 function buildModelBytes(rootDir) {
     const modelsDir = path.join(rootDir, 'src', 'assets', 'icons', 'models');
-    const files = listFiles(modelsDir, name => /\.glb$/i.test(name), '建筑模型');
+    const files = buildInventory(rootDir).models.map(rel => rel.slice('models/'.length));
     /** @type {Record<string, number>} */
     const bytes = {};
     for (const file of files) {
-        const name = path.basename(file).replace(/\.glb$/i, '');
+        const name = file.replace(/\.glb$/i, '');
         bytes[name] = fs.statSync(path.join(modelsDir, file)).size;
     }
     return bytes;

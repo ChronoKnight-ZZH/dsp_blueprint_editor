@@ -11,11 +11,14 @@ import {
 } from "three";
 import { CARGO_FADE, CARGO_LIFT_ABOVE_SURFACE } from "@/Animation/cargos";
 import type { Cargos } from "@/Animation/cargos";
+import { CargoTrackSampler } from "@/Animation/cargo-motion";
 
 import type { BlueprintBuilding } from "@/blueprint/parser";
 import type { BuildingModelRef } from "./types";
 import type { CargoAppearanceConfig } from "@/Animation/cargo-types";
 import { colorOf } from "./buildingColor";
+import { beltPortAt } from "@/data/beltPorts";
+import { GRID_HORIZONTAL, HEIGHT_GRID_SIZE } from "@/planet/planetConstants";
 
 /**
  * 条带 ribbon 的挤出厚度（世界单位）：带状网格的顶面 = 节点平面 + 该值。
@@ -25,14 +28,15 @@ import { colorOf } from "./buildingColor";
 const BELT_RIBBON_THICKNESS = 0.05;
 
 /** 条带货物中心相对节点平面的抬升：带厚 + 货半高 + 视觉间隙。 */
-const BELT_CARGO_LIFT = BELT_RIBBON_THICKNESS + CARGO_LIFT_ABOVE_SURFACE;
+export const BELT_CARGO_LIFT = BELT_RIBBON_THICKNESS + CARGO_LIFT_ABOVE_SURFACE;
 
-/**
- * 构建所有传送带的条带网格（带身 / 端帽 / 护栏 / 方向箭头）。
- *
- * 从 `buildBuildings` 拆出：只依赖传入的变换矩阵、货物轨迹收集器与 modelRef 表，
- * 不再访问其他建筑的构建状态，便于单独阅读与测试。
- */
+/** 分拣器使用的实际带面中心及承托方向。 */
+export interface BeltRenderAnchor {
+    position: Vector3;
+    up: Vector3;
+}
+
+/** 构建连续带身、护栏、端帽及货物轨迹，供编辑器与库共同调用。 */
 export function buildBelts(
     transforms: Matrix4[][],
     belts: BlueprintBuilding[],
@@ -43,9 +47,34 @@ export function buildBelts(
      * 外观主开关关闭时的兜底外观（`PLAIN_CARGO_APPEARANCE`）：
      * 主开关一并关掉堆叠与侧边箭头，由这里传给每条轨迹。
      */
-    fallbackAppearance?: CargoAppearanceConfig
+    fallbackAppearance?: CargoAppearanceConfig,
+    buildings: BlueprintBuilding[] = belts,
+    anchors?: Map<number, BeltRenderAnchor>
 ): Object3D[] {
     const objects: Object3D[] = [];
+    // 建筑端口各自拥有节点，避免分流器不同高度的接口被合并到建筑中心。
+    transforms = transforms.slice();
+    const buildingByIndex = new Map(buildings.map(b => [b.index, b]));
+    const beltIds = new Set(belts.map(b => b.index));
+    const portNodes = new Set<number>();
+    const portDirections = new Map<number, Vector3>();
+    const portNode = (index: number, slot: number): number | undefined => {
+        const building = buildingByIndex.get(index);
+        const matrix = transforms[index]?.[0];
+        if (!building || !matrix || beltIds.has(index)) return undefined;
+        const port = beltPortAt(building.itemId, building.modelIndex, slot);
+        if (!port) return undefined;
+        const pose = matrix.clone().multiply(new Matrix4().makeTranslation(
+            port.x * GRID_HORIZONTAL,
+            port.y * GRID_HORIZONTAL,
+            port.z * HEIGHT_GRID_SIZE
+        ));
+        const id = transforms.length;
+        transforms.push([pose]);
+        portNodes.add(id);
+        portDirections.set(id, new Vector3(port.nx, port.ny, 0).transformDirection(matrix));
+        return id;
+    };
 
     const linkThickness = BELT_RIBBON_THICKNESS;
     {
@@ -75,8 +104,6 @@ export function buildBelts(
         type BeltLink = {
             source: number;
             target: number;
-            creationOrder: number;
-            outputToSlot: number;
             /** 连接两端同 (x,y)、仅 z 不同 => 竖直堆叠段 */
             vertical: boolean;
             start: Vector3;
@@ -85,6 +112,9 @@ export function buildBelts(
             startFrame: EndpointFrame;
             endFrame: EndpointFrame;
             color: Color;
+            cargoSource: number;
+            curved?: boolean;
+            trackIndex?: number;
         };
         type BeltNodeFrame = { sideOffset: Vector3; normal: Vector3 };
 
@@ -196,56 +226,51 @@ export function buildBelts(
             }
 
             // 只有真正低于球面时才抬升；+2mm 避免与地面网格 z-fighting。
-            return minOffset < 0 ? -minOffset + 0.002 : 0;
+            return minOffset < -1e-8 ? -minOffset + 0.002 : 0;
         };
 
         const links: BeltLink[] = [];
         const incoming = new Map<number, BeltLink[]>();
         const outgoing = new Map<number, BeltLink[]>();
 
-        // 先收集连接图。带段起点和终点分别读取两端节点的最终矩阵姿态。
-        for (let beltOrder = 0; beltOrder < belts.length; beltOrder++) {
-            const belt = belts[beltOrder];
-            if (belt.outputObjIdx < 0) continue;
-            const target = transforms[belt.outputObjIdx];
-            if (target === undefined || target[0] === undefined) continue;
-
-            p1.setFromMatrixPosition(transforms[belt.index][0]);
-            p2.setFromMatrixPosition(target[0]);
+        // 先收集连接图。建筑端点用实际 slot；未标定的旧连接保留原坐标。
+        const addLink = (source: number, target: number, belt: BlueprintBuilding) => {
+            const sourceMatrix = transforms[source]?.[0];
+            const targetMatrix = transforms[target]?.[0];
+            if (!sourceMatrix || !targetMatrix) return;
+            p1.setFromMatrixPosition(sourceMatrix);
+            p2.setFromMatrixPosition(targetMatrix);
             direction.subVectors(p2, p1);
             const len = direction.length();
-            if (len < 1e-6) continue;
-
+            if (!Number.isFinite(len) || len < 1e-6) return;
             const tangent = direction.multiplyScalar(1 / len).clone();
             const edge: BeltLink = {
-                source: belt.index,
-                target: belt.outputObjIdx,
-
-                creationOrder: beltOrder,
-                outputToSlot: belt.outputToSlot,
-                vertical: isVerticalTangent(
-                    transforms[belt.index][0],
-                    tangent
-                ),
-
-                start: p1.clone(),
-                end: p2.clone(),
-                tangent,
-                startFrame: getEndpointFrame(
-                    transforms[belt.index][0],
-                    tangent
-                ),
-                endFrame: getEndpointFrame(target[0], tangent),
+                source, target,
+                cargoSource: belt.index,
+                vertical: isVerticalTangent(sourceMatrix, tangent),
+                start: p1.clone(), end: p2.clone(), tangent,
+                startFrame: getEndpointFrame(sourceMatrix, tangent),
+                endFrame: getEndpointFrame(targetMatrix, tangent),
                 color: colorOf(belt.modelIndex),
             };
             links.push(edge);
-
-            const out = outgoing.get(edge.source) ?? [];
+            const out = outgoing.get(source) ?? [];
             out.push(edge);
-            outgoing.set(edge.source, out);
-            const inc = incoming.get(edge.target) ?? [];
+            outgoing.set(source, out);
+            const inc = incoming.get(target) ?? [];
             inc.push(edge);
-            incoming.set(edge.target, inc);
+            incoming.set(target, inc);
+        };
+        for (const belt of belts) {
+            if (belt.inputObjIdx >= 0 && !beltIds.has(belt.inputObjIdx)) {
+                const source = portNode(belt.inputObjIdx, belt.inputFromSlot);
+                if (source !== undefined) addLink(source, belt.index, belt);
+            }
+            if (belt.outputObjIdx >= 0) {
+                addLink(belt.index,
+                    portNode(belt.outputObjIdx, belt.outputToSlot) ?? belt.outputObjIdx,
+                    belt);
+            }
         }
 
         // 孤立带子格由两个半圆端帽合成传送带半径的整圆；有连接的格由
@@ -382,7 +407,7 @@ export function buildBelts(
                 const hasHorizontalIncident =
                     ins.some((edge) => !edge.vertical) ||
                     outs.some((edge) => !edge.vertical);
-                if (!hasHorizontalIncident) continue;
+                if (!hasHorizontalIncident || portNodes.has(nodeId)) continue;
 
                 nodeCenter.setFromMatrixPosition(transforms[nodeId][0]);
                 const halfSpan = Math.max(
@@ -471,20 +496,89 @@ export function buildBelts(
                 );
             }
 
-            // 节点运输切线：穿过该节点的所有带段切线相加。
-            // 直段保持原方向，90° 转弯得到角平分线；相邻两段在同一节点共用它，
-            // 货物的 Bézier 轨迹因此跨段连续。分叉节点不跨路线平均 —— 各走各的边，
-            // 否则 T 字口会把两条不同去向的货物拧向中间。
+            if (anchors) {
+                for (const belt of belts) {
+                    const matrix = transforms[belt.index][0];
+                    const position = new Vector3().setFromMatrixPosition(matrix);
+                    position.addScaledVector(position.clone().normalize(), nodeLift.get(belt.index) ?? 0);
+                    const up = nodeFrames.get(belt.index)?.normal.clone() ??
+                        new Vector3().setFromMatrixColumn(matrix, 2).normalize();
+                    anchors.set(belt.index, { position, up });
+                }
+            }
+
+            // 汇入口按运输方向识别主线，主线两段共享切线；对称支线不强行选主线。
             const nodeFlow = new Map<number, Vector3>();
+            const mainInputs = new Map<number, BeltLink>();
             for (const nodeId of nodeIds) {
                 const ins = incoming.get(nodeId) ?? [];
                 const outs = outgoing.get(nodeId) ?? [];
-                if (ins.length + outs.length !== 2) continue;
-                const flow = new Vector3();
-                for (const edge of ins) flow.add(edge.tangent);
-                for (const edge of outs) flow.add(edge.tangent);
+                if (!ins.length || outs.length !== 1) continue;
+                const out = outs[0];
+                const radial = out.start.clone().normalize();
+                const horizontal = (tangent: Vector3) =>
+                    tangent.clone().addScaledVector(radial, -0.8 * tangent.dot(radial)).normalize();
+                const heading = horizontal(out.tangent);
+                const ranked = ins.map(edge => ({ edge, score: horizontal(edge.tangent).dot(heading) }))
+                    .sort((a, b) => b.score - a.score);
+                if (ranked.length > 1 && ranked[0].score - ranked[1].score < 0.1) continue;
+                const main = ranked[0].edge;
+                mainInputs.set(nodeId, main);
+                const flow = main.tangent.clone().add(out.tangent);
                 if (flow.lengthSq() > 1e-8) {
-                    nodeFlow.set(nodeId, flow.normalize());
+                    flow.normalize();
+                    nodeFlow.set(nodeId, flow);
+                    if (ins.length > 1 && !main.vertical && !out.vertical) {
+                        const frame = getEndpointFrame(transforms[nodeId][0], flow);
+                        nodeFrames.set(nodeId, {
+                            normal: frame.normal,
+                            sideOffset: frame.side.multiplyScalar(halfWidth),
+                        });
+                    }
+                }
+            }
+
+            // 主输入与出边拼成有序路径；先走开路，再处理剩余闭环。
+            const successor = new Map<BeltLink, BeltLink>();
+            const predecessors = new Set<BeltLink>();
+            for (const [nodeId, main] of mainInputs) {
+                const next = outgoing.get(nodeId)?.[0];
+                if (!next) continue;
+                successor.set(main, next);
+                predecessors.add(next);
+            }
+            const paths: BeltLink[][] = [];
+            const visited = new Set<BeltLink>();
+            const walk = (first: BeltLink) => {
+                const path: BeltLink[] = [];
+                let edge: BeltLink | undefined = first;
+                while (edge && !visited.has(edge)) {
+                    visited.add(edge);
+                    path.push(edge);
+                    edge = successor.get(edge);
+                }
+                if (path.length) paths.push(path);
+            };
+            for (const edge of links)
+                if (!predecessors.has(edge)) walk(edge);
+            for (const edge of links) walk(edge);
+
+            // 支线接在主线的侧面，主线不受支线改变截面方向。
+            for (const [nodeId, main] of mainInputs) {
+                const ins = incoming.get(nodeId) ?? [];
+                const flow = nodeFlow.get(nodeId);
+                if (ins.length < 2 || !flow) continue;
+                const normal = nodeFrames.get(nodeId)?.normal;
+                if (!normal) continue;
+                const lateral = new Vector3().crossVectors(flow, normal).normalize();
+                for (const branch of ins) {
+                    if (branch === main || branch.vertical || main.vertical) continue;
+                    const sign = Math.sign(branch.start.clone().sub(branch.end).dot(lateral));
+                    const inset = Math.min(halfWidth * 0.7, branch.start.distanceTo(branch.end) * 0.25);
+                    branch.end.addScaledVector(lateral, sign * inset);
+                    branch.tangent.subVectors(branch.end, branch.start).normalize();
+                    branch.startFrame = getEndpointFrame(transforms[branch.source][0], branch.tangent);
+                    branch.endFrame = getEndpointFrame(transforms[branch.target][0], branch.tangent);
                 }
             }
 
@@ -516,23 +610,40 @@ export function buildBelts(
                     edge.vertical && !mixedNodes.has(edge.target)
                         ? edge.endFrame.normal
                         : endFrame.normal;
+                const startPort = portDirections.get(edge.source);
+                const endPort = portDirections.get(edge.target)?.clone().negate();
+                const trackIndex = cargosMesh.cargoCount;
+                edge.trackIndex = trackIndex;
                 cargosMesh.addTrack({
                     start: edge.start,
                     end: edge.end,
                     up: edge.startFrame.normal,
                     startUp,
                     endUp,
-                    startForward: nodeFlow.get(edge.source) ?? edge.tangent,
-                    endForward: nodeFlow.get(edge.target) ?? edge.tangent,
+                    startForward: startPort && startPort.dot(edge.tangent) > 0.1
+                        ? startPort : nodeFlow.get(edge.source) ?? edge.tangent,
+                    endForward: mainInputs.get(edge.target) === edge
+                        ? nodeFlow.get(edge.target) ?? edge.tangent
+                        : endPort && endPort.dot(edge.tangent) > 0.1 ? endPort : edge.tangent,
                     vertical: edge.vertical,
                     distance: edge.start.distanceTo(edge.end),
                     fadeIn: incoming.has(edge.source) ? 0 : CARGO_FADE,
-                    fadeOut: outgoing.has(edge.target) ? 0 : CARGO_FADE,
+                    fadeOut: outgoing.has(edge.target) &&
+                        (incoming.get(edge.target)?.length === 1 || mainInputs.get(edge.target) === edge)
+                        ? 0 : CARGO_FADE,
                     lift: BELT_CARGO_LIFT,
                     // 外观：映射命中优先，主开关关闭时用兜底（单层、无箭头）
                     appearance:
-                        appearanceMap?.get(edge.source) ?? fallbackAppearance,
+                        appearanceMap?.get(edge.cargoSource) ?? fallbackAppearance,
                 });
+                if (!edge.vertical) {
+                    // 货物控制点在以弦为 -Z 的局部空间，可直接判断是否需要加密截面。
+                    const geometry = cargosMesh.geometry;
+                    const c1 = new Vector3().fromBufferAttribute(geometry.cargoCurveControl1, trackIndex);
+                    const c2 = new Vector3().fromBufferAttribute(geometry.cargoCurveControl2, trackIndex);
+                    edge.curved = c1.x ** 2 + c1.y ** 2 > 1e-6 ||
+                        c2.x ** 2 + c2.y ** 2 > 1e-6;
+                }
             }
 
             const positions: number[] = [];
@@ -679,7 +790,9 @@ export function buildBelts(
                 startTrim: number,
                 endTrim: number,
                 edgeLength: number,
-                color: Color
+                color: Color,
+                capStart = true,
+                capEnd = true
             ) => {
                 if (edgeLength < 1e-6) return;
 
@@ -695,8 +808,8 @@ export function buildBelts(
                 );
 
                 // 在 T 字/多分支节点附近收短护栏，并封闭收口端面。
-                const tStart = Math.min(0.2, startTrim / edgeLength);
-                const tEnd = Math.max(0.8, 1 - endTrim / edgeLength);
+                const tStart = Math.min(1, startTrim / edgeLength);
+                const tEnd = Math.max(0, 1 - endTrim / edgeLength);
                 if (tStart >= tEnd) return;
 
                 const a = lerpRailSection(startSection, endSection, tStart);
@@ -724,14 +837,14 @@ export function buildBelts(
                     b.outerBottom,
                     color
                 );
-                addRailQuad(
+                if (capStart) addRailQuad(
                     a.innerBottom,
                     a.outerBottom,
                     a.outerTop,
                     a.innerTop,
                     color
                 );
-                addRailQuad(
+                if (capEnd) addRailQuad(
                     b.innerBottom,
                     b.innerTop,
                     b.outerTop,
@@ -963,28 +1076,6 @@ export function buildBelts(
                 return dot > -0.985;
             };
 
-            // 判断两条连接边是否构成真正的转弯。
-            // 直线连接不需要补面，90° 转弯需要补面。
-            const isBentDegree2Node = (
-                nodeId: number,
-                ins: BeltLink[],
-                outs: BeltLink[]
-            ): boolean => {
-                if (ins.length + outs.length !== 2) return false;
-
-                const outwardDirections = [
-                    ...ins.map(edge => edge.tangent.clone().negate()),
-                    ...outs.map(edge => edge.tangent.clone())
-                ];
-
-                const dot = outwardDirections[0]
-                    .normalize()
-                    .dot(outwardDirections[1].normalize());
-
-                // 两条射线近似反向代表直线连接。
-                return dot > -0.985;
-            };
-
             const getEdgeSideOffset = (
                 nodeId: number,
                 frame: EndpointFrame,
@@ -1069,7 +1160,19 @@ export function buildBelts(
                 addSurfaceTriangle(a, c, d, color);
             };
 
-            for (const edge of links) {
+            const sampler = new CargoTrackSampler();
+            const pose = new Float32Array(9);
+            const cargoGeometry = cargosMesh.geometry;
+            const motionSource = {
+                count: cargosMesh.cargoCount,
+                path: cargoGeometry.cargoPath.array as Float32Array,
+                upStart: cargoGeometry.cargoUpStart.array as Float32Array,
+                upEnd: cargoGeometry.cargoUpEnd.array as Float32Array,
+                control1: cargoGeometry.cargoCurveControl1.array as Float32Array,
+                control2: cargoGeometry.cargoCurveControl2.array as Float32Array,
+                end: cargoGeometry.cargoCurveEnd.array as Float32Array,
+            };
+            for (const edge of paths.flat()) {
                 const startFrame = nodeFrames.get(edge.source);
                 const endFrame = nodeFrames.get(edge.target);
                 if (startFrame === undefined || endFrame === undefined)
@@ -1100,53 +1203,64 @@ export function buildBelts(
 
                 const surfaceEdgeLength = edge.start.distanceTo(edge.end);
 
-                // 在带段任意位置采样带面中心、宽度方向和实际法线。
-                // 使用节点已计算好的截面偏移，确保纹理贴合 Miter 转角与 roll。
-                const sampleSurface = (
-                    distance: number,
-                    halfSpan: number
-                ) => {
-                    const t = Math.max(
-                        0,
-                        Math.min(1, distance / surfaceEdgeLength)
-                    );
+                // 使用动画 LUT 的同一 CPU 采样器，截面位置、滚转和货物姿态一致。
+                const curved = edge.curved || startNormal.dot(endNormal) < 0.999;
+                const steps = curved ? Math.min(48, Math.max(2, Math.ceil(surfaceEdgeLength / 0.12))) : 1;
+                const frames: EndpointFrame[] = [];
+                const centers: Vector3[] = [];
+                if (!edge.vertical && edge.trackIndex !== undefined) {
+                    const matrix = new Matrix4();
+                    cargosMesh.getMatrixAt(edge.trackIndex, matrix);
+                    sampler.setTrack(motionSource, edge.trackIndex);
+                    for (let i = 0; i <= steps; i++) {
+                        sampler.sample(i / steps, pose, 0);
+                        frames.push({
+                            side: new Vector3().fromArray(pose, 0).transformDirection(matrix),
+                            normal: new Vector3().fromArray(pose, 3).transformDirection(matrix),
+                        });
+                        centers.push(new Vector3().fromArray(pose, 6).applyMatrix4(matrix));
+                    }
+                    centers[0].copy(edge.start);
+                    centers[steps].copy(edge.end);
+                    const startAnchor = anchors?.get(edge.source);
+                    if (startAnchor) startAnchor.up.copy(frames[0].normal);
+                    const endAnchor = anchors?.get(edge.target);
+                    if (endAnchor && !outgoing.has(edge.target))
+                        endAnchor.up.copy(frames[steps].normal);
+                }
+                const sampleSurface = (distance: number, halfSpan: number) => {
+                    const t = Math.max(0, Math.min(1, distance / surfaceEdgeLength));
+                    if (frames.length) {
+                        const sample = t * steps;
+                        const index = Math.min(steps - 1, Math.floor(sample));
+                        const ratio = sample - index;
+                        const center = centers[index].clone().lerp(centers[index + 1], ratio);
+                        const normal = frames[index].normal.clone().lerp(frames[index + 1].normal, ratio).normalize();
+                        const side = frames[index].side.clone().lerp(frames[index + 1].side, ratio).normalize();
+                        const tangent = new Vector3().crossVectors(normal, side).normalize();
+                        return { center, normal, side: side.multiplyScalar(halfSpan), tangent };
+                    }
                     const center = edge.start.clone().lerp(edge.end, t);
-                    // 与带身顶面同一组节点法线：装饰线 / 箭头不会在坡口处
-                    // 沿三角面硬法线突然偏一个角度。
-                    const normal = startNormal.clone().lerp(endNormal, t);
-                    if (normal.lengthSq() < 1e-8) {
-                        normal.copy(startNormal);
-                    }
-                    normal.normalize();
-
-                    const side = startSideOffset
-                        .clone()
-                        .lerp(endSideOffset, t);
-                    side.addScaledVector(normal, -side.dot(normal));
-                    if (side.lengthSq() < 1e-8) {
-                        side.copy(edge.startFrame.side);
-                        side.addScaledVector(normal, -side.dot(normal));
-                    }
-                    side.normalize().multiplyScalar(halfSpan);
-                    return { center, normal, side };
+                    const normal = startNormal.clone().lerp(endNormal, t).normalize();
+                    const side = startSideOffset.clone().lerp(endSideOffset, t).normalize().multiplyScalar(halfSpan);
+                    return { center, normal, side, tangent: edge.tangent };
                 };
 
                 // 只有真正的物理末端（该节点只有这一条带）才生成半圆端帽。
                 // 直线、转弯、T 字与多分支连接节点一律不生成：
                 // 端帽会盖住交汇区，并与补面、边框、护栏重叠。
-                const startCap = getNodeDegree(edge.source) === 1;
-                const endCap = getNodeDegree(edge.target) === 1;
+                const startCap = getNodeDegree(edge.source) === 1 && !portNodes.has(edge.source);
+                const endCap = getNodeDegree(edge.target) === 1 && !portNodes.has(edge.target);
 
-                const startRadius = startSideOffset.length();
-                const endRadius = endSideOffset.length();
+                const startRadius = edge.vertical ? startSideOffset.length() : halfWidth;
+                const endRadius = edge.vertical ? endSideOffset.length() : halfWidth;
 
                 // 转弯节点和多分支节点都需要收缩装饰边缘线，
                 // 避免相邻带段的边缘线伸入转弯区域。
                 const borderStartInset = startCap
                     ? 0.02
                     : (
-                        getNodeDegree(edge.source) >= 3 ||
-                        isTurnNode(edge.source)
+                        getNodeDegree(edge.source) >= 3
                     )
                         ? 0.22
                         : 0.015;
@@ -1154,8 +1268,7 @@ export function buildBelts(
                 const borderEndInset = endCap
                     ? 0.02
                     : (
-                        getNodeDegree(edge.target) >= 3 ||
-                        isTurnNode(edge.target)
+                        getNodeDegree(edge.target) >= 3
                     )
                         ? 0.22
                         : 0.015;
@@ -1234,22 +1347,20 @@ export function buildBelts(
                         bOuter
                     );
 
-                    // +side 一侧
-                    addSurfaceQuad(
-                        liftPoint(aInner, 1),
-                        liftPoint(bInner, 1),
-                        liftPoint(bOuter, 1),
-                        liftPoint(aOuter, 1),
-                        edge.color
-                    );
-                    // -side 一侧
-                    addSurfaceQuad(
-                        liftPoint(aOuter, -1),
-                        liftPoint(bOuter, -1),
-                        liftPoint(bInner, -1),
-                        liftPoint(aInner, -1),
-                        edge.color
-                    );
+                    const borderSteps = curved ? Math.max(1, Math.min(48, Math.ceil(borderLength / 0.12))) : 1;
+                    for (let i = 0; i < borderSteps; i++) {
+                        const from = borderStartInset + borderLength * i / borderSteps;
+                        const to = borderStartInset + borderLength * (i + 1) / borderSteps;
+                        for (const sign of [1, -1]) {
+                            addSurfaceQuad(
+                                liftPoint(sampleSurface(from, borderInnerSpan), sign),
+                                liftPoint(sampleSurface(to, borderInnerSpan), sign),
+                                liftPoint(sampleSurface(to, borderOuterSpan), sign),
+                                liftPoint(sampleSurface(from, borderOuterSpan), sign),
+                                edge.color
+                            );
+                        }
+                    }
                 }
 
                 // 方向箭头沿 edge.start -> edge.end 排列。
@@ -1306,7 +1417,7 @@ export function buildBelts(
                             ([forward, lateral]) =>
                                 arrowCenter
                                     .clone()
-                                    .addScaledVector(edge.tangent, forward)
+                                    .addScaledVector(frame.tangent, forward)
                                     .addScaledVector(
                                         frame.side.clone().normalize(),
                                         lateral
@@ -1326,76 +1437,13 @@ export function buildBelts(
                     }
                 }
 
-                // 跑道形带身：矩形中段 + 两端半圆端帽。
-                const startBody = edge.start.clone();
-                const endBody = edge.end.clone();
-
-                const bodyStartLeft = startBody.clone().add(startSideOffset);
-                const bodyStartRight = startBody.clone().sub(
-                    startSideOffset
-                );
-                const bodyEndLeft = endBody.clone().add(endSideOffset);
-                const bodyEndRight = endBody.clone().sub(endSideOffset);
-
-                const bodyStartTopLeft = bodyStartLeft
-                    .clone()
-                    .addScaledVector(startNormal, linkThickness);
-                const bodyStartTopRight = bodyStartRight
-                    .clone()
-                    .addScaledVector(startNormal, linkThickness);
-                const bodyEndTopLeft = bodyEndLeft
-                    .clone()
-                    .addScaledVector(endNormal, linkThickness);
-                const bodyEndTopRight = bodyEndRight
-                    .clone()
-                    .addScaledVector(endNormal, linkThickness);
-
-                // 护栏内侧贴合带面边缘，向带面外侧延伸，不侵占有效运输宽度。
-                // 多分支节点收短 0.16，避免 T 字中心出现护栏交叉和重叠。
-                const bodyLength = startBody.distanceTo(endBody);
-                const startJunction = getNodeDegree(edge.source) >= 3;
-                const endJunction = getNodeDegree(edge.target) >= 3;
-
-                // 普通直线和 90° 转弯不提前截断护栏。
-                // 只有 T 字及多分支节点才收短。
-                const startTrim =
-                    !startCap && startJunction
-                        ? Math.min(junctionRailInset, bodyLength * 0.2)
-                        : 0;
-
-                const endTrim =
-                    !endCap && endJunction
-                        ? Math.min(junctionRailInset, bodyLength * 0.2)
-                        : 0;
-                const startOutward = startSideOffset.clone().normalize();
-                const endOutward = endSideOffset.clone().normalize();
-
-                if (bodyLength > 1e-6) {
-                    addGuardRail(
-                        bodyStartTopLeft,
-                        bodyEndTopLeft,
-                        startNormal,
-                        endNormal,
-                        startOutward,
-                        endOutward,
-                        startTrim,
-                        endTrim,
-                        bodyLength,
-                        edge.color
-                    );
-                    addGuardRail(
-                        bodyStartTopRight,
-                        bodyEndTopRight,
-                        startNormal,
-                        endNormal,
-                        startOutward.clone().negate(),
-                        endOutward.clone().negate(),
-                        startTrim,
-                        endTrim,
-                        bodyLength,
-                        edge.color
-                    );
-                }
+                const bodyLength = surfaceEdgeLength;
+                const startSurface = sampleSurface(0, 1);
+                const endSurface = sampleSurface(bodyLength, 1);
+                const startOutward = startSurface.side;
+                const endOutward = endSurface.side;
+                const startTrim = getNodeDegree(edge.source) >= 3 ? Math.min(junctionRailInset, bodyLength * 0.2) : 0;
+                const endTrim = getNodeDegree(edge.target) >= 3 ? Math.min(junctionRailInset, bodyLength * 0.2) : 0;
 
                 // 两端半圆端帽 + 弧形边框
                 const startSideDir = startOutward;
@@ -1404,17 +1452,17 @@ export function buildBelts(
                 if (startCap && startRadius > 1e-6) {
                     addCurvedRail(
                         edge.start,
-                        startNormal,
+                        startSurface.normal,
                         startSideDir,
-                        edge.tangent.clone().negate(),
+                        startSurface.tangent.clone().negate(),
                         startRadius,
                         edge.color
                     );
                     addHalfDiscCap(
                         edge.start,
-                        startNormal,
+                        startSurface.normal,
                         startSideDir,
-                        edge.tangent.clone().negate(),
+                        startSurface.tangent.clone().negate(),
                         startRadius,
                         beltSurfaceColor
                     );
@@ -1423,69 +1471,67 @@ export function buildBelts(
                 if (endCap && endRadius > 1e-6) {
                     addCurvedRail(
                         edge.end,
-                        endNormal,
+                        endSurface.normal,
                         endSideDir,
-                        edge.tangent,
+                        endSurface.tangent,
                         endRadius,
                         edge.color
                     );
                     addHalfDiscCap(
                         edge.end,
-                        endNormal,
+                        endSurface.normal,
                         endSideDir,
-                        edge.tangent,
+                        endSurface.tangent,
                         endRadius,
                         beltSurfaceColor
                     );
                 }
 
-                // 矩形带身
-                if (bodyLength > 1e-6) {
-                    // 顶面：记录起点下标，收尾时把 6 个顶点法线换成两端节点法线
-                    // （a,b,c / a,c,d 顺序 → start,end,end / start,end,start）。
+                // 沿货物曲线扫掠截面，直线及竖直段仍可使用单个截面间隔。
+                const section = (t: number) => {
+                    const frame = sampleSurface(t * bodyLength, 1);
+                    const width = startRadius + (endRadius - startRadius) * t;
+                    const left = frame.center.clone().addScaledVector(frame.side, width);
+                    const right = frame.center.clone().addScaledVector(frame.side, -width);
+                    return {
+                        ...frame, left, right,
+                        topLeft: left.clone().addScaledVector(frame.normal, linkThickness),
+                        topRight: right.clone().addScaledVector(frame.normal, linkThickness),
+                    };
+                };
+                let previous = section(0);
+                if (portNodes.has(edge.source))
+                    addQuad(previous.left, previous.right, previous.topRight, previous.topLeft, beltSurfaceColor);
+                for (let i = 1; i <= steps; i++) {
+                    const current = section(i / steps);
                     const topVertexStart = positions.length / 3;
-                    addQuad(
-                        bodyStartTopLeft,
-                        bodyEndTopLeft,
-                        bodyEndTopRight,
-                        bodyStartTopRight,
-                        beltSurfaceColor
-                    );
-                    topSurfaceNormals.push({
-                        index: topVertexStart,
-                        start: startNormal.clone(),
-                        end: endNormal.clone(),
-                    });
-
-                    // 底面
-                    addQuad(
-                        bodyStartLeft,
-                        bodyEndLeft,
-                        bodyEndRight,
-                        bodyStartRight,
-                        beltBottomColor,
-                        true
-                    );
-
-                    // 左侧面
-                    addQuad(
-                        bodyStartLeft,
-                        bodyEndLeft,
-                        bodyEndTopLeft,
-                        bodyStartTopLeft,
-                        beltSurfaceColor
-                    );
-
-                    // 右侧面
-                    addQuad(
-                        bodyStartRight,
-                        bodyEndRight,
-                        bodyEndTopRight,
-                        bodyStartTopRight,
-                        beltSurfaceColor,
-                        true
-                    );
+                    addQuad(previous.topLeft, current.topLeft, current.topRight, previous.topRight, beltSurfaceColor);
+                    topSurfaceNormals.push({ index: topVertexStart, start: previous.normal, end: current.normal });
+                    addQuad(previous.left, current.left, current.right, previous.right, beltBottomColor, true);
+                    addQuad(previous.left, current.left, current.topLeft, previous.topLeft, beltSurfaceColor);
+                    addQuad(previous.right, current.right, current.topRight, previous.topRight, beltSurfaceColor, true);
+                    const length = previous.center.distanceTo(current.center);
+                    const from = bodyLength * (i - 1) / steps;
+                    const to = bodyLength * i / steps;
+                    const head = Math.max(0, startTrim - from) * length / (to - from);
+                    const tail = Math.max(0, endTrim - (bodyLength - to)) * length / (to - from);
+                    for (const sign of [1, -1]) {
+                        addGuardRail(
+                            sign === 1 ? previous.topLeft : previous.topRight,
+                            sign === 1 ? current.topLeft : current.topRight,
+                            previous.normal, current.normal,
+                            previous.side.clone().multiplyScalar(sign),
+                            current.side.clone().multiplyScalar(sign),
+                            head, tail,
+                            length, edge.color,
+                            startTrim >= from && startTrim < to,
+                            bodyLength - endTrim > from && bodyLength - endTrim <= to
+                        );
+                    }
+                    previous = current;
                 }
+                if (portNodes.has(edge.target))
+                    addQuad(previous.right, previous.left, previous.topLeft, previous.topRight, beltSurfaceColor);
             }
 
             // ============================================================
@@ -1564,7 +1610,7 @@ export function buildBelts(
                 // degree=2 时，仅对真正的弯折连接补面。
                 if (
                     degree < 2 ||
-                    (degree === 2 && !isBentDegree2Node(nodeId, ins, outs))
+                    degree === 2
                 ) {
                     continue;
                 }

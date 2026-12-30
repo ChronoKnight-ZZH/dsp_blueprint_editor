@@ -1489,7 +1489,10 @@ function refreshSorterOverlay() {
     if (src !== null && srcBuilding !== undefined && src !== hover) {
         if (preview !== null) {
             const et = calcBuildingTrans(PLANET_RADIUS, bp.pos, preview);
-            ghostPosed = sorterGhost.setPose(et[0], et[1], true);
+            ghostPosed = sorterGhost.setPose(et[0], et[1], true, [
+                !isBelt(srcBuilding.itemId) && preview.inputFromSlot >= 0,
+                !isBelt(hoverBuilding.itemId) && preview.outputToSlot >= 0,
+            ]);
         } else {
             const st = calcBuildingTrans(PLANET_RADIUS, bp.pos, srcBuilding);
             ghostPosed = sorterGhost.setPose(st[0], trans[0], false);

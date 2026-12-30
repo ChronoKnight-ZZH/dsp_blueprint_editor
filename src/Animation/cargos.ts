@@ -17,6 +17,8 @@ import {
 } from "./cargo-config";
 import {
     CARGO_MOTION_GLSL,
+    CARGO_INSERTER_MODE,
+    CARGO_NATIVE_INSERTER_MODE,
     CARGO_VERTICAL_TIP,
     createCargoLutUniforms,
     enableCargoMotionLut,
@@ -259,7 +261,7 @@ float cargoLutRow = 0.0;
 #endif
 mat3 cargoPoseMatrix;
 vec3 cargoPathOffset;
-cargoMotionFrame(cargoMove, cargoLutRow, cargoPoseMatrix, cargoPathOffset);
+cargoMotionFrame(cargoTravelProgress(), cargoLutRow, cargoPoseMatrix, cargoPathOffset);
 
 // 姿态旋转也要作用到法线：否则立方体倾斜了、光照还停在弦向上。
 // 高度缩放是非均匀 y 缩放，但盒体法线全部轴对齐（±X / ±Y / ±Z），
@@ -374,6 +376,10 @@ export interface CargoTrack {
      * 条带：该段是否为「竖直堆叠段」（同格仅 z 变化）。
      */
     vertical?: boolean;
+    /** 分拣器的载货/空载往返周期，带段保持原有连续运输。 */
+    inserter?: boolean;
+    /** 真实模型自带载货件，货物批次仅保留连接信息。 */
+    nativeInserter?: boolean;
     /** 分拣器：已算好的姿态矩阵，与 `start`/`end` 二选一 */
     matrix?: Matrix4;
     /** 滑行距离：条带 = 段长，分拣器 = 臂长 */
@@ -597,12 +603,12 @@ export class Cargos extends InstancedMesh {
 
     /** 第 i 个货物是否走 Bézier 分支 */
     isCargoCurveEnabledAt(i: number): boolean {
-        return this.pathArray()[i * 4 + Cargos.PATH_CURVE] > 0.5;
+        return this.pathArray()[i * 4 + Cargos.PATH_CURVE] % CARGO_INSERTER_MODE > 0.5;
     }
 
     /** 第 i 个货物是否为竖直堆叠段（up 在段内翻面过渡，供测试与调试读取） */
     isCargoVerticalAt(i: number): boolean {
-        return this.pathArray()[i * 4 + Cargos.PATH_CURVE] > 1.5;
+        return this.pathArray()[i * 4 + Cargos.PATH_CURVE] % CARGO_INSERTER_MODE > 1.5;
     }
 
     /** 分拣器（matrix 分支）显式关闭曲线，避免复用实例时残留旧轨迹 */
@@ -737,6 +743,9 @@ export class Cargos extends InstancedMesh {
                 "addTrack 需要 matrix，或同时给 start + end（可选 up）"
             );
         }
+
+        if (track.inserter) this.pathArray()[i * 4 + Cargos.PATH_CURVE] += CARGO_INSERTER_MODE;
+        if (track.nativeInserter) this.pathArray()[i * 4 + Cargos.PATH_CURVE] += CARGO_NATIVE_INSERTER_MODE;
 
         // 颜色：track.color（旧接口）优先，否则用 appearance.color（已解析）
         this.setColorAt(i, track.color ?? appearance.color);

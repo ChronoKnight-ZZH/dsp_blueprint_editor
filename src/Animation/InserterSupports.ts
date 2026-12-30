@@ -40,13 +40,15 @@ export class InserterSupports extends InstancedMesh {
      * @param endpoint 支架顶部中心的世界坐标
      * @param direction 分拣器从 p0 指向 p1 的方向
      * @param color 分拣器颜色
-     * @param groundY 支架底部所在的世界 Y 坐标
+     * @param groundY 支架底部所在的局部 Y 坐标
+     * @param base 端点局部空间到世界空间的转换矩阵
      */
     addSupport(
         endpoint: Vector3,
         direction: Vector3,
         color: Color,
         groundY: number,
+        base?: Matrix4,
     ): void {
         this.axis.copy(direction);
         this.axis.y = 0;
@@ -75,6 +77,7 @@ export class InserterSupports extends InstancedMesh {
             return;
         }
 
+        this.quat.identity();
         // 门形支架的两个立柱中心。
         for (const side of [-1, 1]) {
             this.pos.copy(endpoint);
@@ -97,6 +100,7 @@ export class InserterSupports extends InstancedMesh {
                 this.scl,
             );
 
+            if (base) this.dummy.premultiply(base);
             this.setMatrixAt(
                 this.instanceCount,
                 this.dummy,
@@ -122,6 +126,7 @@ export class InserterSupports extends InstancedMesh {
                 this.scl,
             );
 
+            if (base) this.dummy.premultiply(base);
             this.setMatrixAt(
                 this.instanceCount,
                 this.dummy,
@@ -154,6 +159,7 @@ export class InserterSupports extends InstancedMesh {
             this.scl,
         );
 
+        if (base) this.dummy.premultiply(base);
         this.setMatrixAt(
             this.instanceCount,
             this.dummy,

@@ -60,20 +60,18 @@ function pickUrl(mod: unknown): string | null {
 
 /** `./smelter.glb` → `smelter` */
 function modelNameFromKey(key: string): string {
-    const normalized = key.replace(/\\/g, "/");
-    const base = normalized.slice(normalized.lastIndexOf("/") + 1);
-    return base.replace(/\.glb$/i, "");
+    return key.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\.glb$/i, "");
 }
 
 const glbContext = createGlbContext();
-
-const glbKeys = new Set(
-    (glbContext?.keys() ?? []).map((key) => key.replace(/^\.\//, ""))
-);
-
-const glbModelNames: readonly string[] = (glbContext?.keys() ?? []).map(
-    modelNameFromKey
-);
+// 只注册已拆分的 LOD0 分拣器，避免与根目录同名的静态模型或 _lowpoly 冲突。
+const sorterContext = require.context("../../assets/icons/models/sorter", false, /^\.\/inserter-[1-4]\.lod0\.glb$/i);
+const glbKeys = new Set((glbContext?.keys() ?? []).map(key => key.replace(/^\.\//, "")));
+const sorterKeys = new Set(sorterContext.keys().map(key => key.replace(/^\.\//, "")));
+const glbModelNames: readonly string[] = [
+    ...(glbContext?.keys() ?? []).map(modelNameFromKey),
+    ...sorterContext.keys().map(key => "sorter/" + modelNameFromKey(key)),
+];
 
 export const assetResolver: AssetResolver = {
     glbModelNames(): readonly string[] {
@@ -81,11 +79,12 @@ export const assetResolver: AssetResolver = {
     },
 
     async glbModelUrl(name: string): Promise<string | null> {
-        if (glbContext === null) return null;
-        const key = `${name}.glb`;
-        if (!glbKeys.has(key)) return null;
+        const sorter = name.startsWith("sorter/");
+        const key = `${sorter ? name.slice("sorter/".length) : name}.glb`;
+        const context = sorter ? sorterContext : glbContext;
+        if (context === null || !(sorter ? sorterKeys : glbKeys).has(key)) return null;
         try {
-            const url = pickUrl(await glbContext(`./${key}`));
+            const url = pickUrl(await context(`./${key}`));
             if (url === null)
                 console.warn(`[glb] 模型 ${name} 没有解析出 URL，回退元数据表`);
             return url;

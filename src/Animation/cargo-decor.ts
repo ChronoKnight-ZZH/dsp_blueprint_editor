@@ -206,7 +206,7 @@ float cargoStack = clamp(aCargoPath.w, 1.0, ${MAX_CARGO_STACK.toFixed(1)});
 
 mat3 cargoDecorPose;
 vec3 cargoDecorOffset;
-cargoMotionFrame(cargoMove, aCargoTrack, cargoDecorPose, cargoDecorOffset);
+cargoMotionFrame(cargoTravelProgress(), aCargoTrack, cargoDecorPose, cargoDecorOffset);
 
 vec3 cargoDecorLocal = position * ${this.iconSize.toFixed(6)};
 // 顶面高度 = (stack - 0.5) × 层高。
@@ -310,7 +310,7 @@ float cargoStack = clamp(aCargoPath.w, 1.0, ${MAX_CARGO_STACK.toFixed(1)});
 float cargoSide = cargoStack * ${layerHeight.toFixed(6)};
 mat3 cargoDecorPose;
 vec3 cargoDecorOffset;
-cargoMotionFrame(cargoMove, aCargoTrack, cargoDecorPose, cargoDecorOffset);
+cargoMotionFrame(cargoTravelProgress(), aCargoTrack, cargoDecorPose, cargoDecorOffset);
 
 vec3 cargoDecorLocal = position;
 cargoDecorLocal.yz *= cargoSide;

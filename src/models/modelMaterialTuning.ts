@@ -471,7 +471,8 @@ export const modelMaterialTunings: Readonly<
 export function resolveModelMaterialTuning(
     modelName: string
 ): ModelMaterialTuning {
-    const custom = modelMaterialTunings[modelName];
+    const tuningName = modelName.replace(/^sorter\//, "").replace(/\.lod0$/, "");
+    const custom = modelMaterialTunings[tuningName];
     if (custom === undefined) return DEFAULT_MODEL_MATERIAL_TUNING;
     return {
         emissiveIntensity:

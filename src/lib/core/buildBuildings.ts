@@ -59,7 +59,7 @@ import {
     sorterIconPos,
     sorterIconScale,
 } from "./iconHelpers";
-import { buildBelts } from "./buildBelts";
+import { buildBelts, type BeltRenderAnchor } from "./buildBelts";
 import { buildInserters } from "./buildInserters";
 import { UNKNOWN_BUILDING_COLOR } from "./buildingColor";
 import { Inserters } from "@/Animation/inserter";
@@ -682,6 +682,13 @@ function writeSubscriptLayer(
     return { mesh, map, count: index };
 }
 
+/** 每节带最多一条出边；仅有建筑输入的带需要额外预留入口轨迹。 */
+function transportCargoCapacity(belts: BlueprintBuilding[], inserters: BlueprintBuilding[]): number {
+    const ids = new Set(belts.map(belt => belt.index));
+    return inserters.length + belts.length +
+        belts.filter(belt => belt.inputObjIdx >= 0 && !ids.has(belt.inputObjIdx)).length;
+}
+
 /**
  * 按建筑列表装配一个完整的 `AllBuildings`。
  *
@@ -716,8 +723,8 @@ export function buildBuildings(
     // 就是实际使用的这一个，调用方在场景销毁时调它的 `dispose()`）。
     const iconTexture =
         options.iconTexture ?? new IconTexture(options.textureSink);
-    // 容量沿用旧实现：只有带子与分拣器会产生货物
-    const cargosMesh = new Cargos(belts.length + inserters.length);
+    // 每节带至多有一条出边及一条独立建筑入口边。
+    const cargosMesh = new Cargos(transportCargoCapacity(belts, inserters));
     cargosMesh.setIconTexture(iconTexture);
 
     // 外观映射：开关关闭时显式 undefined，buildBelts / buildInserters
@@ -973,6 +980,7 @@ export function buildBuildings(
     const transportObjects: Object3D[] = [];
     const built = buildBoxes(boxes);
 
+    const beltAnchors = new Map<number, BeltRenderAnchor>();
     if (belts.length) {
         const beltObjects = buildBelts(
             transforms,
@@ -980,7 +988,9 @@ export function buildBuildings(
             cargosMesh,
             modelRef,
             cargoAppearanceMap,
-            cargoAppearanceFallback
+            cargoAppearanceFallback,
+            buildings,
+            beltAnchors
         );
         transportObjects.push(...beltObjects);
         meshes.push(...beltObjects);
@@ -996,7 +1006,9 @@ export function buildBuildings(
             cargosMesh,
             modelRef,
             cargoAppearanceMap,
-            cargoAppearanceFallback
+            cargoAppearanceFallback,
+            buildings,
+            beltAnchors
         );
         insertersMesh = beam;
         transportObjects.push(beam, ...parts);
@@ -1246,7 +1258,7 @@ function rebuildTransportLayer(
 
     const belts = buildings.filter((b) => isBelt(b.itemId));
     const inserters = buildings.filter((b) => isInserter(b.itemId));
-    const needed = belts.length + inserters.length;
+    const needed = transportCargoCapacity(belts, inserters);
 
     let cargos = previous.cargos;
     if (!cargos.canReuse(needed)) {
@@ -1271,6 +1283,7 @@ function rebuildTransportLayer(
     // 传送带层自己的 modelRef 直接按新下标重写，不依赖盒层引用
     const modelRef = new Array<BuildingModelRef>(buildings.length);
     const objects: Object3D[] = [];
+    const beltAnchors = new Map<number, BeltRenderAnchor>();
     if (belts.length) {
         objects.push(
             ...buildBelts(
@@ -1279,7 +1292,9 @@ function rebuildTransportLayer(
                 cargos,
                 modelRef,
                 cargoAppearanceMap,
-                cargoAppearanceFallback
+                cargoAppearanceFallback,
+                buildings,
+                beltAnchors
             )
         );
     }
@@ -1292,7 +1307,9 @@ function rebuildTransportLayer(
             cargos,
             modelRef,
             cargoAppearanceMap,
-            cargoAppearanceFallback
+            cargoAppearanceFallback,
+            buildings,
+            beltAnchors
         );
         insertersMesh = beam;
         objects.push(beam, ...parts);

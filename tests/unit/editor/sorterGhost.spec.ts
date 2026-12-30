@@ -4,7 +4,7 @@ import {
     SORTER_GHOST_INVALID_COLOR,
     SORTER_GHOST_VALID_COLOR,
 } from "@/editor/sorterGhost";
-import { INSERTER_ARM_END_EXTEND } from "@/Animation/inserter";
+import { INSERTER_ARM_END_EXTEND, INSERTER_BEAM_EXTRA_LIFT } from "@/Animation/inserter";
 import { INSERTER_HEIGHT } from "@/lib/core/geometryHelpers";
 
 /**
@@ -78,12 +78,31 @@ describe("SorterGhost", () => {
                 .setFromMatrixPosition(m)
                 .normalize()
                 .multiplyScalar(R + INSERTER_HEIGHT);
-        const span = lifted(start).distanceTo(lifted(end));
+        const span = lifted(start).distanceTo(lifted(end)) *
+            (R + INSERTER_HEIGHT + INSERTER_BEAM_EXTRA_LIFT) / (R + INSERTER_HEIGHT);
         expect(armLen).toBeCloseTo(
             span + INSERTER_ARM_END_EXTEND * 2,
             4
         );
 
+        ghost.dispose();
+    });
+
+    test("建筑端内缩横梁并减少对应门形支架", () => {
+        const ghost = new SorterGhost();
+        const start = at(0, R, 0);
+        const end = at(0, R, 1);
+        ghost.setPose(start, end, true);
+        const full = new Matrix4();
+        beamMesh(ghost).getMatrixAt(0, full);
+        ghost.setPose(start, end, true, [true, false]);
+        const shortened = new Matrix4();
+        beamMesh(ghost).getMatrixAt(0, shortened);
+        expect(supportMesh(ghost).count).toBe(5);
+        expect(new Vector3().setFromMatrixColumn(shortened, 2).length())
+            .toBeLessThan(new Vector3().setFromMatrixColumn(full, 2).length());
+        ghost.setPose(start, end, true, [true, true]);
+        expect(supportMesh(ghost).count).toBe(0);
         ghost.dispose();
     });
 

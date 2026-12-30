@@ -1,5 +1,10 @@
 import {
     BufferAttribute,
+    Box3,
+    BoxGeometry,
+    Group,
+    InstancedMesh,
+    MeshBasicMaterial,
     Color,
     Matrix4,
     Mesh,
@@ -13,11 +18,14 @@ import type {
     StationParameters,
 } from "@/blueprint/parser";
 import type { TextureSink } from "@/icon/iconTexture";
-import { PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
+import { GRID_HORIZONTAL, HEIGHT_GRID_SIZE, PLANET_RADIUS, PLANET_SEGMENT } from "@/planet/planetConstants";
+import { beltPortAt } from "@/data/beltPorts";
+import { CargoTrackSampler, inserterCycle } from "@/Animation/cargo-motion";
+import { InserterGrabbers, realInserterShape } from "@/Animation/InserterGrabbers";
 import { buildBuildings } from "@/lib/core/buildBuildings";
+import { BELT_CARGO_LIFT } from "@/lib/core/buildBelts";
 import {
     CARGO_COLOR,
-    CARGO_CURVE_LIFT_BUDGET,
     CARGO_FADE,
     CARGO_GAP,
     CARGO_LAYER_HEIGHT,
@@ -129,7 +137,7 @@ function inserterBuilding(
     to: { x: number; y: number }
 ): BlueprintBuilding {
     return makeBuilding({
-        localOffset: [from, to] as BlueprintBuilding["localOffset"],
+        localOffset: [{ ...from, z: 0 }, { ...to, z: 0 }],
         yaw: [0, 0],
         itemId: 2011,
         modelIndex: 41,
@@ -147,11 +155,12 @@ function build(buildings: BlueprintBuilding[]) {
     const transforms = buildings.map((b) =>
         calcBuildingTrans(PLANET_RADIUS, pos, b)
     );
-    return buildBuildings(transforms, buildings, {
+    const built = buildBuildings(transforms, buildings, {
         settings: SETTINGS,
         textureSink: makeSink(),
         reapplyMaterials: false,
     });
+    return { ...built, transforms };
 }
 
 /**
@@ -259,28 +268,6 @@ function cargoPoseAt(cargos: Cargos, i: number, move: number) {
 
 
 /**
- * 货物底面四角的世界坐标（复用 `cargoPoseAt` 的同一套姿态）。
- *
- * 底面是否"贴着"承托面，等价于：四角共面、该平面法线 = up，且四角到
- * 「带面中心线 + 带厚」这个平面的有向距离都等于 `CARGO_GAP`。
- */
-function cargoBottomCorners(cargos: Cargos, i: number, move: number) {
-    const pose = cargoPoseAt(cargos, i, move);
-    const halfWidth = CARGO_SIZE / 2;
-    const halfHeight = CARGO_LAYER_HEIGHT / 2;
-    return [1, -1].flatMap((s) =>
-        [1, -1].map((f) =>
-            pose.position
-                .clone()
-                .addScaledVector(pose.side, s * halfWidth)
-                .addScaledVector(pose.forward, f * halfWidth)
-                .addScaledVector(pose.up, -halfHeight)
-        )
-    );
-}
-
-
-/**
  * 带身 ribbon 网格的顶点。
  *
  * `buildBelts` 把 ribbon 作为第一个普通 Mesh 推进 objects（护栏与边缘线网格都在它之后），
@@ -301,55 +288,6 @@ function beltRibbonVertices(built: { buildings: Object3D }): Float32Array {
     return position.array as Float32Array;
 }
 
-/**
- * 从带身顶点反解节点处的带面法线与挤出厚度。
- *
- * 带身截面角点满足「顶面角点 = 底面角点 + 节点法线 × 带厚」，所以取节点球壳
- * （`|v − P| ≈ halfWidth`）上长度≈一个厚度的顶底配对，其方向就是节点法线；
- * 按方向聚类取支持对数最多的一族，避免把端帽弧线上的相邻点误当成顶底配对。
- * 符号按"背离球心"定（带子铺在星球表面，法线朝外）。
- */
-function beltNodeSurface(vertices: Float32Array, node: Vector3) {
-    const shell: Vector3[] = [];
-    for (let i = 0; i < vertices.length; i += 3) {
-        const v = new Vector3(vertices[i], vertices[i + 1], vertices[i + 2]);
-        const d = v.distanceTo(node);
-        if (d > 0.3 && d < 0.4) shell.push(v);
-    }
-    const shots: Array<{ dir: Vector3; len: number }> = [];
-    for (let a = 0; a < shell.length; a++) {
-        for (let b = a + 1; b < shell.length; b++) {
-            const delta = shell[b].clone().sub(shell[a]);
-            const len = delta.length();
-            if (len < 0.02 || len > 0.08) continue;
-            shots.push({ dir: delta.normalize(), len });
-        }
-    }
-    if (!shots.length) throw new Error("没能从带身顶点反解出节点法线");
-
-    let bestDir: Vector3 | null = null;
-    let bestCount = -1;
-    let bestLen = 0;
-    for (const shot of shots) {
-        let count = 0;
-        let len = 0;
-        for (const other of shots) {
-            if (Math.abs(other.dir.dot(shot.dir)) > 0.9999) {
-                count += 1;
-                len = Math.max(len, other.len);
-            }
-        }
-        if (count > bestCount) {
-            bestCount = count;
-            bestDir = shot.dir.clone();
-            bestLen = len;
-        }
-    }
-    if (bestDir === null) throw new Error("没能从带身顶点反解出节点法线");
-    if (bestDir.dot(node) < 0) bestDir.negate();
-    return { normal: bestDir, thickness: bestLen };
-}
-
 describe("Cargos.addTrack：轨迹 → 实例", () => {
     it("堆叠几何：单层高 = 原货物高度的 1/4，4 层总高 = CARGO_SIZE", () => {
         const cargos = new Cargos(1);
@@ -359,11 +297,17 @@ describe("Cargos.addTrack：轨迹 → 实例", () => {
             if (box === null) return;
             expect(CARGO_LAYER_HEIGHT).toBeCloseTo(CARGO_SIZE / 4, 6);
             expect(box.max.y - box.min.y).toBeCloseTo(CARGO_SIZE, 6);
-            expect(box.min.y).toBeCloseTo(-CARGO_LAYER_HEIGHT / 2, 6);
-            expect(box.max.y).toBeCloseTo(
-                CARGO_SIZE - CARGO_LAYER_HEIGHT / 2,
-                6
-            );
+            // CPU 盒子以原点居中，着色器缩放并平移后才固定单层底面。
+            expect(box.min.y).toBeCloseTo(-CARGO_SIZE / 2, 6);
+            expect(box.max.y).toBeCloseTo(CARGO_SIZE / 2, 6);
+            for (const layers of [1, 4]) {
+                const scale = layers / 4;
+                const shift = CARGO_SIZE * scale / 2 - CARGO_LAYER_HEIGHT / 2;
+                expect(box.min.y * scale + shift).toBeCloseTo(-CARGO_LAYER_HEIGHT / 2, 6);
+                expect(box.max.y * scale + shift).toBeCloseTo(
+                    layers * CARGO_LAYER_HEIGHT - CARGO_LAYER_HEIGHT / 2, 6
+                );
+            }
         } finally {
             cargos.dispose();
             cargos.geometry.dispose();
@@ -740,6 +684,88 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
         }
     });
 
+    it("分拣器两端的取放路径匹配不同高度的传送带", () => {
+        nextIndex = 0;
+        const input = beltBuilding(10, 10, -1);
+        const output = beltBuilding(11, 10, -1, 35, 1);
+        const sorter = inserterBuilding({ x: 10, y: 10 }, { x: 11, y: 10 });
+        sorter.localOffset[1].z = 1;
+        sorter.inputObjIdx = input.index;
+        sorter.outputObjIdx = output.index;
+        const built = build([input, output, sorter]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(1);
+            const matrix = new Matrix4();
+            cargos.getMatrixAt(0, matrix);
+            const pickup = new Vector3().setFromMatrixPosition(matrix);
+            const drop = new Vector3().fromBufferAttribute(cargos.geometry.cargoCurveEnd, 0).applyMatrix4(matrix);
+            const expected = (index: number) => {
+                const pose = built.transforms[index][0];
+                return new Vector3().setFromMatrixPosition(pose)
+                    .addScaledVector(new Vector3().setFromMatrixColumn(pose, 2), BELT_CARGO_LIFT);
+            };
+            expect(pickup.distanceTo(expected(input.index))).toBeLessThan(1e-4);
+            expect(drop.distanceTo(expected(output.index))).toBeLessThan(1e-4);
+            expect(cargos.isCargoCurveEnabledAt(0)).toBe(true);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("真实模型抓手前进、载货件消失后空车返回，静态端件保持不动", () => {
+        const scene = new Group();
+        const material = new MeshBasicMaterial();
+        const geometry = new BoxGeometry(0.2, 0.2, 0.2);
+        for (const name of ["ACap", "BCap", "ARail", "BRail", "grabber", "grabberLoaded"]) {
+            const part = new Mesh(geometry, material);
+            part.name = name;
+            scene.add(part);
+        }
+        const shape = realInserterShape([
+            { position: new Vector3(0, 200, 0), up: new Vector3(0, 1, 0) },
+            { position: new Vector3(2, 200, 0), up: new Vector3(0, 1, 0) },
+        ], [true, false]);
+        const modelRefs: import("@/lib/core/types").BuildingModelRef[] = [];
+        const batch = new InserterGrabbers({ name: "sorter/inserter-1.lod0", url: "", scene, bbox: new Box3() }, [{ index: 0, shape }], modelRefs);
+        try {
+            const claw = batch.getObjectByName("grabber") as InstancedMesh;
+            const loaded = batch.getObjectByName("grabberLoaded") as InstancedMesh;
+            const cap = batch.getObjectByName("ACap") as InstancedMesh;
+            expect(claw.geometry).toBe(geometry);
+            expect(loaded.geometry).toBe(geometry);
+            expect(batch.getObjectByName("BRail")).toBeDefined();
+            expect((batch.getObjectByName("BRail") as InstancedMesh).count).toBe(0);
+            const matrix = new Matrix4();
+            const capMatrix = new Matrix4();
+            cap.getMatrixAt(0, capMatrix);
+            const pos = () => {
+                claw.getMatrixAt(0, matrix);
+                return new Vector3().setFromMatrixPosition(matrix);
+            };
+            batch.update(0.08);
+            const pickup = pos();
+            expect(loaded.count).toBe(1);
+            batch.update(0.55);
+            const delivery = pos();
+            expect(delivery.distanceTo(pickup)).toBeGreaterThan(1);
+            batch.update(0.8);
+            expect(loaded.count).toBe(0);
+            expect(claw.count).toBe(1);
+            expect(pos().distanceTo(delivery)).toBeGreaterThan(0);
+            batch.update(1);
+            expect(pos().distanceTo(pickup)).toBeLessThan(1e-5);
+            cap.getMatrixAt(0, matrix);
+            expect(matrix.elements).toEqual(capMatrix.elements);
+            expect(inserterCycle(0.8).load).toBe(0);
+        } finally {
+            batch.traverse(child => { if (child instanceof InstancedMesh) child.dispose(); });
+            geometry.dispose();
+            material.dispose();
+        }
+    });
+
     it("分拣器没有上游时用 filterId 兜底", () => {
         nextIndex = 0;
         const inserter = inserterBuilding(
@@ -890,8 +916,8 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
         ]);
         try {
             const cargos = built.buildings.cargos;
-            // 入口段 + 三个出口段
-            expect(cargos.count).toBe(4);
+            // 入口段 + 三组出口槽位连接及后继带段
+            expect(cargos.count).toBe(7);
             const color = new Color();
             for (let i = 0; i < cargos.count; i++) {
                 cargos.getColorAt(i, color);
@@ -949,7 +975,7 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
         ]);
         try {
             const cargos = built.buildings.cargos;
-            expect(cargos.count).toBe(4);
+            expect(cargos.count).toBe(7);
             const color = new Color();
             for (let i = 0; i < cargos.count; i++) {
                 cargos.getColorAt(i, color);
@@ -957,6 +983,45 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
                     CARGO_MATERIAL_MAP[1101].color
                 );
             }
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("分流器上层槽位与带子入口共享实际高度，独立槽位不会合并至建筑中心", () => {
+        nextIndex = 0;
+        const splitter = makeBuilding({
+            itemId: 2020, modelIndex: 38,
+            localOffset: [{ x: 10, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }],
+            yaw: [90, 90],
+        });
+        const upper = beltBuilding(10, 11, -1, 35, 1);
+        upper.inputObjIdx = splitter.index;
+        upper.inputFromSlot = 1;
+        const lower = beltBuilding(11, 10, -1);
+        lower.inputObjIdx = splitter.index;
+        lower.inputFromSlot = 0;
+        const input = beltBuilding(9, 10, splitter.index, 35, 1);
+        input.outputToSlot = 3;
+        const built = build([splitter, upper, lower, input]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(3);
+            const matrix = new Matrix4();
+            for (const [i, belt] of [upper, lower].entries()) {
+                const port = beltPortAt(splitter.itemId, splitter.modelIndex, belt.inputFromSlot)!;
+                const expected = new Vector3(port.x * GRID_HORIZONTAL, port.y * GRID_HORIZONTAL, port.z * HEIGHT_GRID_SIZE)
+                    .applyMatrix4(built.transforms[splitter.index][0]);
+                cargos.getMatrixAt(i, matrix);
+                expect(new Vector3().setFromMatrixPosition(matrix).distanceTo(expected)).toBeLessThan(1e-4);
+            }
+            const inputPort = beltPortAt(splitter.itemId, splitter.modelIndex, input.outputToSlot)!;
+            const target = new Vector3(inputPort.x * GRID_HORIZONTAL, inputPort.y * GRID_HORIZONTAL, inputPort.z * HEIGHT_GRID_SIZE)
+                .applyMatrix4(built.transforms[splitter.index][0]);
+            cargos.getMatrixAt(2, matrix);
+            const endpoint = new Vector3().fromBufferAttribute(cargos.geometry.cargoCurveEnd, 2).applyMatrix4(matrix);
+            expect(endpoint.distanceTo(target)).toBeLessThan(1e-4);
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -987,6 +1052,57 @@ describe("buildBuildings 只给轨迹，不做货物动画", () => {
             // 第 3 段：起点有前驱 → 不淡入；终点无出边（线尾）→ 淡出
             expect(fadeAt(2)[0]).toBe(0);
             expect(fadeAt(2)[1]).toBeCloseTo(CARGO_FADE, 6);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("T 字汇入保留直行主线，支路在主带侧面结束并淡出", () => {
+        nextIndex = 0;
+        const built = build([
+            beltBuilding(10, 10, 1),
+            beltBuilding(10, 11, 2),
+            beltBuilding(10, 12, -1),
+            beltBuilding(11, 11, 1),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(3);
+            const incoming = cargoPoseAt(cargos, 0, 1);
+            const outgoing = cargoPoseAt(cargos, 1, 0);
+            const branch = cargoPoseAt(cargos, 2, 1);
+            expect(incoming.position.distanceTo(outgoing.position)).toBeLessThan(1e-4);
+            expect(incoming.tangent.dot(outgoing.tangent)).toBeGreaterThan(0.999);
+            expect(branch.position.distanceTo(outgoing.position)).toBeGreaterThan(0.1);
+            expect(branch.position.distanceTo(outgoing.position)).toBeLessThan(0.5);
+            const fade = cargos.geometry.cargoFade.array as Float32Array;
+            expect(fade[1]).toBe(0);
+            expect(fade[5]).toBeCloseTo(CARGO_FADE, 6);
+        } finally {
+            built.buildings.dispose();
+            built.iconTexture.dispose();
+        }
+    });
+
+    it("闭环的所有段共享首尾节点，且无端点淡入淡出", () => {
+        nextIndex = 0;
+        const built = build([
+            beltBuilding(10, 10, 1),
+            beltBuilding(10, 11, 2),
+            beltBuilding(11, 11, 3),
+            beltBuilding(11, 10, 0),
+        ]);
+        try {
+            const cargos = built.buildings.cargos;
+            expect(cargos.count).toBe(4);
+            for (let i = 0; i < cargos.count; i++) {
+                const last = cargoPoseAt(cargos, i, 1);
+                const next = cargoPoseAt(cargos, (i + 1) % cargos.count, 0);
+                expect(last.position.distanceTo(next.position)).toBeLessThan(1e-4);
+                expect(last.tangent.dot(next.tangent)).toBeGreaterThan(0.999);
+            }
+            expect(Array.from(cargos.geometry.cargoFade.array).every(value => value === 0)).toBe(true);
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -1036,7 +1152,7 @@ describe("特定建筑的货物外观", () => {
 
     /**
      * 输入带 → 机器 → 输出带 → 尾带。
-     * 两条货物轨迹分别对应「入机器」和「出机器」的带段，颜色即两端外观。
+     * 输入一段，输出由槽位到首格、首格到尾格两段构成。
      */
     function machineLine(
         itemId: number,
@@ -1068,9 +1184,9 @@ describe("特定建筑的货物外观", () => {
         const built = machineLine(2209, { mode: -1 });
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(2);
+            expect(colors).toHaveLength(3);
             expect(colors[0]).toBe(CARGO_MATERIAL_MAP[2207].color);
-            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[2206].color);
+            expect(colors.slice(1)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[2206].color));
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -1081,9 +1197,9 @@ describe("特定建筑的货物外观", () => {
         const built = machineLine(2209, { mode: 1 });
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(2);
+            expect(colors).toHaveLength(3);
             expect(colors[0]).toBe(CARGO_MATERIAL_MAP[2206].color);
-            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[2207].color);
+            expect(colors.slice(1)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[2207].color));
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -1094,10 +1210,10 @@ describe("特定建筑的货物外观", () => {
         const built = machineLine(2209, { mode: 0 }, 1101);
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(2);
+            expect(colors).toHaveLength(3);
             // 输入端显式 iconId 只影响入机器的那一段；待机不给输出赋外观。
             expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1101].color);
-            expect(colors[1]).toBe(CARGO_COLOR.getHex());
+            expect(colors.slice(1)).toEqual(Array(2).fill(CARGO_COLOR.getHex()));
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -1108,8 +1224,8 @@ describe("特定建筑的货物外观", () => {
         const built = machineLine(2208, { productId: 1208 });
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(2);
-            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1208].color);
+            expect(colors).toHaveLength(3);
+            expect(colors.slice(1)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[1208].color));
             expect(built.buildings.cargos.getCargoIconSlotAt(1)).toBeGreaterThan(
                 0
             );
@@ -1123,8 +1239,8 @@ describe("特定建筑的货物外观", () => {
         const built = machineLine(2208, { productId: 0 });
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(2);
-            expect(colors[1]).toBe(CARGO_COLOR.getHex());
+            expect(colors).toHaveLength(3);
+            expect(colors.slice(1)).toEqual(Array(2).fill(CARGO_COLOR.getHex()));
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -1139,16 +1255,16 @@ describe("特定建筑的货物外观", () => {
         );
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(2);
+            expect(colors).toHaveLength(3);
             expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1101].color);
-            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1101].color);
+            expect(colors.slice(1)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[1101].color));
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
         }
     });
 
-    /** 分馏塔三带：输入带 + 氢出口 + 重氢出口，返回 [输入, 氢, 重氢] 三条轨迹 */
+    /** 分馏塔三带：输入一段，氢出口及重氢出口各自两段。 */
     function fractionatorLine(inputSlot: number, hydrogenSlot: number) {
         nextIndex = 0;
         const input = beltBuilding(11, 11, 1);
@@ -1177,12 +1293,12 @@ describe("特定建筑的货物外观", () => {
         const built = fractionatorLine(1, 2);
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(3);
+            expect(colors).toHaveLength(5);
             expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1120].color); // 输入带
-            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1120].color); // 氢出口
-            expect(colors[2]).toBe(CARGO_MATERIAL_MAP[1121].color); // 重氢出口
+            expect(colors.slice(1, 3)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[1120].color)); // 氢出口
+            expect(colors.slice(3)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[1121].color)); // 重氢出口
             expect(
-                built.buildings.cargos.getCargoIconSlotAt(2)
+                built.buildings.cargos.getCargoIconSlotAt(3)
             ).toBeGreaterThan(0);
         } finally {
             built.buildings.dispose();
@@ -1194,10 +1310,10 @@ describe("特定建筑的货物外观", () => {
         const built = fractionatorLine(2, 1);
         try {
             const colors = trackColors(built);
-            expect(colors).toHaveLength(3);
+            expect(colors).toHaveLength(5);
             expect(colors[0]).toBe(CARGO_MATERIAL_MAP[1120].color);
-            expect(colors[1]).toBe(CARGO_MATERIAL_MAP[1120].color);
-            expect(colors[2]).toBe(CARGO_MATERIAL_MAP[1121].color);
+            expect(colors.slice(1, 3)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[1120].color));
+            expect(colors.slice(3)).toEqual(Array(2).fill(CARGO_MATERIAL_MAP[1121].color));
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
@@ -1227,8 +1343,9 @@ describe("货物底面贴带（承托面法线同源）", () => {
                 const arrive = cargoPoseAt(cargos, i, 1);
                 const leave = cargoPoseAt(cargos, i + 1, 0);
                 // 位置：两段共享节点；法线：共享节点 frame；切线：共享节点 flow。
+                // 实例矩阵采用 Float32，半径约 200 时允许两个浮点量化单位。
                 expect(arrive.position.distanceTo(leave.position)).toBeLessThan(
-                    1e-5
+                    3e-5
                 );
                 expect(arrive.up.dot(leave.up)).toBeGreaterThan(0.999999);
                 expect(arrive.tangent.dot(leave.tangent)).toBeGreaterThan(
@@ -1241,75 +1358,47 @@ describe("货物底面贴带（承托面法线同源）", () => {
         }
     });
 
-    it("坡段任意相位：底面法线 = 带身顶面法线，且货箱不扎进带面", () => {
+    it("坡段截面按运输标架扫掠，顶面两侧与实际货物轨迹重合", () => {
         const built = slopeChain();
         try {
             const cargos = built.buildings.cargos;
+            const geometry = cargos.geometry;
             const vertices = beltRibbonVertices(built);
-            const nodeNormals: Vector3[] = [];
-
+            const sampler = new CargoTrackSampler();
+            const source = {
+                count: cargos.count,
+                path: geometry.cargoPath.array as Float32Array,
+                upStart: geometry.cargoUpStart.array as Float32Array,
+                upEnd: geometry.cargoUpEnd.array as Float32Array,
+                control1: geometry.cargoCurveControl1.array as Float32Array,
+                control2: geometry.cargoCurveControl2.array as Float32Array,
+                end: geometry.cargoCurveEnd.array as Float32Array,
+            };
+            const pose = new Float32Array(9);
+            const matrix = new Matrix4();
+            const actual = new Vector3();
             for (let i = 0; i < cargos.count; i++) {
-                // 带面中心线 = 货物中心减去沿法线的抬升（与带身共用同一组端点）
-                const start = cargoPoseAt(cargos, i, 0);
-                const end = cargoPoseAt(cargos, i, 1);
-                const nodeStart = start.position
-                    .clone()
-                    .addScaledVector(start.up, -cargos.getCargoLiftAt(i));
-                const nodeEnd = end.position
-                    .clone()
-                    .addScaledVector(end.up, -cargos.getCargoLiftAt(i));
-                const src = beltNodeSurface(vertices, nodeStart);
-                const tgt = beltNodeSurface(vertices, nodeEnd);
-                nodeNormals.push(src.normal, tgt.normal);
-
-                for (let step = 0; step <= 20; step++) {
-                    const move = step / 20;
-                    const pose = cargoPoseAt(cargos, i, move);
-                    // 与带身四角同式：非归一化插值决定高度，归一化后决定朝向。
-                    // 用几何进度 `along` 而不是参数 `move`：曲线速度与直线不同。
-                    const mixed = src.normal
-                        .clone()
-                        .lerp(tgt.normal, pose.along);
-                    expect(
-                        pose.up.dot(mixed.clone().normalize())
-                    ).toBeGreaterThan(0.9999);
-
-                    const beltCenter = nodeStart
-                        .clone()
-                        .lerp(nodeEnd, pose.along)
-                        .addScaledVector(mixed, src.thickness);
-                    const bottom = pose.position
-                        .clone()
-                        .addScaledVector(pose.up, -CARGO_LAYER_HEIGHT / 2);
-                    const gap = bottom.clone().sub(beltCenter).dot(pose.up);
-                    // 四角共面、底面法线 = up：不会一角扎进去、一角翘起来
-                    for (const corner of cargoBottomCorners(cargos, i, move)) {
-                        const cornerGap = corner
-                            .clone()
-                            .sub(beltCenter)
-                            .dot(pose.up);
-                        expect(cornerGap).toBeCloseTo(gap, 6);
-                        expect(cornerGap).toBeGreaterThanOrEqual(
-                            CARGO_GAP - 2e-3
-                        );
+                sampler.setTrack(source, i);
+                cargos.getMatrixAt(i, matrix);
+                const steps = Math.min(48, Math.max(2, Math.ceil(cargos.getCargoDistanceAt(i) / 0.12)));
+                // 第 0 段与最后一段也在坡口处连续弯曲。
+                for (let k = 0; k <= steps; k++) {
+                    sampler.sample(k / steps, pose, 0);
+                    const center = new Vector3().fromArray(pose, 6);
+                    const normal = new Vector3().fromArray(pose, 3);
+                    const side = new Vector3().fromArray(pose, 0);
+                    for (const sign of [-1, 1]) {
+                        const expected = center.clone()
+                            .addScaledVector(normal, 0.05)
+                            .addScaledVector(side, sign * 0.35)
+                            .applyMatrix4(matrix);
+                        let nearest = Infinity;
+                        for (let v = 0; v < vertices.length; v += 3)
+                            nearest = Math.min(nearest, actual.fromArray(vertices, v).distanceTo(expected));
+                        expect(nearest).toBeLessThan(1e-3);
                     }
-                    // 曲线补偿只会让货物悬空，不允许低于设计间隙（= 扎进带面）
-                    expect(gap).toBeGreaterThanOrEqual(CARGO_GAP - 2e-3);
-                    // 悬空量受法向补偿预算约束，不应变成「飞起来」
-                    expect(gap).toBeLessThan(
-                        CARGO_GAP + CARGO_CURVE_LIFT_BUDGET + 5e-3
-                    );
                 }
             }
-
-            // 这条链确实带坡度：节点法线之间有明显的夹角，否则上面的比对没有意义
-            let spread = 1;
-            for (const a of nodeNormals) {
-                for (const b of nodeNormals) {
-                    spread = Math.min(spread, a.dot(b));
-                }
-            }
-            expect(spread).toBeLessThan(0.99);
         } finally {
             built.buildings.dispose();
             built.iconTexture.dispose();
